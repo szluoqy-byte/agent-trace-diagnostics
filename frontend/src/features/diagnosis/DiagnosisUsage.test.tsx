@@ -23,11 +23,12 @@ it('shows one usage row per engine and separates the final assessment', () => {
   }}/>)
   expect(screen.queryByRole('table')).toBeNull()
   const panel = openUsage()
+  expect(panel.getByRole('columnheader',{name:'总 Tokens'})).toBeTruthy()
   const rows = panel.getAllByRole('row')
   expect(rows).toHaveLength(4)
-  expect(within(rows[1]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['8 次','4.3 秒','4,500'])
-  expect(within(rows[2]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['3 次','6.2 秒','1,000'])
-  expect(within(rows[3]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['2 次','1.5 秒','250'])
+  expect(within(rows[1]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['8 次','4.3 秒','4,500输入 4,000输出 500'])
+  expect(within(rows[2]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['3 次','6.2 秒','1,000输入 800输出 200'])
+  expect(within(rows[3]).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['2 次','1.5 秒','250输入 200输出 50'])
   fireEvent.click(panel.getByRole('button', {name:'关闭'}))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -38,7 +39,7 @@ it('reads historic stage totals and explains a run entirely served by cache', ()
     {id:'two',name:'第二阶段',seconds:2.3,requests:0,prompt_tokens:0,completion_tokens:0,cache_hits:1},
   ]}}/>)
   const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
-  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次缓存命中 2 次','3.5 秒','0'])
+  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次缓存命中 2 次','3.5 秒','0输入 0输出 0'])
   expect(screen.queryByText('第一阶段')).toBeNull()
 })
 
@@ -47,7 +48,7 @@ it('shows requests, cache hits, and tokens for TrajDebug together in a multi-eng
     comparison:{state:'aligned',primary:'trajdebug'}, engine_runs:{trajdebug:{status:'completed'}},
   }}/>)
   const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
-  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['5 次缓存命中 9 次','3 秒','1,000'])
+  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['5 次缓存命中 9 次','3 秒','1,000输入 800输出 200'])
 })
 
 it('shows reuse of a complete engine result with zero requests and tokens', () => {
@@ -55,5 +56,14 @@ it('shows reuse of a complete engine result with zero requests and tokens', () =
     usage:{requests:0,prompt_tokens:0,completion_tokens:0,cache_hits:1,cache_scope:'engine_result'},
   }}/>)
   const row = openUsage().getByRole('row',{name:/CHIEF-S/})
-  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次复用引擎结果','0 秒','0'])
+  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次复用引擎结果','0 秒','0输入 0输出 0'])
+})
+
+it('shows available input usage without treating missing output as zero', () => {
+  render(<DiagnosisUsage report={{...report,usage:{requests:1,prompt_tokens:2300}}}/>)
+  const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
+  const tokens = within(within(row).getAllByRole('cell')[2])
+  expect(tokens.getByText('—',{exact:true})).toBeTruthy()
+  expect(tokens.getByText('输入 2,300')).toBeTruthy()
+  expect(tokens.getByText('输出 —')).toBeTruthy()
 })

@@ -65,9 +65,11 @@ export default function DiagnosisUsage({report}: {report:Report}) {
   return <TraceInfoPanel title="算法用量" icon={ChartColumn}>
     <div className="diagnosis-usage">
       <table aria-label="算法用量明细">
-        <thead><tr><th scope="col">算法</th><th scope="col">调用次数</th><th scope="col">耗时</th><th scope="col">Tokens</th></tr></thead>
+        <thead><tr><th scope="col">算法</th><th scope="col">调用次数</th><th scope="col">耗时</th><th scope="col">总 Tokens</th></tr></thead>
         <tbody>{rows.map(({label,seconds,usage}) => {
           const tokens = totalTokens(usage)
+          const input = usage?.prompt_tokens
+          const output = usage?.completion_tokens
           return <tr key={label}>
             <th scope="row">{label}</th>
             <td>
@@ -77,7 +79,13 @@ export default function DiagnosisUsage({report}: {report:Report}) {
               </small> : null}
             </td>
             <td>{seconds == null ? '—' : `${decimals.format(seconds)} 秒`}</td>
-            <td>{tokens == null ? '—' : integers.format(tokens)}</td>
+            <td>
+              <span>{tokens == null ? '—' : integers.format(tokens)}</span>
+              {input != null || output != null ? <small className="diagnosis-token-breakdown">
+                <span>输入 {input == null ? '—' : integers.format(input)}</span>
+                <span>输出 {output == null ? '—' : integers.format(output)}</span>
+              </small> : null}
+            </td>
           </tr>
         })}</tbody>
       </table>

@@ -392,9 +392,11 @@
 .diagnosis-usage th:first-child{text-align:left}
 .diagnosis-usage thead th{background:var(--surface);font-size:12px;color:#52627c;white-space:nowrap}
 .diagnosis-usage tbody :is(th,td){border-top:1px solid var(--border);vertical-align:top}
-.diagnosis-usage tbody th{font-weight:600}
+.diagnosis-usage tbody th{font-weight:600;overflow-wrap:normal}
 .diagnosis-usage td{white-space:nowrap}
-.diagnosis-cache-hits{display:block;margin-top:3px;color:#61718b;font-size:11px;line-height:1.4}
+.diagnosis-cache-hits,.diagnosis-token-breakdown{display:block;margin-top:3px;color:#61718b;font-size:11px;line-height:1.4}
+.diagnosis-cache-hits{white-space:normal}
+.diagnosis-token-breakdown{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:2px 8px}
 
 .ws-layout>.ws-main.ws-fit-main{display:flex;flex-direction:column;overflow:clip;padding-block:clamp(10px,2dvh,24px)}
 .ws-fit-main>.alert:not(.ws-toast){flex-shrink:0;max-height:15dvh;margin-bottom:8px;overflow:auto;overflow-wrap:anywhere}
