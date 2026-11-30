@@ -5,7 +5,7 @@ from .diagnosis.review_policy import AGREEMENT_STATES, review_status
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
 FEEDBACK_LABELS = {"queued": "排队中", "running": "生成中", "completed": "已生成", "failed": "生成失败"}
-ENGINE_LABELS = {"trajdebug": "TrajDebug", "agentdebugx": "AgentDebugX", "chief": "CHIEF"}
+ENGINE_LABELS = {"trajdebug": "TrajDebug-S", "agentdebugx": "AgentDebugX-S", "chief": "CHIEF-S"}
 COMPARISON_LABELS = {
     "aligned": "同一步骤，各路均有原文引用",
     "same_step": "同一步骤，原文引用有缺口",
@@ -39,10 +39,11 @@ def markdown_report(trace, job, reviews, feedback=None):
         lines += ["历史合成数据，未运行模型。", ""]
     else:
         lines += [f"诊断模型：{result.get('model') or '未记录'}", ""]
-        if result.get("algorithm") == "CHIEF":
-            lines += ["诊断引擎：CHIEF", ""]
-            if agent := result.get("root_cause_agent"):
-                lines += [f"根因 Agent：{agent}", ""]
+        algorithm = result.get("algorithm") or ""
+        if label := ENGINE_LABELS.get(algorithm.lower()):
+            lines += [f"诊断引擎：{label}", ""]
+        if algorithm == "CHIEF" and (agent := result.get("root_cause_agent")):
+            lines += [f"根因 Agent：{agent}", ""]
     synthesis = result.get("synthesis") or {}
     if "critical_step" in synthesis:
         lines += ["## 综合分析", "", synthesis["summary"], ""]

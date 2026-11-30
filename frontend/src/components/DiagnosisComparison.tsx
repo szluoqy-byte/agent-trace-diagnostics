@@ -1,9 +1,8 @@
 import {ArrowUpRight, CircleCheck} from 'lucide-react'
+import {engineLabel,engines,uiText} from '../branding'
 import type {EngineName, Evidence, EvidenceSupport, Report, ReviewData} from '../types'
 import Citation from './Citation'
 
-export const engineLabels = {trajdebug: 'TrajDebug', agentdebugx: 'AgentDebugX', chief: 'CHIEF'}
-export const engines = ['trajdebug', 'agentdebugx', 'chief'] as const
 const synthesisStatusLabels = {
   running: '正在综合已完成的诊断结果…',
   incomplete: '综合评估未完成。',
@@ -38,7 +37,7 @@ export function AgentDebugXDetails({report, jobId, onJump, section = 'all'}: {
       <h3>原文证据</h3>
       {report.evidence?.length ? report.evidence.map((evidence, index) =>
         <Citation key={index} evidence={evidence} onJump={onJump}/>) : <p className="muted">暂无可展示的原文引用。</p>}
-      {report.warnings?.map(warning => <p className="diagnosis-note" key={warning}>{warning}</p>)}
+      {report.warnings?.map(warning => <p className="diagnosis-note" key={warning}>{uiText(warning)}</p>)}
     </> : null}
     {section === 'all' || section === 'recovery' ? <>
       <h3>恢复推演</h3>
@@ -53,7 +52,7 @@ export function AgentDebugXDetails({report, jobId, onJump, section = 'all'}: {
         {item.evidence?.map((text, position) => <p key={position}>{text}</p>)}
       </li>)}</ul> : <p className="muted">本次诊断没有检测发现。</p>}
     </> : null}
-    {jobId ? <a className="text-button" href={`/api/jobs/${jobId}/artifacts/agentdebugx`} download>下载 AgentDebugX 原始报告</a> : null}
+    {jobId ? <a className="text-button" href={`/api/jobs/${jobId}/artifacts/agentdebugx`} download>下载 {engineLabel('agentdebugx')} 原始报告</a> : null}
   </div>
 }
 
@@ -114,7 +113,7 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
       const showMissingStep = showStep && run.status === 'completed' && step == null
       const legacyReference = engine === 'chief' && !included && comparison && run.status === 'completed'
       return <section key={engine} className="instance-card">
-        <div className="instance-top"><h3>{engineLabels[engine]}</h3>
+        <div className="instance-top"><h3>{engineLabel(engine)}</h3>
           {legacyReference ? <span className="mini-meta">历史复核参考</span> : null}
           {!assessment ? <span className="mini-meta">{run.status === 'completed' ? '已完成' : run.status === 'failed' ? '失败' : '运行中'}</span> : null}
         </div>
@@ -125,8 +124,8 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
           </button> : showMissingStep ? <span className="engine-candidate-confidence">关键步骤未确定</span> : null}
           {assessment ? <span className="engine-candidate-confidence" title={assessment.reason}>候选置信度 <strong>{supportLabels[assessment.support] ?? '低'}</strong></span> : null}
         </div> : null}
-        {run.error || conclusion?.summary ? <p>{run.error || conclusion?.summary}</p> : null}
-        <button type="button" className="text-button" onClick={() => onEngine(engine)}>查看{engineLabels[engine]}详情</button>
+        {run.error || conclusion?.summary ? <p>{run.error ? uiText(run.error) : conclusion?.summary}</p> : null}
+        <button type="button" className="text-button" onClick={() => onEngine(engine)}>查看{engineLabel(engine)}详情</button>
       </section>
     })}
     </div>

@@ -1,6 +1,6 @@
 import {useId} from 'react'
 import type {DiagnosisLevel, DiagnosisMode} from '../types'
-import {engineLabels} from './DiagnosisComparison'
+import {engineLabel} from '../branding'
 
 const levels = ['fast', 'standard', 'deep'] as const
 export const defaultDiagnosisLevel: DiagnosisLevel = 'standard'
@@ -27,8 +27,8 @@ export function diagnosisLevelFor(mode?: DiagnosisMode): DiagnosisLevel {
 }
 
 export function diagnosisDepthLabel(mode: DiagnosisMode) {
-  if (mode === 'trajdebug' || mode === 'chief') return `${engineLabels[mode]} 单路`
-  if (mode === 'dual') return 'TrajDebug + AgentDebugX'
+  if (mode === 'trajdebug' || mode === 'chief') return `${engineLabel(mode)} 单路`
+  if (mode === 'dual') return `${engineLabel('trajdebug')} + ${engineLabel('agentdebugx')}`
   const {label, name} = options[diagnosisLevelFor(mode)]
   return `${label} · ${name}`
 }

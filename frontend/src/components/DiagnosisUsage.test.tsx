@@ -37,7 +37,7 @@ it('reads historic stage totals and explains a run entirely served by cache', ()
     {id:'one',name:'第一阶段',seconds:1.2,requests:0,prompt_tokens:0,completion_tokens:0,cache_hits:1},
     {id:'two',name:'第二阶段',seconds:2.3,requests:0,prompt_tokens:0,completion_tokens:0,cache_hits:1},
   ]}}/>)
-  const row = openUsage().getByRole('row',{name:/TrajDebug/})
+  const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
   expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次缓存命中 2 次','3.5 秒','0'])
   expect(screen.queryByText('第一阶段')).toBeNull()
 })
@@ -46,6 +46,6 @@ it('shows requests, cache hits, and tokens for TrajDebug together in a multi-eng
   render(<DiagnosisUsage report={{...report, duration_seconds:3, usage:{requests:5,prompt_tokens:800,completion_tokens:200,cache_hits:9},
     comparison:{state:'aligned',primary:'trajdebug'}, engine_runs:{trajdebug:{status:'completed'}},
   }}/>)
-  const row = openUsage().getByRole('row',{name:/TrajDebug/})
+  const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
   expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['5 次缓存命中 9 次','3 秒','1,000'])
 })

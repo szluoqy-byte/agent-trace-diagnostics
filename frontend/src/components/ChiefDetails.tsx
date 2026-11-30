@@ -1,4 +1,5 @@
 import type {Evidence, Report} from '../types'
+import {engineLabel} from '../branding'
 import Citation from './Citation'
 
 interface ChiefOutput {
@@ -34,6 +35,7 @@ export default function ChiefDetails({report, jobId, onJump, section}: {
   const output = report.official_output as ChiefOutput | undefined
   const graph = output?.dag_graph
   const candidates = output?.candidates?.candidate_error_steps ?? []
+  const label = engineLabel('chief')
   return <div className="engine-evidence">
     {section === 'evidence' ? <>
       <h3>关键步骤原文</h3>
@@ -45,7 +47,7 @@ export default function ChiefDetails({report, jobId, onJump, section}: {
           <button type="button" className="text-button" onClick={() => onJump({step:item.step_id, quote:''})}>步骤 #{item.step_id}</button>
           {item.agent_in_step.length ? <span> · {item.agent_in_step.join('、')}</span> : null}
           {typeof item.confidence === 'number' && item.confidence >= 0 && item.confidence <= 1
-            ? <span className="mini-meta" title={`CHIEF 原始评分 ${item.confidence}`}> · CHIEF 候选置信度 {item.confidence >= 0.8 ? '高' : item.confidence >= 0.5 ? '中' : '低'}</span> : null}
+            ? <span className="mini-meta" title={`${label} 原始评分 ${item.confidence}`}> · {label} 候选置信度 {item.confidence >= 0.8 ? '高' : item.confidence >= 0.5 ? '中' : '低'}</span> : null}
           {item.irrecoverability_issue.reason || item.data_issue.explanation ?
             <p>{item.irrecoverability_issue.reason || item.data_issue.explanation}</p> : null}
         </li>
@@ -53,7 +55,7 @@ export default function ChiefDetails({report, jobId, onJump, section}: {
     </> : <>
       <h3>因果回溯</h3>
       {graph ? <>
-        <p className="muted">以下依赖和数据流由 CHIEF 根据轨迹推断，请结合原文核验。</p>
+        <p className="muted">以下依赖和数据流由 {label} 根据轨迹推断，请结合原文核验。</p>
         {graph.subtask_edges.length ? <ul>{graph.subtask_edges.map((edge, index) =>
           <li key={index}><strong>{edge.from} → {edge.to}</strong> {edge.explanation}</li>
         )}</ul> : null}
@@ -69,6 +71,6 @@ export default function ChiefDetails({report, jobId, onJump, section}: {
         </details>)}
       </> : <p className="muted">本次诊断没有因果图。</p>}
     </>}
-    {jobId ? <a className="text-button" href={`/api/jobs/${jobId}/artifacts/chief`} download>下载 CHIEF 原始报告</a> : null}
+    {jobId ? <a className="text-button" href={`/api/jobs/${jobId}/artifacts/chief`} download>下载 {label} 原始报告</a> : null}
   </div>
 }

@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import {uiText} from '../branding'
+import {engineForAlgorithm,engineLabel,engines,uiText} from '../branding'
 import Citation from './Citation'
 import Tabs from './Tabs'
 import FeedbackPanel from './FeedbackPanel'
-import DiagnosisComparison, {AgentDebugXDetails, engineLabels, engines} from './DiagnosisComparison'
+import DiagnosisComparison, {AgentDebugXDetails} from './DiagnosisComparison'
 import ChiefDetails from './ChiefDetails'
 import {responsibilityLabels} from '../patterns'
 import { ArrowUpRight, CircleCheck, UserRoundCheck, ScanSearch, GitBranch, Flag, ChevronRight, RotateCcw } from 'lucide-react'
@@ -38,7 +38,8 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
   const [instanceFilter, setInstanceFilter] = useState('all')
   const [selectedEngine, setEngine] = useState<EngineName | 'overview'>('overview')
   const dual = !!combined?.engine_runs
-  const activeEngines = engines.filter(id => dual ? !!combined?.engine_runs?.[id] : combined?.algorithm === engineLabels[id])
+  const reportedEngine = engineForAlgorithm(combined?.algorithm)
+  const activeEngines = dual ? engines.filter(id => !!combined?.engine_runs?.[id]) : reportedEngine ? [reportedEngine] : []
   const engine = selectedEngine !== 'overview' && activeEngines.includes(selectedEngine) ? selectedEngine : 'overview'
   const overview = dual && engine === 'overview'
   const primary = combined?.comparison?.primary
@@ -62,8 +63,9 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
   const reviewMatchesAttribution = !review || (review.data.decision !== 'rejected' &&
     review.data.critical_step === ai?.critical_step && review.data.category === ai?.category)
   const conclusionInstance = reviewMatchesAttribution ? modelInstance : undefined
-  const agentDebugX = report?.algorithm === 'AgentDebugX'
-  const chief = report?.algorithm === 'CHIEF'
+  const reportEngine = engineForAlgorithm(report?.algorithm)
+  const agentDebugX = reportEngine === 'agentdebugx'
+  const chief = reportEngine === 'chief'
   const standardDiagnosis = !agentDebugX && !chief
   const showAttribution = report?.task_outcome !== 'succeeded' && report?.official_output?.task_success !== true
   const filtered = instanceFilter === 'responsible' ? instances.filter(i => i.terminal_relevant) : instances
@@ -100,8 +102,7 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
     : feedbackTab ? job?.feedback_unavailable_reason || '使用当前诊断重新生成改进建议'
     : activeEngines.length > 2 ? '重新运行本条轨迹的多路诊断与综合分析'
     : dual ? '重新运行本条轨迹的两路诊断与综合分析'
-    : chief ? '重新运行本条轨迹的 CHIEF 诊断'
-    : agentDebugX ? '重新运行本条轨迹的 AgentDebugX 诊断'
+    : chief || agentDebugX ? `重新运行本条轨迹的 ${engineLabel(reportEngine)} 诊断`
     : '重新分析本条轨迹并生成诊断结论、错误实例和触发证据'
   const regenerateButton = canShowRegenerate ? <span className="inspector-regenerate" title={regenerateTips}>
         <button type="button" className="secondary small" aria-label={regenerateLabel}
@@ -170,7 +171,7 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
       : <>
         {activeEngines.length ? <div className="inspector-toolbar inspector-engine-tabs">
           <Tabs id="inspection-engine" label="诊断结果" className="inspector-tabs"
-            items={[{id:'overview',label:'结论总览'}, ...activeEngines.map(id => ({id,label:engineLabels[id]}))]}
+            items={[{id:'overview',label:'结论总览'}, ...activeEngines.map(id => ({id,label:engineLabel(id)}))]}
             active={engine} onChange={selectEngine}/>
         </div> : null}
         <div className="inspector-view-panel" role={activeEngines.length ? 'tabpanel' : undefined}

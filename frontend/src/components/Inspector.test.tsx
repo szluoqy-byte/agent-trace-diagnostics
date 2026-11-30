@@ -15,7 +15,7 @@ const job: Job = {id:'job',trace_id:'trace',mode:'live',status:'completed',stage
 it('shows relocated origins and only jumps from verified quotes', () => {
   const jump=vi.fn()
   render(<Inspector job={job} report={report} onJump={jump} onReview={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug'}))
+  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   fireEvent.click(screen.getByRole('tab',{name:/错误实例/}))
   expect(screen.getByText('初始信号 #4 → 有效错误承诺 #7')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'起点 #7'}))
@@ -42,7 +42,7 @@ it('regenerates diagnostics or feedback according to the active tab', () => {
     status:'completed',error:null,created_at:job.created_at,updated_at:job.updated_at}}
   const props = {report,onJump:vi.fn(),onReview:vi.fn(),onRegenerate:regenerate,onRegenerateFeedback:regenerateFeedback}
   const {rerender} = render(<Inspector job={withFeedback} {...props}/>)
-  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug'}))
+  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   for (const tab of [/诊断结论/, /错误实例/, /触发证据/]) {
     fireEvent.click(screen.getByRole('tab',{name:tab}))
     fireEvent.click(screen.getByRole('button',{name:'重新生成本条轨迹诊断'}))
@@ -111,9 +111,9 @@ it('opens dual synthesis first and keeps engine-specific inspection tabs', () =>
   expect(mainTabs.getAllByRole('tab').map(item=>item.textContent)).toEqual(['综合分析','改进建议'])
   expect(screen.getByRole('tab',{name:'综合分析'}).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText('两路对授权步骤存在分歧')).toBeTruthy()
-  expect(screen.getByRole('heading',{name:'TrajDebug'})).toBeTruthy()
-  expect(screen.getByRole('heading',{name:'AgentDebugX'})).toBeTruthy()
-  const agentCard = screen.getByRole('heading',{name:'AgentDebugX'}).closest('section')!
+  expect(screen.getByRole('heading',{name:'TrajDebug-S'})).toBeTruthy()
+  expect(screen.getByRole('heading',{name:'AgentDebugX-S'})).toBeTruthy()
+  const agentCard = screen.getByRole('heading',{name:'AgentDebugX-S'}).closest('section')!
   expect(within(agentCard).getByText('候选置信度')).toBeTruthy()
   expect(within(agentCard).getByText('高')).toBeTruthy()
   expect(screen.queryByText(/综合分析引文/)).toBeNull()
@@ -121,25 +121,25 @@ it('opens dual synthesis first and keeps engine-specific inspection tabs', () =>
   expect(jump).toHaveBeenLastCalledWith({step:7,quote:''})
   fireEvent.click(screen.getByRole('button',{name:/综合关键步骤 #4.*定位轨迹/}))
   expect(jump).toHaveBeenLastCalledWith({step:4,quote:''})
-  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug'}))
+  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   expect(within(screen.getByRole('tablist',{name:'引擎诊断内容'})).queryByRole('tab',{name:'改进建议'})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:/错误实例/}))
   expect(screen.getByText('退款授权')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab',{name:'结论总览'}))
-  fireEvent.click(screen.getByRole('button',{name:'查看AgentDebugX详情'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看AgentDebugX-S详情'}))
   expect(screen.queryByRole('tab',{name:/错误实例/})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'原文证据'}))
   expect(screen.getByText('“原文”')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab',{name:'恢复推演'}))
   expect(screen.getByText('验证授权')).toBeTruthy()
   fireEvent.click(mainTabs.getByRole('tab',{name:'改进建议'}))
-  expect(screen.queryByRole('tab',{name:'AgentDebugX'})).toBeNull()
+  expect(screen.queryByRole('tab',{name:'AgentDebugX-S'})).toBeNull()
   expect(screen.queryByRole('tablist',{name:'引擎诊断内容'})).toBeNull()
   expect(generate).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'生成改进建议'}))
   expect(generate).toHaveBeenCalledTimes(1)
   fireEvent.click(mainTabs.getByRole('tab',{name:'综合分析'}))
-  expect(screen.getByRole('tab',{name:'AgentDebugX'}).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab',{name:'AgentDebugX-S'}).getAttribute('aria-selected')).toBe('true')
 })
 
 it('shows only the AgentDebugX and CHIEF views for a Standard run', () => {
@@ -150,9 +150,9 @@ it('shows only the AgentDebugX and CHIEF views for a Standard run', () => {
     engine_runs:{agentdebugx:{status:'completed'},chief:{status:'completed',report:chief}}}
   render(<Inspector job={{...job,result:standard}} report={standard} onJump={vi.fn()} onReview={vi.fn()}/>)
   expect(screen.getByRole('tab',{name:'综合分析'}).getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('tab',{name:'AgentDebugX'})).toBeTruthy()
-  expect(screen.queryByRole('tab',{name:'TrajDebug'})).toBeNull()
-  fireEvent.click(screen.getByRole('tab',{name:'CHIEF'}))
+  expect(screen.getByRole('tab',{name:'AgentDebugX-S'})).toBeTruthy()
+  expect(screen.queryByRole('tab',{name:'TrajDebug-S'})).toBeNull()
+  fireEvent.click(screen.getByRole('tab',{name:'CHIEF-S'}))
   expect(screen.getByText('CHIEF 归因')).toBeTruthy()
 })
 
@@ -181,7 +181,7 @@ it.each(['completed', 'failed'] as const)('shows the clickable agreed step with 
   expect(screen.queryByText('待人工复核')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:/一致关键步骤 #7.*定位轨迹/}))
   expect(jump).toHaveBeenCalledWith({step:7,quote:''})
-  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug'}))
+  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   expect(screen.getByText('免复核')).toBeTruthy()
 })
 
@@ -229,13 +229,13 @@ it('shows all three participants and can adopt and inspect the CHIEF candidate',
   render(<Inspector job={{...job,result:combined}} report={combined} onJump={jump} onReview={vi.fn()}/>)
   expect(screen.getByText('纳入综合评估 3 路')).toBeTruthy()
   expect(screen.queryByText('历史复核参考')).toBeNull()
-  const chiefCard = screen.getByRole('heading',{name:'CHIEF'}).closest('section')!
+  const chiefCard = screen.getByRole('heading',{name:'CHIEF-S'}).closest('section')!
   expect(within(chiefCard).getByText('高')).toBeTruthy()
-  const adCard = screen.getByRole('heading',{name:'AgentDebugX'}).closest('section')!
+  const adCard = screen.getByRole('heading',{name:'AgentDebugX-S'}).closest('section')!
   expect(within(adCard).getByText('低')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:/综合关键步骤 #3.*定位轨迹/}))
   expect(jump).toHaveBeenLastCalledWith({step:3,quote:''})
-  fireEvent.click(screen.getByRole('button',{name:'查看CHIEF详情'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看CHIEF-S详情'}))
   expect(screen.getByText('根因 Agent · billing')).toBeTruthy()
   expect(within(screen.getByRole('tablist',{name:'引擎诊断内容'})).queryByRole('tab',{name:'改进建议'})).toBeNull()
   for (const tab of ['诊断结论', '证据与候选', '因果回溯']) {
@@ -250,7 +250,7 @@ it('shows all three participants and can adopt and inspect the CHIEF candidate',
   expect(jump).toHaveBeenLastCalledWith({step:3,quote:''})
   fireEvent.click(screen.getByRole('button',{name:/定位原文/}))
   expect(jump).toHaveBeenLastCalledWith(source)
-  expect(screen.getByRole('link',{name:'下载 CHIEF 原始报告'}).getAttribute('href')).toBe('/api/jobs/job/artifacts/chief')
+  expect(screen.getByRole('link',{name:'下载 CHIEF-S 原始报告'}).getAttribute('href')).toBe('/api/jobs/job/artifacts/chief')
   fireEvent.click(screen.getByRole('tab',{name:'因果回溯'}))
   expect(screen.getByText('S1 · 提交退款 · 步骤 1-3')).toBeTruthy()
 })
@@ -260,7 +260,7 @@ it('distinguishes a missing CHIEF key step from a successful trace', () => {
     attribution:{...report.attribution!,critical_step:null,critical_instance_id:null}}
   const jump = vi.fn()
   const {rerender} = render(<Inspector job={{...job,result:chief}} report={chief} onJump={jump} onReview={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('tab',{name:'CHIEF'}))
+  fireEvent.click(screen.getByRole('tab',{name:'CHIEF-S'}))
   fireEvent.click(screen.getByRole('tab',{name:'证据与候选'}))
   const control = screen.getByRole<HTMLButtonElement>('button',{name:'未确定'})
   expect(control.disabled).toBe(true)
@@ -284,12 +284,12 @@ it('shows the combined assessment and CHIEF candidates even without a CHIEF fina
       assessments:{chief:{support:'low',reason:'CHIEF 未选出最终步骤'}},evidence:[],model:'fixture',calls:1}}
   const jump = vi.fn()
   render(<Inspector job={{...job,result:combined}} report={combined} onJump={jump} onReview={vi.fn()}/>)
-  const card = screen.getByRole('heading',{name:'CHIEF'}).closest('section')!
+  const card = screen.getByRole('heading',{name:'CHIEF-S'}).closest('section')!
   expect(within(card).getByText('低')).toBeTruthy()
   expect(within(card).getByText('关键步骤未确定')).toBeTruthy()
-  fireEvent.click(within(card).getByRole('button',{name:'查看CHIEF详情'}))
+  fireEvent.click(within(card).getByRole('button',{name:'查看CHIEF-S详情'}))
   fireEvent.click(screen.getByRole('tab',{name:'证据与候选'}))
-  expect(screen.getByText(/CHIEF 候选置信度 中/)).toBeTruthy()
+  expect(screen.getByText(/CHIEF-S 候选置信度 中/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'步骤 #3'}))
   expect(jump).toHaveBeenCalledWith({step:3,quote:''})
 })

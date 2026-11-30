@@ -283,9 +283,9 @@ def test_chief_task_uses_saved_connection_and_participates_in_synthesis(tmp_path
                 assert set(synthesis["assessments"]) == engines
                 assert synthesis["preferred_engine"] == ("agentdebugx" if bad_chief else "chief")
         markdown = client.get(f"/api/jobs/{job['id']}/export?format=md").text
-        assert "CHIEF" in markdown
+        assert "CHIEF-S" in markdown
         if mode == "dual_chief" and not bad_chief and scenario != "aligned":
-            assert "CHIEF · #3 · 候选置信度 高" in markdown
+            assert "CHIEF-S · #3 · 候选置信度 高" in markdown
         if mode == "dual_chief" and scenario == "normal":
             response = client.post(f"/api/jobs/{job['id']}/reviews", json={
                 "decision": "confirmed", "critical_step": 3, "category": "", "summary": synthesis["summary"],
