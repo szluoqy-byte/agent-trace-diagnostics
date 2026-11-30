@@ -6,7 +6,7 @@
 
 ## 运行边界
 
-FastAPI / SQLite 队列 → `engine.diagnose` 输入适配 → 独立 Python 子进程 → 运行固定版本的官方五阶段 → 展示适配 → 人工复核与导出。
+FastAPI / SQLite 队列 → 公共输入转换 → TrajDebug 运行器 → 独立 Python 子进程运行官方五阶段 → 展示适配 → 人工复核与导出。 [运行器](../backend/tracelens/diagnosis/engines/trajdebug/runner.py)
 
 1. `StageACompressor.process_file` 逐步生成三档压缩；短消息和适用的机器输出由官方逻辑跳过模型压缩。
 2. `StageBDetector.process_file` 按官方 `judgable` 筛选，使用分层历史逐步发现错误承诺与冲突依据。
@@ -31,9 +31,9 @@ FastAPI / SQLite 队列 → `engine.diagnose` 输入适配 → 独立 Python 子
 
 ## 版本与历史
 
-官方反馈通过 `feedback.py` 与隔离的 `feedback_worker.py` 执行原样保存的 `applications/generate_feedback.py`。建议与诊断共享工作槽，单独存入 `feedback_runs`，输入来自原有诊断产物。建议重试保留历史产物，并使用新的缓存空间。详见 [官方改进建议](feedback.md)。
+官方反馈通过独立进程执行原样保存的 `applications/generate_feedback.py`。建议与诊断共享工作槽，单独存入 `feedback_runs`，输入来自原有诊断产物。建议重试保留历史产物，并使用新的缓存空间。 [反馈编排](../backend/tracelens/workflows/improvements/feedback.py) · [官方改进建议](feedback.md)
 
-工作台接收 DeepAgent 与 OTel GenAI。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。详见 [OTel GenAI 接入说明](otel-genai.md)。
+工作台接收 DeepAgent 与 OTel GenAI。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
 
 当前结果使用 `schema_version=2`，引用展示版本为 `official_views_v1`。旧格式报告作为历史诊断展示，支持重新运行。人工复核和算法输出各自保存。
 

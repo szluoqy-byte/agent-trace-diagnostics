@@ -10,11 +10,13 @@ from test_diagnosis_engines import dual_answer
 from test_trajdebug import pipeline_trace, provider
 from tracelens._vendor.chief.pipeline import parse_subtasks
 from tracelens.config import Settings
-from tracelens.diagnosis.chief import diagnose_chief, present_chief, run_pipeline, to_chief, valid_partition
-from tracelens.llm import ModelError
+from tracelens.diagnosis.engines.chief.runner import (
+    diagnose_chief, present_chief, run_pipeline, to_chief, valid_partition,
+)
+from tracelens.model_runtime.errors import ModelError
 from tracelens.main import create_app
-from tracelens.model_concurrency import ModelSlots
-from tracelens.normalize import parse_upload
+from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.trajectories.ingest import parse_upload
 
 
 def chief_answer(system, user, *, step=1, quote="issue_refund()"):
@@ -189,7 +191,7 @@ def test_chief_task_uses_saved_connection_and_participates_in_synthesis(tmp_path
     if scenario == "trajdebug_failed":
         async def fail_standard(*_):
             raise ModelError("Fixture engine failure")
-        monkeypatch.setattr("tracelens.queue.diagnose", fail_standard)
+        monkeypatch.setattr("tracelens.diagnosis.orchestrator.diagnose_trajdebug", fail_standard)
 
     def answer(system, user):
         if system.startswith("Produce up to three engineering recommendations"):

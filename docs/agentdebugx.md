@@ -21,7 +21,7 @@
 ## 源码与模板维护
 
 - 上游代码和许可证位于 [源码目录](../backend/tracelens/_vendor/agentdebugx/)。[完整性清单](../backend/tracelens/_vendor/agentdebugx/UPSTREAM.json) 记录固定提交、随项目发布的文件哈希，以及被修改文件的上游哈希。
-- [提示词接入补丁](../backend/tracelens/_vendor/agentdebugx/PROMPT_TEMPLATES.patch) 集中记录模板选择入口。中文文案在 [中文提示词目录模块](../backend/tracelens/diagnosis/agentdebugx_prompts.py) 中独立维护。报告和运行快照分别记录采用的模板版本。
+- 提示词接入补丁记录模板选择入口，中文文案在引擎目录中独立维护。报告和运行快照分别记录采用的模板版本。 [接入补丁](../backend/tracelens/_vendor/agentdebugx/PROMPT_TEMPLATES.patch) · [提示词模块](../backend/tracelens/diagnosis/engines/agentdebugx/prompts.py)
 - 升级上游时，从目标提交导出 `src/agentdebug` 与许可证，在暂存目录重放补丁，再更新版本常量和 SHA-256 清单。用本地模型替身验证英文请求、中文分阶段模板、证据回指、双路部分失败和原始报告下载。准确率验收沿用独立的 RSI 流程。
 
 工作台的组件关系见 [系统架构](architecture.md)。

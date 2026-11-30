@@ -11,16 +11,15 @@ from fastapi.testclient import TestClient
 from test_trajdebug import pipeline_trace, provider
 from test_feedback import provider as feedback_provider, seed_job
 from tracelens.config import Settings
-from tracelens.diagnosis.agentdebugx import diagnose_agentdebugx, locate_engine_quote, to_agentdebugx
-from tracelens.diagnosis.agentdebugx_prompts import ZH_PROFILE, EN_PROFILE
-from tracelens.diagnosis.compare import diagnose_dual
+from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx, locate_engine_quote, to_agentdebugx
+from tracelens.diagnosis.engines.agentdebugx.prompts import ZH_PROFILE, EN_PROFILE
+from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.diagnosis.synthesis import SynthesisAnswer, ground_answer, parse_synthesis_answer, project_synthesis, synthesize
-from tracelens.engine import diagnose
 from tracelens.main import create_app
-from tracelens.feedback import generate_feedback
-from tracelens.model_concurrency import ModelSlots
-from tracelens.model_settings_api import test_connection as probe_model
-from tracelens.store import Store
+from tracelens.workflows.improvements.feedback import generate_feedback
+from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.api.model_settings import test_connection as probe_model
+from tracelens.storage.sqlite import Store
 
 
 def agentdebugx_answer(system):
@@ -147,7 +146,7 @@ async def test_all_online_model_paths_share_the_workspace_limit(tmp_path, provid
         pass
 
     report, feedback, probe = await asyncio.wait_for(asyncio.gather(
-        diagnose_dual(pipeline_trace(), settings, progress, diagnose),
+        diagnose_trace(pipeline_trace(), settings, progress, mode="dual"),
         generate_feedback(job, feedback_settings, uuid4().hex),
         probe_model(endpoint, settings.model, settings.api_key, {}, settings),
     ), timeout=20)
@@ -469,7 +468,7 @@ async def test_dual_reports_agentdebugx_http_rejection_without_provider_details(
     async def progress(*_):
         pass
 
-    result = await diagnose_dual(pipeline_trace(), settings, progress, diagnose)
+    result = await diagnose_trace(pipeline_trace(), settings, progress, mode="dual")
     assert result["engine_runs"]["trajdebug"]["status"] == "completed"
     bad = result["engine_runs"]["agentdebugx"]
     assert bad["status"] == "failed" and "HTTP 403" in bad["error"]
@@ -519,8 +518,9 @@ async def test_dual_runs_in_parallel_and_preserves_primary_when_second_engine_fa
     async def progress(*_):
         pass
 
-    monkeypatch.setattr("tracelens.diagnosis.compare.diagnose_agentdebugx", candidate)
-    result = await diagnose_dual(pipeline_trace(), Settings(data_dir=tmp_path), progress, standard)
+    monkeypatch.setattr("tracelens.diagnosis.orchestrator.diagnose_trajdebug", standard)
+    monkeypatch.setattr("tracelens.diagnosis.orchestrator.diagnose_agentdebugx", candidate)
+    result = await diagnose_trace(pipeline_trace(), Settings(data_dir=tmp_path), progress, mode="dual")
     assert result["comparison"] == {"state": "same_step" if missing_quote else "aligned", "primary": "trajdebug",
                                     "engines": ["trajdebug", "agentdebugx"]}
     assert result["engine_runs"]["agentdebugx"]["report"]["attribution"]["critical_step"] == 1
@@ -530,8 +530,8 @@ async def test_dual_runs_in_parallel_and_preserves_primary_when_second_engine_fa
         await candidate()
         raise ValueError("secret provider error")
 
-    monkeypatch.setattr("tracelens.diagnosis.compare.diagnose_agentdebugx", failing_candidate)
-    result = await diagnose_dual(pipeline_trace(), Settings(data_dir=tmp_path), progress, standard)
+    monkeypatch.setattr("tracelens.diagnosis.orchestrator.diagnose_agentdebugx", failing_candidate)
+    result = await diagnose_trace(pipeline_trace(), Settings(data_dir=tmp_path), progress, mode="dual")
     assert result["comparison"]["state"] == "incomplete"
     assert result["algorithm"] == "TrajDebug"
     assert result["engine_runs"]["agentdebugx"]["status"] == "failed"

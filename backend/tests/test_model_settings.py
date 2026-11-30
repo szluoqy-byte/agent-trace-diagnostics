@@ -7,12 +7,12 @@ import httpx
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
-from tracelens.execution import job_settings
+from tracelens.model_runtime.execution import job_settings
 from tracelens.main import create_app
-from tracelens.model_concurrency import ModelSlots
-from tracelens.normalize import normalize
-from tracelens.queue import JobQueue
-from tracelens.store import Store
+from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.trajectories.ingest import normalize
+from tracelens.workflows.queue import JobQueue
+from tracelens.storage.sqlite import Store
 
 
 PATH = '/api/model-configurations'
@@ -170,7 +170,7 @@ def test_connection_probe_and_validation_do_not_return_secrets(tmp_path, monkeyp
     def use_mock_transport(**kwargs):
         return original_client(transport=httpx.MockTransport(provider), **kwargs)
 
-    monkeypatch.setattr('tracelens.model_settings_api.httpx.AsyncClient', use_mock_transport)
+    monkeypatch.setattr('tracelens.api.model_settings.httpx.AsyncClient', use_mock_transport)
     body = {'name': 'Provider', 'model': 'provider-model', 'base_url': 'http://127.0.0.1:9000/v1',
             'api_key': 'probe-private-key', 'request_parameters': {'temperature': 0.3, 'thinking': {'type': 'disabled'}}}
     assert client.post(PATH + '/test', json={**body, 'headers': {'X-Tenant': 'tenant-a'}}).json() == {'ok': True}

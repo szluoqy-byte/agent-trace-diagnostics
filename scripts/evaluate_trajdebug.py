@@ -3,10 +3,10 @@ import argparse
 import json
 from pathlib import Path
 from tracelens.config import Settings
-from tracelens.store import Store
-from tracelens.models import Trajectory
-from tracelens.evaluation import check_evidence, model_input_digest, stage_scores
-from tracelens.trajdebug import to_unified
+from tracelens.storage.sqlite import Store
+from tracelens.trajectories.models import Trajectory
+from tracelens.evaluation.metrics import check_evidence, model_input_digest, stage_scores
+from tracelens.diagnosis.input import to_unified
 
 
 def reference_step(path, trace):

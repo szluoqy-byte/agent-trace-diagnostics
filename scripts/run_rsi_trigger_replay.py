@@ -13,8 +13,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from tracelens.config import Settings
-from tracelens.model_connections import ModelConnections
-from tracelens.trajdebug import present_report, verify_upstream
+from tracelens.model_runtime.connections import ModelConnections
+from tracelens.diagnosis.engines.trajdebug.report import present_report, verify_upstream
 
 
 def load_audit(path: Path):

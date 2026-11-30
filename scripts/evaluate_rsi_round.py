@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 
 from run_rsi_baseline import inputs, write
-from tracelens.evaluation import score_prediction, stage_scores
+from tracelens.evaluation.metrics import score_prediction, stage_scores
 
 POLICIES = ('unsupported_pick', 'supported_chain')
 PARTS = ('train', 'dev', 'heldout', 'external_eval')

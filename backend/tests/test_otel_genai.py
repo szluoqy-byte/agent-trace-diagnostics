@@ -6,11 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
-from tracelens.demo import demo_report
+from tracelens.evaluation.demo import demo_report
 from tracelens.main import create_app
-from tracelens.models import Trajectory
-from tracelens.normalize import fingerprint, parse_upload
-from tracelens.trajdebug import to_unified, verify_upstream
+from tracelens.trajectories.models import Trajectory
+from tracelens.trajectories.ingest import fingerprint, parse_upload
+from tracelens.diagnosis.input import to_unified
+from tracelens.diagnosis.engines.trajdebug.report import verify_upstream
 
 
 @pytest.fixture

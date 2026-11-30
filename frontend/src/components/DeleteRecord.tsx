@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {Trash2} from 'lucide-react'
 import {api, post} from '../api'
 import {useWorkspace} from '../workspace'
-import {Dialog} from './Dialogs'
+import {Dialog} from './Dialog'
 
 type RecordKind = 'diagnosis' | 'failure_patterns' | 'trace'
 

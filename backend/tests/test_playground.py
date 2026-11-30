@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
 from tracelens.main import create_app
-from tracelens.normalize import normalize, parse_upload
+from tracelens.trajectories.ingest import normalize, parse_upload
 
 
 TEMPLATES = Path(__file__).parents[2] / "frontend" / "public" / "templates"
@@ -101,7 +101,7 @@ def test_playground_calls_only_the_selected_playground_connection(tmp_path, monk
                               headers={"Content-Type": "application/json"})
 
     original = httpx.AsyncClient
-    monkeypatch.setattr("tracelens.playground.httpx.AsyncClient",
+    monkeypatch.setattr("tracelens.api.playground.httpx.AsyncClient",
                         lambda **kwargs: original(transport=httpx.MockTransport(provider), **kwargs))
     client = TestClient(app)
     parameters = {"messages": [{"role":"user", "content":"编辑后的输入"}], "max_tokens": 256, "temperature": 0.3}

@@ -4,9 +4,9 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
-from tracelens.demo import demo_report, demo_trace
+from tracelens.evaluation.demo import demo_report, demo_trace
 from tracelens.main import create_app
-from tracelens.pattern_analysis import object_key
+from tracelens.workflows.pattern_analysis import object_key
 
 
 def fixture(tmp_path):

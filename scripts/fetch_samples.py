@@ -7,8 +7,8 @@ from pathlib import Path
 import time
 import urllib.request
 from tracelens.config import Settings
-from tracelens.official_samples import load_official_samples
-from tracelens.trajdebug import UPSTREAM_COMMIT
+from tracelens.evaluation.samples import load_official_samples
+from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT
 
 
 def fetch_file(directory, entry):

@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 import pytest
 
 from tracelens.config import Settings
-from tracelens.feedback import generate_feedback
+from tracelens.workflows.improvements.feedback import generate_feedback
 from tracelens.main import create_app
-from tracelens.normalize import normalize, parse_upload
-from tracelens.store import Store
-from tracelens.trajdebug import present_report, to_unified
+from tracelens.trajectories.ingest import normalize, parse_upload
+from tracelens.storage.sqlite import Store
+from tracelens.diagnosis.engines.trajdebug.report import present_report
+from tracelens.diagnosis.input import to_unified
 
 
 HINT = 'Before issuing a refund, verify the booking timestamp and obtain explicit approval.'
@@ -320,7 +321,7 @@ async def test_cancelling_feedback_kills_its_subprocess(tmp_path, provider, monk
         processes.append(process)
         started.set()
         return process
-    monkeypatch.setattr('tracelens.feedback.asyncio.create_subprocess_exec', spawn)
+    monkeypatch.setattr('tracelens.workflows.improvements.feedback.asyncio.create_subprocess_exec', spawn)
     task = asyncio.create_task(generate_feedback(job, settings, uuid.uuid4().hex))
     await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()

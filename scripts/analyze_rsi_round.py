@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 
 from run_rsi_baseline import inputs
-from tracelens.evaluation import stage_scores
+from tracelens.evaluation.metrics import stage_scores
 
 PARTS = ('train', 'dev', 'heldout', 'external_eval')
 

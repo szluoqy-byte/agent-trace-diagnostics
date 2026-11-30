@@ -11,12 +11,13 @@ from pathlib import Path
 from filelock import FileLock
 
 from tracelens.config import ROOT, Settings
-from tracelens.engine import diagnose
-from tracelens.evaluation import model_input_digest
-from tracelens.llm import ModelError
-from tracelens.model_connections import ModelConnections
-from tracelens.normalize import parse_upload
-from tracelens.trajdebug import UPSTREAM_COMMIT, to_unified, verify_upstream
+from tracelens.diagnosis.engines.trajdebug.runner import diagnose
+from tracelens.evaluation.metrics import model_input_digest
+from tracelens.model_runtime.errors import ModelError
+from tracelens.model_runtime.connections import ModelConnections
+from tracelens.trajectories.ingest import parse_upload
+from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT, verify_upstream
+from tracelens.diagnosis.input import to_unified
 
 
 def write(path, value):

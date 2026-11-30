@@ -6,11 +6,11 @@ from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 from tracelens.config import Settings
-from tracelens.demo import demo_trace, demo_report
-from tracelens.execution import snapshot
+from tracelens.evaluation.demo import demo_trace, demo_report
+from tracelens.model_runtime.execution import snapshot
 from tracelens.main import create_app
-from tracelens.queue import JobQueue
-from tracelens.store import Store
+from tracelens.workflows.queue import JobQueue
+from tracelens.storage.sqlite import Store
 
 
 def setup(tmp_path, count=20):
@@ -403,9 +403,9 @@ async def test_queue_uses_frozen_config_and_auto_feedback(tmp_path,monkeypatch):
         seen.append(('diagnosis',settings.model));return demo_report()
     async def feedback(job,settings,feedback_id):
         seen.append(('feedback',settings.model));return {'hint':'test'}
-    monkeypatch.setattr('tracelens.queue.diagnose',diagnose)
-    monkeypatch.setattr('tracelens.queue.generate_feedback',feedback)
-    monkeypatch.setattr('tracelens.queue.feedback_availability',lambda store,job,settings:(True,''))
+    monkeypatch.setattr('tracelens.diagnosis.orchestrator.diagnose_trajdebug',diagnose)
+    monkeypatch.setattr('tracelens.workflows.queue.generate_feedback',feedback)
+    monkeypatch.setattr('tracelens.workflows.queue.feedback_availability',lambda store,job,settings:(True,''))
     app.state.settings.model='changed-after-start'
     queue=JobQueue(app.state.store,app.state.settings)
     await queue.start()

@@ -8,9 +8,9 @@ import httpx
 from openai import APIError, APIStatusError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
-from ..model_headers import merge_headers
-from ..model_concurrency import ModelSlots
-from ..prompt_language import normalize_prompt_language
+from tracelens.model_runtime.headers import merge_headers
+from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .review_policy import AGREEMENT_STATES
 
 SUPPORT_LABELS = {"high": "高", "medium": "中", "low": "低"}

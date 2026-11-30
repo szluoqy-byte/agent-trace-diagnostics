@@ -1,9 +1,9 @@
 import copy
-from tracelens.citation_views import locate_quote
-from tracelens.demo import demo_trace
-from tracelens.evaluation import check_evidence
-from tracelens.reporting import markdown_report
-from tracelens.trajdebug import present_report
+from tracelens.diagnosis.evidence import locate_quote
+from tracelens.evaluation.demo import demo_trace
+from tracelens.evaluation.metrics import check_evidence
+from tracelens.diagnosis.reporting import markdown_report
+from tracelens.diagnosis.engines.trajdebug.report import present_report
 
 
 def test_original_quote_keeps_original_offsets_and_kind():

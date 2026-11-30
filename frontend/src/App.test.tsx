@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import {api,post} from './api'
-import TraceViewer from './components/TraceViewer'
+import TraceViewer from './features/traces/TraceViewer'
 
 const fixtures = vi.hoisted(() => {
   const ids=['first','second','third',...Array.from({length:9},(_,i)=>`trace${i+4}`)]

@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tracelens.config import Settings
-from tracelens.model_connections import ModelConnections
+from tracelens.model_runtime.connections import ModelConnections
 from tracelens._vendor.trajdebug.detector.utils.model import APIModel
 
 TAGS = ('plan.BadDecomposition, plan.WrongOrder, plan.UnrealisticPlan, plan.GoalDrift, '

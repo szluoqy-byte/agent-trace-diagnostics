@@ -1,6 +1,8 @@
 import pytest
-from tracelens.demo import demo_trace, demo_report
-from tracelens.evaluation import source_step_to_unified, score_prediction, check_evidence, agentrx_gold, stage_scores
+from tracelens.evaluation.demo import demo_trace, demo_report
+from tracelens.evaluation.metrics import (
+    source_step_to_unified, score_prediction, check_evidence, agentrx_gold, stage_scores,
+)
 
 
 def test_original_step_mapping_does_not_confuse_one_and_zero_based_indices():

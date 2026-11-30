@@ -6,10 +6,10 @@ from fastapi.testclient import TestClient
 from test_trajdebug import provider
 
 from tracelens.config import Settings
-from tracelens.deepagent import source_bundle
+from tracelens.trajectories.sources import source_bundle
 from tracelens.main import create_app
-from tracelens.normalize import fingerprint, parse_upload
-from tracelens.trajdebug import to_unified
+from tracelens.trajectories.ingest import fingerprint, parse_upload
+from tracelens.diagnosis.input import to_unified
 
 
 def span(span_id, kind, start, end, *, parent=None, request=None, response=None):

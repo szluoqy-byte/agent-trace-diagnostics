@@ -4,9 +4,9 @@ from time import monotonic, sleep
 from fastapi.testclient import TestClient
 from test_trajdebug import pipeline_trace, provider
 from tracelens.config import Settings
-from tracelens.demo import demo_trace, demo_report
+from tracelens.evaluation.demo import demo_trace, demo_report
 from tracelens.main import create_app
-from tracelens.normalize import parse_upload
+from tracelens.trajectories.ingest import parse_upload
 
 
 def test_import_requires_an_explicit_outcome_before_native_diagnosis(tmp_path, deepagent_template):

@@ -41,7 +41,7 @@ flowchart LR
 
 展示名中的 `-S` 代表 Service（服务），沿用 GTS 的命名含义。原始报告和运行记录继续使用上游算法标识追溯对应基线。
 
-AgentDebugX 提供检测、归因和恢复推演。CHIEF 提供子任务依赖、因果回溯和关键步骤。CHIEF 最终编号缺失时，适配层可通过唯一匹配的候选原文核对并定位。TrajDebug 提供错误触发、错误实例和生命周期。各引擎使用仓库中固定并校验的源码基线，通过运行适配接入统一消息、模型连接和中英文提示词。
+AgentDebugX 提供检测、归因和恢复推演。CHIEF 提供子任务依赖、因果回溯和关键步骤。CHIEF 最终编号缺失时，适配层可通过唯一匹配的候选原文核对并定位。TrajDebug 提供错误触发、错误实例和生命周期。三路共享工作台的轨迹与证据编号，并使用各自的执行输入。TrajDebug 读取统一消息结构，AgentDebugX 转换为事件流，CHIEF 转换为任务与执行历史。各引擎报告通过原有步骤编号回指同一份轨迹。
 
 ## 结果与改进建议
 
@@ -64,6 +64,21 @@ AgentDebugX 提供检测、归因和恢复推演。CHIEF 提供子任务依赖�
 轨迹并发限制同时运行的后台作业，模型并发限制同时发出的模型请求。当前默认诊断模型提供这两个上限。诊断引擎、综合分析、改进建议和连接测试共用模型并发额度。已启动分析的请求超时、重试与输出上限沿用启动时的参数。
 
 Playground 从同一个已采集的模型调用提取可复用的请求和输出，用于编辑调试和差异对比。原始报文以轨迹保存的采集范围为准，调试服务另将本次模型响应正文返回给工作台。调试使用独立配置的模型，与诊断共用模型并发额度。对比在工作台内完成，工具执行和诊断结果存储独立于 Playground。诊断知识库仍为后续接入预留。
+
+## 代码组织
+
+| 目录 | 职责 |
+| --- | --- |
+| `backend/tracelens/main.py`、`api/` | 组装应用和生命周期。按轨迹、诊断、任务、Playground 和设置管理 HTTP 入口。 |
+| `backend/tracelens/trajectories/` | 维护轨迹模型、文件识别、原始来源与调用视图。`adapters/` 分别处理 DeepAgent 和 OTel GenAI。 |
+| `backend/tracelens/diagnosis/` | 公共输入、引擎编排、证据核验、综合分析、复核规则和报告。`engines/` 中每个引擎独立维护运行器、提示词接入或结果转换。 |
+| `backend/tracelens/model_runtime/` | 统一处理模型连接、执行参数、请求参数、Header 与并发控制。 |
+| `backend/tracelens/workflows/`、`storage/` | 工作流管理队列和建议生成。存储层管理 SQLite、任务、报告及删除规则。 |
+| `backend/tracelens/_vendor/` | 保存固定的上游实现、许可证与完整性清单。工作台接入代码放在各引擎目录。 |
+| `frontend/src/features/` | 按轨迹、诊断、任务、模式分析、Playground 和设置组织页面、局部组件与测试。跨功能组件放在 `components/`，全局样式放在 `styles/`。 |
+| `backend/tests/`、`backend/tracelens/evaluation/`、`scripts/` | 后端回归测试独立于业务代码。离线评估模块负责样例及评分，脚本保留启动和评估命令入口。 |
+
+新增轨迹格式从 [接入入口](../backend/tracelens/trajectories/ingest.py) 接入，将原始字段和步骤映射收敛到公共轨迹模型。新增诊断引擎在 `diagnosis/engines/` 增加独立模块，由 [诊断编排](../backend/tracelens/diagnosis/orchestrator.py) 选择并执行。诊断等级与引擎顺序由 [等级配置](../backend/tracelens/diagnosis/modes.py) 定义，运行快照负责保存引擎版本。共享的证据定位、模型请求并发与任务状态仍由各自的公共模块管理。
 
 ## 维护入口
 

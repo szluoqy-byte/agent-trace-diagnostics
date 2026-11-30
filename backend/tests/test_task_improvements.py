@@ -9,8 +9,8 @@ from test_deepagent import completion, export, span
 from test_trajdebug import provider
 from tracelens.config import Settings
 from tracelens.main import create_app
-from tracelens.normalize import fingerprint, parse_upload
-from tracelens.store import Store
+from tracelens.trajectories.ingest import fingerprint, parse_upload
+from tracelens.storage.sqlite import Store
 
 
 TEMPLATES = Path(__file__).parents[2] / 'frontend' / 'public' / 'templates'

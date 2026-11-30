@@ -5,14 +5,15 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
-from tracelens import trajdebug
+from tracelens.diagnosis.engines.trajdebug import report as trajdebug
 from tracelens.config import Settings
-from tracelens.demo import demo_trace, demo_report
-from tracelens.engine import diagnose
-from tracelens.llm import ModelError
-from tracelens.models import Message, Trajectory, RuntimeInput
-from tracelens.normalize import normalize, parse_upload
-from tracelens.trajdebug import present_report, to_unified, verify_upstream
+from tracelens.evaluation.demo import demo_trace, demo_report
+from tracelens.diagnosis.engines.trajdebug.runner import diagnose
+from tracelens.model_runtime.errors import ModelError
+from tracelens.trajectories.models import Message, Trajectory, RuntimeInput
+from tracelens.trajectories.ingest import normalize, parse_upload
+from tracelens.diagnosis.engines.trajdebug.report import present_report, verify_upstream
+from tracelens.diagnosis.input import to_unified
 
 
 def test_native_adapter_preserves_routing_and_removes_gold():
@@ -305,7 +306,7 @@ async def test_cancellation_terminates_the_worker_process(tmp_path, provider, mo
         process = await original(*args, **kwargs)
         processes.append(process)
         return process
-    monkeypatch.setattr('tracelens.engine.asyncio.create_subprocess_exec', spawn)
+    monkeypatch.setattr('tracelens.diagnosis.engines.trajdebug.runner.asyncio.create_subprocess_exec', spawn)
     async def progress(*_):
         started.set()
     task = asyncio.create_task(diagnose(pipeline_trace(), Settings(data_dir=tmp_path, base_url=url, model="fixture", api_key="test"), progress))

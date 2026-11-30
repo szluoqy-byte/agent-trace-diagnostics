@@ -3,11 +3,12 @@ import json
 from fastapi.testclient import TestClient
 import pytest
 from tracelens.config import Settings
-from tracelens.demo import demo_trace
+from tracelens.evaluation.demo import demo_trace
 from tracelens.main import create_app
-from tracelens.normalize import fingerprint
-from tracelens.official_samples import load_official_samples
-from tracelens.trajdebug import UPSTREAM_COMMIT, to_unified
+from tracelens.trajectories.ingest import fingerprint
+from tracelens.evaluation.samples import load_official_samples
+from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT
+from tracelens.diagnosis.input import to_unified
 
 
 def write_corpus(directory):
@@ -72,7 +73,7 @@ def test_formal_workspace_starts_empty_and_disables_validation_entry_points(tmp_
 
 
 def test_restart_does_not_reinsert_demo_into_official_corpus(tmp_path):
-    from tracelens.store import Store
+    from tracelens.storage.sqlite import Store
     sources=tmp_path/'sources';write_corpus(sources)
     store=Store(tmp_path)
     for trace in load_official_samples(sources):store.add_trace(trace)

@@ -150,7 +150,7 @@ cd ..
 
 ## 项目文件
 
-- [系统架构](docs/architecture.md)
+- [系统架构](docs/architecture.md) · [代码目录与扩展入口](docs/architecture.md#代码组织)
 - [TrajDebug 接入与运行参考](docs/trajdebug-integration.md)
 - [用户旅程](docs/user-journey.md)
 - [第一轮 RSI 阶段分析](docs/rsi-round-1-analysis.md)

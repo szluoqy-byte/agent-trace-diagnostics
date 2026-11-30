@@ -4,10 +4,10 @@ import json
 import time
 from fastapi.testclient import TestClient
 from tracelens.config import Settings
-from tracelens.demo import demo_trace
+from tracelens.evaluation.demo import demo_trace
 from tracelens.main import create_app
-from tracelens.queue import JobQueue
-from tracelens.store import Store
+from tracelens.workflows.queue import JobQueue
+from tracelens.storage.sqlite import Store
 
 
 def wait_complete(client, job_id):
@@ -108,7 +108,7 @@ async def test_queue_limits_concurrency_and_persists_failure(tmp_path, monkeypat
         if trace.task_id == '2':
             raise ValueError('expected diagnostic failure')
         return {'mode':'live'}
-    monkeypatch.setattr('tracelens.queue.diagnose',fake_diagnose)
+    monkeypatch.setattr('tracelens.diagnosis.orchestrator.diagnose_trajdebug',fake_diagnose)
     for i in range(5):
         trace=demo_trace(); trace.task_id=str(i); trace.kind='imported'
         store.enqueue(store.add_trace(trace)['id'], 'live')

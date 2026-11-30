@@ -10,9 +10,10 @@ from tempfile import TemporaryDirectory
 import unicodedata
 
 from tracelens._vendor.trajdebug.data_processing.schema import validate_unified
-from tracelens.evaluation import model_input_digest
-from tracelens.normalize import normalize, parse_upload
-from tracelens.trajdebug import UPSTREAM_COMMIT, to_unified
+from tracelens.evaluation.metrics import model_input_digest
+from tracelens.trajectories.ingest import normalize, parse_upload
+from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT
+from tracelens.diagnosis.input import to_unified
 
 VERSION = 'tianluo-rsi-v1'
 RATIOS = {'train': 0.60, 'dev': 0.20, 'heldout': 0.20}

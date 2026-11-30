@@ -87,7 +87,7 @@ def test_delete_unlinked_trace_cleans_standalone_jobs_and_retries_artifacts(tmp_
         raise PermissionError
 
     with monkeypatch.context() as context:
-        context.setattr('tracelens.deletion.shutil.rmtree', locked)
+        context.setattr('tracelens.storage.deletion.shutil.rmtree', locked)
         assert client.delete(path).status_code == 200
         assert files.exists()
     assert client.delete(path).status_code == 404

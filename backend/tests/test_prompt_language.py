@@ -1,4 +1,4 @@
-from tracelens.prompt_language import localize_messages, localize_model, localize_text
+from tracelens.model_runtime.prompt_language import localize_messages, localize_model, localize_text
 
 
 def test_chinese_prompt_routing_preserves_protocol_terms():

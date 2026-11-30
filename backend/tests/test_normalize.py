@@ -1,5 +1,5 @@
 import pytest
-from tracelens.normalize import normalize, parse_upload
+from tracelens.trajectories.ingest import normalize, parse_upload
 
 def test_public_adapters_and_no_hidden_simulator_instruction():
     raw = {"task_id": 12, "reward": 0, "info": {"task": {"instruction": "SECRET HIDDEN GOAL", "actions": ["SECRET ANSWER"]}}, "traj": [{"index": 1, "role": "system", "content": "policy"}, {"index": 2, "role": "user", "content": "visible user request"}, {"index": 3, "role": "assistant", "content": None, "tool_calls": [{"function": {"name": "test", "arguments": "{}"}}]}]}

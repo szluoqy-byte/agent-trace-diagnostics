@@ -22,7 +22,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 日期 | 2026-11-23 |
-| 代码 | `backend/tracelens/trajdebug.py::previous_diagnostic_step` 和 `present_report` |
+| 代码 | [TrajDebug 报告转换](../backend/tracelens/diagnosis/engines/trajdebug/report.py) 中的 `previous_diagnostic_step` 和 `present_report` |
 | 位置 | 官方最终归因结果到工作台报告的适配层 |
 | 问题 | 官方最终选择偶尔返回用户消息或工具消息。原适配器把结果标记为未确定，丢失了可用的前一条 Agent 决策 |
 | 规则 | 仅当官方关键步骤无效时，向前寻找最近一条可诊断的非用户消息。官方原始输出保留不改写，并在报告中记录映射告警 |

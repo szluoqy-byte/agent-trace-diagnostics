@@ -1,0 +1,147 @@
+"""Trace library, imports, execution views and captured source routes."""
+
+import json
+from datetime import timezone
+from typing import Literal
+
+from fastapi import File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from pydantic import AwareDatetime, Field, ValidationError
+
+from tracelens.contracts import Contract
+from tracelens.evaluation.samples import load_official_samples
+from tracelens.storage.deletion import DeleteSelection
+from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
+from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.ingest import parse_upload
+from tracelens.trajectories.models import trajectory_format
+
+from .records import require_trace, write_or_conflict
+
+
+class TraceOutcome(Contract):
+    outcome: Literal['failed','succeeded']
+
+
+class TraceOutcomeBatch(TraceOutcome):
+    ids: list[str] = Field(min_length=1)
+
+
+def attach_trace_routes(app, store, settings):
+    @app.get("/api/traces")
+    def traces():
+        return [{"id": t["id"], "title": t["title"], "created_at": t["created_at"],
+                 **{key: t["data"][key] for key in ("dataset", "task_id", "outcome", "kind", "source")},
+                 "input_format": trajectory_format(t["data"]),
+                 "steps": len(t["data"]["messages"])} for t in store.traces()]
+
+    @app.get("/api/traces/{trace_id}")
+    def trace(trace_id: str):
+        return trace_with_source_summary(require_trace(store, trace_id))
+
+    @app.delete("/api/traces/{trace_id}")
+    def delete_trace(trace_id: str):
+        try:
+            write_or_conflict(lambda: store.delete_trace(trace_id))
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"deleted": True}
+
+    @app.post('/api/traces/batch-delete')
+    def delete_traces(body: DeleteSelection):
+        return store.delete_traces(body.ids)
+
+    @app.get("/api/traces/{trace_id}/execution")
+    def trace_execution(trace_id: str):
+        return execution_view(require_trace(store, trace_id)["data"])
+
+    @app.get('/api/trace-library')
+    def trace_library(
+        page: int = Query(1, ge=1), page_size: Literal['10', '20', '50'] = '10',
+        search: str = Query('', max_length=200),
+        diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed'] = 'all',
+        business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
+        input_format: Literal['all', 'messages', 'otel_genai', 'deepagent'] = 'all',
+        created_from: AwareDatetime | None = None,
+        created_before: AwareDatetime | None = None,
+        selection: bool = False,
+    ):
+        if created_from is not None and created_before is not None and created_from >= created_before:
+            raise HTTPException(422, '入库时间范围无效。')
+        return store.trace_library(page, int(page_size), search.strip(), diagnosis, business, input_format,
+                                   created_from=created_from.astimezone(timezone.utc).isoformat() if created_from is not None else None,
+                                   created_before=created_before.astimezone(timezone.utc).isoformat() if created_before is not None else None,
+                                   selection=selection)
+
+    @app.get('/api/trace-library/{trace_id}/history')
+    def trace_library_history(trace_id: str, latest_only: bool = False):
+        history = store.trace_library_history(trace_id, latest_only=latest_only)
+        if history is None:
+            raise HTTPException(404, '轨迹不存在')
+        return history
+
+    @app.patch('/api/trace-library/{trace_id}/outcome')
+    def fill_trace_outcome(trace_id: str, body: TraceOutcome):
+        try:
+            write_or_conflict(lambda: store.fill_trace_outcome(trace_id, body.outcome))
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {'outcome':body.outcome}
+
+    @app.patch('/api/trace-library/outcomes')
+    def fill_trace_outcomes(body: TraceOutcomeBatch):
+        return store.fill_trace_outcomes(body.ids, body.outcome)
+
+    @app.get("/api/traces/{trace_id}/otel")
+    def otel_source(trace_id: str):
+        data = require_trace(store, trace_id)["data"]
+        provenance = data.get("otel")
+        if not provenance:
+            raise HTTPException(404, "该轨迹没有 OTel 来源")
+        bundle = {**provenance, "message_sources": [{"step": m["step"], "source_refs": m.get("source_refs", [])} for m in data["messages"]]}
+        return Response(json.dumps(bundle, ensure_ascii=False, indent=2), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="otel-source-{trace_id}.json"'})
+
+    @app.get("/api/traces/{trace_id}/deepagent")
+    def deepagent_source(trace_id: str, download: bool = False):
+        data = require_trace(store, trace_id)["data"]
+        if not data.get("deepagent"):
+            raise HTTPException(404, "该轨迹尚未保存 DeepAgent 原始 span")
+        headers = {"Content-Disposition": f'attachment; filename="deepagent-source-{trace_id}.json"'} if download else None
+        return Response(json.dumps(source_bundle(data), ensure_ascii=False, indent=2), media_type="application/json", headers=headers)
+
+    @app.post("/api/import")
+    async def import_files(files: list[UploadFile] = File(...), outcome: str = Form("")):
+        if outcome not in {"", "failed", "succeeded"}:
+            raise HTTPException(422, "运行结果必须为 failed 或 succeeded")
+        if len(files) > 50:
+            raise HTTPException(413, "每批最多导入 50 个文件")
+        parsed, total = [], 0
+        try:
+            for file in files:
+                content = await file.read(10 * 1024 * 1024 + 1)
+                total += len(content)
+                if total > 20 * 1024 * 1024 or len(content) > 10 * 1024 * 1024:
+                    raise HTTPException(413, "单文件最多 10MB，每批最多 20MB")
+                parsed.extend(parse_upload(content, file.filename or "trajectory.json", workbench=True))
+                if len(parsed) > 50:
+                    raise HTTPException(413, "每批最多导入 50 条轨迹")
+        except (ValueError, UnicodeDecodeError, ValidationError) as e:
+            raise HTTPException(422, str(e)) from e
+        if not parsed:
+            raise HTTPException(422, "文件中没有轨迹")
+        for trajectory in parsed:
+            if trajectory.outcome == "unknown" and outcome:
+                trajectory.outcome = outcome
+        # Validate the entire batch before writing anything.
+        return {"trace_ids": [store.add_trace(t)["id"] for t in parsed]}
+
+    @app.post("/api/samples")
+    def samples():
+        if not settings.enable_validation_data:
+            raise HTTPException(404, "当前工作区未启用评测数据导入")
+        try:
+            parsed = load_official_samples(settings.data_dir / "sources")
+        except (ValueError, OSError, KeyError) as exc:
+            raise HTTPException(409, "官方测试集尚未下载或校验失败，请运行 .venv/bin/python scripts/fetch_samples.py") from exc
+        return {"trace_ids": [store.add_trace(t)["id"] for t in parsed]}
