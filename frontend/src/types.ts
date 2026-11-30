@@ -7,6 +7,7 @@ export interface ModelUsage {
   prompt_tokens?: number
   completion_tokens?: number
   cache_hits?: number
+  cache_scope?: 'engine_result'
   request_unit?: 'completion_calls'
 }
 export type DiagnosisSynthesis = {

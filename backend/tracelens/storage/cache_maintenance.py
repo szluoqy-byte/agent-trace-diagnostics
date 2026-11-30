@@ -1,4 +1,4 @@
-"""Inspect and clear this workspace's disposable TrajDebug cache."""
+"""Inspect and clear this workspace's disposable engine caches."""
 
 import os
 import shutil
@@ -7,6 +7,7 @@ import stat
 from filelock import FileLock
 
 from tracelens.diagnosis.modes import LEGACY_DEFAULT_MODE, MODE_ENGINES
+from tracelens.storage.engine_cache import CACHE_LABELS, cache_directory
 
 
 class CacheInUse(ValueError):
@@ -33,21 +34,25 @@ def _usage(*paths):
     return {"files": files, "size_bytes": size_bytes}
 
 
-def _uses_cache(db):
+def _uses_cache(db, engine):
     diagnoses = db.execute(
         """SELECT COALESCE(json_extract(
                        CASE WHEN r.id IS NULL THEN s.config ELSE r.config END,
-                       '$.diagnosis_mode'), ?) AS mode
+                       '$.diagnosis_mode'), ?) AS mode,
+                  json_extract(t.data, '$.outcome') AS outcome
            FROM jobs j JOIN traces t ON t.id=j.trace_id
            LEFT JOIN run_attempts a ON a.job_id=j.id
            LEFT JOIN analysis_runs r ON r.id=a.run_id
            LEFT JOIN standalone_job_configs s ON s.job_id=j.id
-           WHERE j.status='running' AND j.mode='live'
-             AND json_extract(t.data, '$.outcome') IS NOT 'succeeded'""",
+           WHERE j.status='running' AND j.mode='live'""",
         (LEGACY_DEFAULT_MODE,),
     )
-    if any("trajdebug" in MODE_ENGINES.get(row["mode"], ()) for row in diagnoses):
-        return True
+    for row in diagnoses:
+        running = ("trace",) if row["outcome"] == "succeeded" else MODE_ENGINES.get(row["mode"], ())
+        if engine in running:
+            return True
+    if engine != "trajdebug":
+        return False
     return db.execute(
         """SELECT 1 FROM feedback_runs f JOIN jobs j ON j.id=f.job_id
            WHERE f.status='running' AND json_extract(j.result, '$.algorithm')='TrajDebug'
@@ -56,17 +61,20 @@ def _uses_cache(db):
     ).fetchone() is not None
 
 
-class TrajDebugCache:
-    def __init__(self, store):
+class CacheMaintenance:
+    def __init__(self, store, engine):
         self.store = store
-        self.root = store.path.parent / "trajdebug"
-        self.active = self.root / "cache"
-        self.pending = self.root / ".cache-clearing"
+        self.engine = engine
+        self.active = cache_directory(store.path.parent, engine)
+        self.root = self.active.parent
+        self.pending = self.root / f".{self.active.name}-clearing"
+        self.lock = self.root / f".{self.active.name}-maintenance.lock"
 
     def _check_paths(self):
-        for path in (self.root, self.active, self.pending):
+        roots = (self.root,) if self.engine == "trajdebug" else (self.root.parent, self.root)
+        for path in (*roots, self.active, self.pending):
             if path.is_symlink() or (path.exists() and not path.is_dir()):
-                raise OSError("Unexpected TrajDebug cache directory")
+                raise OSError("Unexpected engine cache directory")
 
     def usage(self):
         self._check_paths()
@@ -82,15 +90,16 @@ class TrajDebugCache:
         self._check_paths()
         if not self.root.is_dir():
             return {"files": 0, "size_bytes": 0}
-        with FileLock(str(self.root / ".cache-maintenance.lock"), timeout=0):
+        with FileLock(str(self.lock), timeout=0):
             removed = self._remove_pending()
             # Both queue claims take a write transaction before starting workers.
             # Rotate under that same lock, then remove detached files outside SQLite.
             with self.store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if self.active.is_dir():
-                    if _uses_cache(db):
-                        raise CacheInUse("TrajDebug-S 正在诊断或生成建议，请等待完成后再清理。")
+                    if _uses_cache(db, self.engine):
+                        label = CACHE_LABELS[self.engine]
+                        raise CacheInUse(f"{label} 正在运行，请等待完成后再清理。")
                     self.active.rename(self.pending)
             current = self._remove_pending()
             return {key: removed[key] + current[key] for key in removed}

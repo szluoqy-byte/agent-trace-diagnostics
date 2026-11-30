@@ -10,6 +10,7 @@ from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
+from .caching import run_cached_engine
 from .synthesis import synthesize
 
 
@@ -41,17 +42,19 @@ def compare_results(trace, runs):
 
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
-        return await assess_process_quality(trace, settings, progress)
+        return await run_cached_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache=fresh_cache)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:
         name = names[0]
-        return await runners[name](trace, settings, progress, **_runner_options(name, fresh_cache))
+        return await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
     return await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
 
 
-def _runner_options(name, fresh_cache):
-    return {"fresh_cache": True} if name == "trajdebug" and fresh_cache else {}
+async def _run_engine(name, run, trace, settings, progress, fresh_cache):
+    if name == "trajdebug":
+        return await run(trace, settings, progress, **({"fresh_cache": True} if fresh_cache else {}))
+    return await run_cached_engine(name, run, trace, settings, progress, fresh_cache=fresh_cache)
 
 
 async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache):
@@ -65,7 +68,7 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
                             for name, row in latest.items()},
         })
 
-    async def execute(name, run, **options):
+    async def execute(name, run):
         started = monotonic()
 
         async def update(stage, percent, report):
@@ -78,7 +81,7 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
             await publish()
 
         try:
-            report = await run(trace, settings, update, **options)
+            report = await _run_engine(name, run, trace, settings, update, fresh_cache)
             latest[name].update(status="completed", report=report, progress=100)
             latest[name].pop("usage", None)
         except Exception as exc:
@@ -91,8 +94,7 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
         progress_by_engine[name] = 100
         await publish()
 
-    await asyncio.gather(*(execute(name, runners[name], **_runner_options(name, fresh_cache))
-                           for name in names))
+    await asyncio.gather(*(execute(name, runners[name]) for name in names))
     reports = {name: row["report"] for name, row in latest.items() if row["status"] == "completed"}
     primary = next(iter(reports), None)
     if primary is None:

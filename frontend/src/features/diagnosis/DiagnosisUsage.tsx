@@ -72,7 +72,9 @@ export default function DiagnosisUsage({report}: {report:Report}) {
             <th scope="row">{label}</th>
             <td>
               {usage?.requests == null ? '—' : `${integers.format(usage.requests)} 次`}
-              {usage?.cache_hits ? <small className="diagnosis-cache-hits">缓存命中 {integers.format(usage.cache_hits)} 次</small> : null}
+              {usage?.cache_hits ? <small className="diagnosis-cache-hits">
+                {usage.cache_scope === 'engine_result' ? '复用引擎结果' : `缓存命中 ${integers.format(usage.cache_hits)} 次`}
+              </small> : null}
             </td>
             <td>{seconds == null ? '—' : `${decimals.format(seconds)} 秒`}</td>
             <td>{tokens == null ? '—' : integers.format(tokens)}</td>

@@ -49,3 +49,11 @@ it('shows requests, cache hits, and tokens for TrajDebug together in a multi-eng
   const row = openUsage().getByRole('row',{name:/TrajDebug-S/})
   expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['5 次缓存命中 9 次','3 秒','1,000'])
 })
+
+it('shows reuse of a complete engine result with zero requests and tokens', () => {
+  render(<DiagnosisUsage report={{...report,algorithm:'CHIEF',duration_seconds:0,
+    usage:{requests:0,prompt_tokens:0,completion_tokens:0,cache_hits:1,cache_scope:'engine_result'},
+  }}/>)
+  const row = openUsage().getByRole('row',{name:/CHIEF-S/})
+  expect(within(row).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['0 次复用引擎结果','0 秒','0'])
+})
