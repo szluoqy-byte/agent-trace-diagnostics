@@ -3,6 +3,7 @@ import json
 import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
+from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.diagnosis.review_policy import review_status, valid_review_step
 from tracelens.diagnosis.synthesis import participating_attributions, resolve_synthesis, review_target
 from tracelens.contracts import Review
@@ -483,11 +484,13 @@ class TaskStore:
     def _batch_review_record(row, decision, notes, previous):
         if row['status'] != 'completed':
             return '尚未完成诊断', None
+        report = json.loads(row['result'] or '{}')
+        if report.get("analysis_kind") == PROCESS_QUALITY:
+            return '过程质量评估不适用关键失败步骤复核', None
         if decision == 'reset':
             if not previous.get('decision'):
                 return '已处于系统状态', None
             return None, {'decision': 'reset', 'notes': notes}
-        report = json.loads(row['result'] or '{}')
         if report.get('schema_version') != 2 or not report.get('attribution'):
             return '缺少可复核的诊断结论', None
         if decision == 'rejected' and previous.get('decision') == 'rejected' and (
@@ -528,6 +531,7 @@ class TaskStore:
              j.id job_id,COALESCE(j.status,'pending') diagnosis,j.stage,j.progress,j.error,j.updated_at,
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,
+             json_extract(j.result,'$.analysis_kind') analysis_kind,
              json_type(j.result,'$.engine_runs')='object' multi_engine,
              json_extract(j.result,'$.attribution.critical_step') critical_step,
              json_extract(j.result,'$.attribution.category') category,
@@ -564,7 +568,8 @@ class TaskStore:
             review = row.pop('review_data')
             trace_feedback = row.pop('multi_engine') or row['algorithm'] in {'AgentDebugX', 'CHIEF'}
             if row['diagnosis'] == 'completed':
-                row['review_status'] = review_status(comparison_state, row['review_status'])
+                row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
+                                        else review_status(comparison_state, row['review_status']))
             row['attempts'] = row['attempts'] or 0
             row['feedback_applicable'] = False
             row['step_pending_review'] = False

@@ -53,5 +53,6 @@ export default function DiagnosisDepthField({value, onChange, disabled}: {
   return <fieldset className="diagnosis-depth-field" disabled={disabled}>
     <legend>诊断等级</legend>
     <div className="diagnosis-depth-options">{levels.map(renderOption)}</div>
+    <p className="ws-help">诊断等级用于业务失败的轨迹。业务成功的轨迹自动评估执行效率和异常恢复。</p>
   </fieldset>
 }

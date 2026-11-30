@@ -79,7 +79,7 @@ def summary(rows):
 
 
 def filter_rows(rows, search='', diagnosis='all', business='all', review='all', category='all'):
-    if diagnosis not in {'all','pending','queued','running','completed','failed'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','confirmed','modified','rejected','waived'}:
+    if diagnosis not in {'all','pending','queued','running','completed','failed'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','confirmed','modified','rejected','waived','not_applicable'}:
         raise HTTPException(422, '无效筛选条件')
     return [r for r in rows if (not search or search.lower() in f"{r['title']} {r['id']} {r['task_id']} {r['source']} {r.get('agent_name') or ''}".lower())
             and (diagnosis=='all' or r['diagnosis']==diagnosis)

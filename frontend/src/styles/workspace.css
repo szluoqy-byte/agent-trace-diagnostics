@@ -563,3 +563,12 @@
 }
 .modal-body .diagnosis-model-field{display:grid;gap:7px;font-size:13px;color:var(--muted);margin:14px 0}
 .modal-body .diagnosis-model-field select{width:100%;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:white}
+
+.process-quality-panel .engine-badge{display:inline-block}
+.process-quality>section+section{margin-top:22px}
+.process-quality .section-title h3,.quality-finding h4{margin:0}
+.quality-finding{margin-top:10px;overflow-wrap:anywhere}
+.quality-finding>p{margin:6px 0}
+.quality-evidence{display:flex;flex-wrap:wrap;gap:6px 14px;padding:0;list-style:none}
+.quality-evidence button{display:inline-flex;align-items:center;gap:4px;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.quality-evidence svg{flex-shrink:0}

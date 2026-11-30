@@ -2,6 +2,7 @@
 
 from .synthesis import LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS, project_synthesis, review_target
 from .review_policy import AGREEMENT_STATES, review_status
+from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
 FEEDBACK_LABELS = {"queued": "排队中", "running": "生成中", "completed": "已生成", "failed": "生成失败"}
@@ -25,6 +26,8 @@ INSTANCE_LABELS = {
 
 
 def markdown_report(trace, job, reviews, feedback=None):
+    if job["result"].get("analysis_kind") == PROCESS_QUALITY:
+        return quality_markdown(trace, job["result"])
     data = trace.get("data", {})
     messages = data.get("messages")
     step_count = len(messages) if messages is not None else None
@@ -161,4 +164,41 @@ def evidence_lines(report):
     for item in report.get("evidence", []):
         location = f"原文 #{item.get('step')}" if item.get("matched") else "未定位"
         lines.append(f"  - {location} · {item['quote']}")
+    return lines
+
+
+def quality_markdown(trace, report):
+    quality = report["process_quality"]
+    efficiency, recovery = quality["efficiency"], quality["recovery"]
+    statuses = {"completed": "已评估", "partial": "仅评估部分调用",
+                "insufficient": "证据不足", "not_applicable": "未记录工具异常"}
+    verdicts = {"appropriate": "恢复合理", "needs_improvement": "可改进", "insufficient": "证据不足"}
+    lines = [f"# 天罗智能轨迹诊断 · {trace['title']}", "",
+             "业务结果：成功", f"过程质量评估：{report['algorithm']}", f"评估模型：{report['model']}", "",
+             "## 执行效率", "", f"{statuses[efficiency['status']]} · "
+             f"已评估 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次已采集工具调用"]
+    if efficiency["score"] is not None:
+        lines.append(f"已采集工具调用效率：{efficiency['score']:.0%}")
+    if efficiency["status"] in {"completed", "partial"} and not efficiency["findings"]:
+        lines.append("本次评估范围内未发现明确可避免的调用。")
+    lines.extend(quality_evidence_lines(efficiency["findings"], verdicts))
+    lines.extend(["", "## 异常恢复", "", f"{statuses[recovery['status']]} · "
+                  f"已评估 {recovery['assessed_errors']} / {recovery['error_calls']} 次已记录工具异常"])
+    if recovery["score"] is not None:
+        lines.append(f"工具异常恢复合理率：{recovery['score']:.0%}")
+    lines.extend(quality_evidence_lines(recovery["assessments"], verdicts))
+    return "\n".join(lines) + "\n"
+
+
+def quality_evidence_lines(findings, verdicts):
+    lines = []
+    for finding in findings:
+        verdict = verdicts.get(finding.get("verdict"))
+        label = f"**{verdict}** · " if verdict else ""
+        lines.extend(["", f"- {label}{finding['reason']}"])
+        if finding["suggestion"]:
+            lines.append(f"  - 建议 {finding['suggestion']}")
+        for ref in finding["evidence"]:
+            step = f" · 诊断步骤 #{ref['step']}" if ref["step"] is not None else ""
+            lines.append(f"  - 调用 #{ref['call_number']} {ref['title']} · Span ID `{ref['span_id']}`{step}")
     return lines

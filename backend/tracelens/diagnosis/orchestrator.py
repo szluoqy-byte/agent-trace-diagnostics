@@ -9,6 +9,7 @@ from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
+from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .synthesis import synthesize
 
 
@@ -39,6 +40,8 @@ def compare_results(trace, runs):
 
 
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
+    if trace.outcome == "succeeded":
+        return await assess_process_quality(trace, settings, progress)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:

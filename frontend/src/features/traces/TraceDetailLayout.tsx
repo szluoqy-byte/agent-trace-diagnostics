@@ -9,7 +9,7 @@ export default function TraceDetailLayout({header,trace,details,detailsLabel,sel
   const [active,setActive]=useState('trace')
   const id=useId()
   useEffect(()=>{
-    if(selection?.step!=null)setActive('trace')
+    if(selection?.step!=null || selection?.span_id)setActive('trace')
   },[selection])
 
   return <div className="trace-detail-screen">

@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 
 from tracelens.contracts import Contract, Review
+from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.diagnosis.review_policy import active_reviews, job_review_status, valid_review_step
 from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
@@ -159,6 +160,8 @@ def attach_diagnosis_routes(app, store, settings):
         write_or_conflict(lambda:store.assert_job_writable(job_id))
         if job["status"] != "completed":
             raise HTTPException(409, "请等待诊断完成后复核")
+        if (job["result"] or {}).get("analysis_kind") == PROCESS_QUALITY:
+            raise HTTPException(409, "过程质量评估不适用关键失败步骤复核")
         if body.decision == "rejected" and body.critical_step is not None:
             raise HTTPException(422, "驳回结论时关键步骤应留空")
         trace = require_trace(store, job["trace_id"])["data"]

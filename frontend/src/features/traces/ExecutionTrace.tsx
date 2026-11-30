@@ -52,10 +52,10 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, traceId, parentTitle, steps, critical, focused, onStep}: {
+function CallRecord({call, traceId, parentTitle, steps, critical, focused, selection, onStep}: {
   traceId: string
   call: Call & {number: number}; parentTitle?: string; steps: number[]; critical: boolean;
-  focused: boolean; onStep: (step: number) => void
+  focused: boolean; selection?:Evidence | null; onStep: (step: number) => void
 }) {
   const record = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
@@ -66,7 +66,7 @@ function CallRecord({call, traceId, parentTitle, steps, critical, focused, onSte
     setOpen(true)
     element.querySelector('summary')?.focus({preventScroll:true})
     element.scrollIntoView?.({block:'nearest'})
-  }, [focused])
+  }, [focused, selection])
   const hasModelInput = call.input != null && ['LLM', 'chat', 'text_completion', 'generate_content'].includes(String(call.kind))
 
   return <details ref={record} className={`execution-call${critical ? ' execution-critical' : ''}`}
@@ -131,12 +131,20 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
     return {calls, byId, byStep, stepsBySpan, totalUs}
   }, [data])
   const criticalSpan = criticalStep == null ? undefined : byStep.get(criticalStep)
+  const selectedCall = selection?.span_id ? byId.get(selection.span_id) : undefined
 
   useEffect(() => {
+    if (selectedCall) {
+      setFocusedSpan(selectedCall.span_id)
+      setQuery('')
+      setLimit(previous => Math.max(previous, selectedCall.number))
+      setTab('calls')
+      return
+    }
     setFocusedStep(selection?.step == null ? null : selection)
     if (selection?.step == null) return
     setTab('steps')
-  }, [selection])
+  }, [selection, selectedCall])
 
   function openCall(spanId: string) {
     setFocusedSpan(spanId)
@@ -184,7 +192,8 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
         {active === 'calls' ? current.map(call => <CallRecord key={call.span_id} call={call} traceId={trace.id}
           parentTitle={call.parent_id ? byId.get(call.parent_id)?.title : undefined}
           steps={stepsBySpan.get(call.span_id) ?? []} critical={criticalSpan === call.span_id}
-          focused={focusedSpan === call.span_id} onStep={openStep}/>) : null}
+          focused={focusedSpan === call.span_id} selection={selectedCall?.span_id === call.span_id ? selection : undefined}
+          onStep={openStep}/>) : null}
         {!visible.length ? <p role="status">没有匹配的调用</p> : null}
         {visible.length > limit ? <button className="text-button" onClick={() => setLimit(value => value + 20)}>显示更多调用（已显示 {limit} / {visible.length}）</button> : null}
       </div>

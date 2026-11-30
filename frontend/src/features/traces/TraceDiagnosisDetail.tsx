@@ -13,6 +13,7 @@ import DiagnosisUsage from '../diagnosis/DiagnosisUsage'
 import {ExportDialog,ReviewDialog} from '../diagnosis/Dialogs'
 import ExecutionTrace from './ExecutionTrace'
 import Inspector from '../diagnosis/Inspector'
+import ProcessQualityPanel from '../diagnosis/ProcessQualityPanel'
 import TraceAnalysisHistory from './TraceAnalysisHistory'
 import TraceDetailLayout from './TraceDetailLayout'
 import {TraceContextPanel} from './TraceInfoPanel'
@@ -49,6 +50,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const jump = (evidence:Evidence) => setSelected({...evidence})
   const close = () => setDialog(null)
   const report = job?.result ?? null
+  const qualityJob = report?.analysis_kind === 'process_quality' ||
+    (!report && job?.mode === 'live' && trace.data.outcome === 'succeeded') ? job : null
   const review = job?.reviews?.[0]?.data
   const critical = report?.schema_version !== 2 ? null : review
     ? review.decision === 'rejected' ? null : review.critical_step : modelCriticalStep(report)
@@ -63,7 +66,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     if (job) await action(() => post('/jobs/' + job.id + '/feedback'), '改进建议任务已提交，生成后会自动展示')
   }
   async function regenerate() {
-    if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), '本条轨迹已加入重新诊断队列')
+    if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), qualityJob ? '已提交重新评估' : '本条轨迹已加入重新诊断队列')
   }
   async function regenerateFeedback() {
     if (job?.feedback?.status !== 'completed') return
@@ -72,7 +75,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   }
   const canRegenerate = !historical && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
 
-  return <><TraceDetailLayout detailsLabel="诊断结果" selection={selection} header={<>
+  return <><TraceDetailLayout detailsLabel={qualityJob ? '过程评估' : '诊断结果'} selection={selection} header={<>
     {header(jump)}
     {historical && !draft && !activity ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
     {blocked ? <p className="ws-warning">该轨迹缺少业务结果，补齐后可启动分析。</p> : null}
@@ -92,13 +95,14 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
           <a className="secondary small" href={playgroundLink(trace.id)}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
           <button className="secondary small" disabled={job?.status !== 'completed'}
             onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
-            <Download size={14} aria-hidden="true"/>导出诊断报告
+            <Download size={14} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
           </button>
         </div>
       </div>
     </div>
   </>} trace={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={selection}/>}
-    details={<Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
+    details={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
+      onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
       onReview={() => {if (job) setDialog({kind:'review', jobId:job.id})}} onFeedback={job && !historical ? feedback : undefined} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined} onRegenerateFeedback={job && !historical ? regenerateFeedback : undefined}/>}/>
   {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical

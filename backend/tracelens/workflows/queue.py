@@ -3,6 +3,7 @@ import logging
 from tracelens.evaluation.demo import demo_report
 from tracelens.diagnosis.modes import LEGACY_DEFAULT_MODE
 from tracelens.diagnosis.orchestrator import diagnose_trace
+from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.workflows.improvements.feedback import generate_feedback, feedback_availability
 from tracelens.model_runtime.execution import active_execution, job_settings, run_settings
 from tracelens.model_runtime.errors import ModelError
@@ -86,7 +87,8 @@ class JobQueue:
                 mode = config.get("diagnosis_mode", LEGACY_DEFAULT_MODE)
                 fresh = self.store.uses_fresh_diagnosis_cache(job['id'])
                 report = await diagnose_trace(trace, execution, progress, mode=mode, fresh_cache=fresh)
-            self.store.update(job["id"], status="completed", stage="诊断完成", progress=100, result=report)
+            stage = "过程评估完成" if report.get("analysis_kind") == PROCESS_QUALITY else "诊断完成"
+            self.store.update(job["id"], status="completed", stage=stage, progress=100, result=report)
             self.schedule_feedback()
         except asyncio.CancelledError:
             self.store.update(job["id"], status="failed", stage="运行中断", error="服务停止，任务可重试")

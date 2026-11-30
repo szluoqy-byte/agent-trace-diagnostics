@@ -1,0 +1,175 @@
+import json
+from pathlib import Path
+from time import monotonic, sleep
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tracelens.config import Settings
+from tracelens.diagnosis.engines.trace.evidence import build_evidence
+from tracelens.diagnosis.engines.trace.runner import assess_process_quality
+from tracelens.diagnosis.orchestrator import diagnose_trace
+from tracelens.main import create_app
+from tracelens.trajectories.ingest import parse_upload
+
+from test_diagnosis_engines import agentdebugx_answer
+from test_trajdebug import pipeline_trace, provider
+
+
+TEMPLATES = Path("frontend/public/templates")
+
+
+def deepagent_pass():
+    data = json.loads((TEMPLATES / "deepagent-template.json").read_text(encoding="utf-8"))
+    agent, model = data["result"]["spans"]
+    agent["span_output"] = json.dumps({"parts": [{"type": "text", "text": "商品 A 库存为 6"}]}, ensure_ascii=False)
+    for index, (start, end, result) in enumerate([
+        (1010000, 1020000, {"stock": 6}),
+        (1020000, 1030000, {"stock": 6}),
+        (1030000, 1060000, {"error": {"message": "timeout"}}),
+        (1040000, 1070000, {"stock": 6}),
+        (1080000, 1090000, {"stock": 6}),
+    ], 1):
+        data["result"]["spans"].append({
+            "span_id": f"tool{index}", "parent_id": agent["span_id"], "trace_id": agent["trace_id"],
+            "span_name": "inventory", "ai_span_kind": "TOOL", "start_time": start, "end_time": end,
+            "span_input": {"sku": "A", "headers": {"authorization": "DO_NOT_SEND"}},
+            "span_output": result,
+        })
+    data["result"]["totalSpans"] = len(data["result"]["spans"])
+    data["outcome"] = "succeeded"
+    return json.dumps(data, ensure_ascii=False).encode()
+
+
+def test_evidence_keeps_span_locations_and_excludes_overlapping_actions():
+    trace, = parse_upload(deepagent_pass(), "DeepAgent.json", workbench=True)
+    evidence, refs, stats = build_evidence(trace)
+    assert stats["tools"] == 5 and stats["errors"] == 1
+    assert refs["T3"]["span_id"] == "tool3"
+    assert refs["T3"]["step"] is not None
+    assert evidence["recovery_candidates"]["T3"] == ["T5", "delivery"]
+    assert evidence["final_delivery"]["text"] == "商品 A 库存为 6"
+    assert "DO_NOT_SEND" not in str(evidence)
+
+
+def test_otel_evidence_uses_captured_tool_name_and_delivery():
+    raw = (TEMPLATES / "otel-genai-template.json").read_bytes()
+    trace, = parse_upload(raw, "OTel.json", workbench=True)
+    evidence, refs, stats = build_evidence(trace)
+    assert stats["tools"] == 1 and stats["errors"] == 0
+    assert list(evidence["tool_calls"]) == ["T1"]
+    assert evidence["tool_calls"]["T1"]["tool"] != "execute_tool"
+    assert refs["T1"]["step"] is not None
+    assert evidence["final_delivery"]["text"]
+    assert evidence["efficiency_candidates"] == ["T1"]
+
+
+async def test_otel_pass_reports_no_recorded_exception_without_scoring_recovery(tmp_path, provider):
+    url, calls, state = provider
+    state["extra_reply"] = lambda prompt: {"efficiency": [], "recovery": []} if "TRACE-S" in prompt else None
+    trace, = parse_upload((TEMPLATES / "otel-genai-template.json").read_bytes(), "OTel.json", workbench=True)
+    trace.outcome = "succeeded"
+
+    async def progress(*_):
+        pass
+
+    report = await diagnose_trace(trace, Settings(data_dir=tmp_path, base_url=url, model="fixture"), progress, mode="standard")
+    assert len(calls) == report["usage"]["requests"] == 1
+    assert report["process_quality"]["efficiency"]["score"] == 1.0
+    assert report["process_quality"]["recovery"] == {
+        "status": "not_applicable", "error_calls": 0, "assessed_errors": 0, "score": None, "assessments": [],
+    }
+
+
+async def test_pass_with_missing_spans_does_not_invent_quality_findings(tmp_path):
+    trace = pipeline_trace()
+    trace.outcome = "succeeded"
+
+    async def progress(*_):
+        pass
+
+    report = await diagnose_trace(trace, Settings(data_dir=tmp_path), progress, mode="deep")
+    assert report["algorithm"] == "TRACE-S" and report["usage"] == {"requests": 0}
+    assert report["process_quality"]["efficiency"]["status"] == "insufficient"
+    assert report["process_quality"]["recovery"]["status"] == "insufficient"
+    trace.outcome = "failed"
+    with pytest.raises(ValueError, match="仅适用于业务成功"):
+        await assess_process_quality(trace, Settings(data_dir=tmp_path), progress)
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_mixed_task_runs_trace_only_for_pass_and_exports_grounded_result(tmp_path, provider, language):
+    url, calls, state = provider
+    response_attempts = []
+
+    def reply(system, user):
+        if "TRACE-S" not in system:
+            return agentdebugx_answer(system)
+        evidence = json.loads(user)
+        assert evidence["recovery_candidates"]["T3"] == ["T5", "delivery"]
+        assert "DO_NOT_SEND" not in user
+        response_attempts.append(system)
+        return {
+            "efficiency": [{"invocation_id": "T2", "related_ids": ["T1"], "reason": "Repeated lookup", "suggestion": "Reuse the result"}],
+            "recovery": [{"failure_id": "T3", "related_ids": ["T4" if len(response_attempts) == 1 else "T5"],
+                          "verdict": "appropriate", "reason": "Retried the timed out request", "suggestion": ""}],
+        }
+
+    state.update(extra_request_reply=reply, critical_step=1)
+    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture", max_retries=0)
+    app = create_app(settings)
+    store = app.state.store
+    connection_id = store.model_connections.add(
+        name="TRACE-S test", base_url=url, model="fixture", api_key="test",
+        headers={"X-Trace-Tenant": "qa"}, request_parameters={"temperature": 0.2},
+    )
+    failed_id = store.add_trace(pipeline_trace())["id"]
+    with TestClient(app) as client:
+        imported = client.post("/api/import", files={"files": ("DeepAgent.json", deepagent_pass(), "application/json")})
+        assert imported.status_code == 200, imported.text
+        passed_id, = imported.json()["trace_ids"]
+        response = client.post("/api/tasks", json={
+            "name": "Mixed outcomes", "trace_ids": [failed_id, passed_id], "start": True,
+            "diagnosis_mode": "fast", "prompt_language": language, "model_connection_id": connection_id,
+        })
+        assert response.status_code == 200, response.text
+        task = response.json()
+        deadline = monotonic() + 18
+        while monotonic() < deadline:
+            rows = {row["id"]: row for row in store.run_rows(task["run_id"])}
+            if len(rows) == 2 and all(row["diagnosis"] in {"completed", "failed"} for row in rows.values()):
+                break
+            sleep(0.05)
+        assert rows[passed_id]["diagnosis"] == "completed", rows[passed_id]["error"]
+        assert rows[failed_id]["diagnosis"] == "completed", rows[failed_id]["error"]
+        assert rows[failed_id]["algorithm"] == "AgentDebugX"
+        passed = rows[passed_id]
+        assert passed["algorithm"] == "TRACE-S" and passed["review_status"] == "not_applicable"
+        job_path = f"/api/jobs/{passed['job_id']}"
+        job = client.get(job_path).json()
+        assert job["review_status"] == "not_applicable" and not job["feedback_eligible"]
+        report = job["result"]
+        assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v1"
+        assert "attribution" not in report
+        assert report["usage"] == {"requests": 2, "prompt_tokens": 20, "completion_tokens": 10}
+        quality = report["process_quality"]
+        assert quality["efficiency"]["score"] == 0.8
+        assert quality["recovery"]["score"] == 1.0
+        assert quality["efficiency"]["findings"][0]["evidence"][0]["span_id"] == "tool2"
+        assert [ref["span_id"] for ref in quality["recovery"]["assessments"][0]["evidence"]] == ["tool3", "tool5"]
+        markdown = client.get(job_path + "/export?format=md")
+        assert markdown.status_code == 200 and all(label in markdown.text for label in ("TRACE-S", "执行效率", "异常恢复", "tool5"))
+        assert client.get(job_path + "/export").json()["job"]["result"]["algorithm"] == "TRACE-S"
+        assert client.post(job_path + "/reviews", json={
+            "decision": "confirmed", "category": "", "summary": "checked", "critical_step": None,
+        }).status_code == 409
+        scope = f"/api/tasks/{task['task_id']}/runs/{task['run_id']}"
+        excluded = client.get(scope + "/traces?review=not_applicable").json()["items"]
+        assert [row["id"] for row in excluded] == [passed_id]
+
+    assert len(response_attempts) == 2
+    assert all(("你负责" in text) == (language == "zh") for text in response_attempts)
+    assert "上一次输出" in response_attempts[1] or "previous response failed" in response_attempts[1]
+    quality_calls = [call for call in calls if "TRACE-S" in call["request"]["messages"][0]["content"]]
+    assert all(call["headers"]["x-trace-tenant"] == "qa" for call in quality_calls)
+    assert all(call["request"]["temperature"] == 0.2 for call in quality_calls)

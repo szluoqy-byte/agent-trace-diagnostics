@@ -11,6 +11,7 @@ import sys
 from tracelens.config import ROOT
 from tracelens.model_runtime.errors import ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
+from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.workflows.improvements.trace import trace_feedback_context, uses_trace_feedback
 from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT, UPSTREAM_URL, verify_upstream
 
@@ -50,6 +51,8 @@ def feedback_source(job, settings):
 
 
 def feedback_availability(store, job, settings):
+    if (job.get('result') or {}).get('analysis_kind') == PROCESS_QUALITY:
+        return False, '过程评估的优化建议随评估发现展示'
     try:
         if uses_trace_feedback(job):
             trace_feedback_context(store, job)

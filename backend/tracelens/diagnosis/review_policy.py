@@ -1,5 +1,7 @@
 """Resolve workbench review status from human decisions and engine agreement."""
 
+from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
+
 
 AGREEMENT_STATES = {"aligned", "same_step"}
 UNSETTLED_STATES = {"different", "unresolved", "incomplete"}
@@ -31,6 +33,9 @@ def review_status(comparison_state, decision=None):
 def job_review_status(job, reviews):
     if job["status"] != "completed":
         return None
-    comparison = (job.get("result") or {}).get("comparison") or {}
+    report = job.get("result") or {}
+    if report.get("analysis_kind") == PROCESS_QUALITY:
+        return "not_applicable"
+    comparison = report.get("comparison") or {}
     decision = reviews[0]["data"].get("decision") if reviews else None
     return review_status(comparison.get("state"), decision)
