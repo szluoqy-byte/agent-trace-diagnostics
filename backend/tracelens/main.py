@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.cache_settings import attach_cache_settings_routes
 from .api.diagnoses import attach_diagnosis_routes, job_detail
 from .api.model_settings import MODEL_SETTINGS_PATH, attach_model_settings_routes
 from .api.patterns import attach_pattern_routes
@@ -69,6 +70,7 @@ def create_app(settings=None, *, frontend_dir=None):
     attach_playground_routes(app, store, settings)
     attach_model_settings_routes(app, store.model_connections, settings, queue)
     attach_runtime_settings_routes(app, store, settings, queue)
+    attach_cache_settings_routes(app, store)
 
     dist = Path(frontend_dir) if frontend_dir is not None else ROOT / "frontend" / "dist"
     if (dist / 'index.html').is_file() and (dist / 'assets').is_dir():

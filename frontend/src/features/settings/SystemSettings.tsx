@@ -5,12 +5,15 @@ import {api, post, put} from '../../api'
 import {Dialog} from '../../components/Dialog'
 import Tabs from '../../components/Tabs'
 import {Badge, useResource, useWorkspace} from '../../workspace'
+import CacheSettings from './CacheSettings'
 
-const modelTabs = [
+const settingsTabs = [
   {id:'diagnosis', label:'诊断分析模型配置'},
   {id:'playground', label:'Playground 模型配置'},
+  {id:'cache', label:'缓存管理'},
 ] as const
-type ModelPurpose = typeof modelTabs[number]['id']
+type SettingsTab = typeof settingsTabs[number]['id']
+type ModelPurpose = Exclude<SettingsTab, 'cache'>
 
 const runtimeFields = [
   {id:'concurrency', label:'轨迹并发上限', min:1, max:8, help:'同时处理的诊断作业数量。'},
@@ -63,17 +66,17 @@ function runtimePayload(value: RuntimeDraft) {
 }
 
 export default function SystemSettings({onBack, initialPurpose = 'diagnosis'}: {onBack?: () => void; initialPurpose?: ModelPurpose}) {
-  const [purpose, setPurpose] = useState<ModelPurpose>(initialPurpose)
+  const [tab, setTab] = useState<SettingsTab>(initialPurpose)
   return <>
     <div className="ws-heading">
-      <div><h1>系统设置</h1><p>管理诊断分析与 Playground 使用的模型连接。</p></div>
+      <div><h1>系统设置</h1><p>管理模型连接和工作区缓存。</p></div>
       {onBack ? <button className="secondary" onClick={onBack}><ArrowLeft size={15}/>返回上一页</button> : null}
     </div>
-    <Tabs id="settings-model" label="模型用途" className="ws-tabs settings-model-tabs"
-      items={[...modelTabs]} active={purpose} onChange={id=>setPurpose(id === 'playground' ? 'playground' : 'diagnosis')}/>
-    <div key={purpose} className="ws-settings-body ws-content-scroll" role="tabpanel"
-      id={`settings-model-panel-${purpose}`} aria-labelledby={`settings-model-tab-${purpose}`}>
-      <ModelConfigurations purpose={purpose}/>
+    <Tabs id="settings-model" label="设置分类" className="ws-tabs settings-model-tabs"
+      items={[...settingsTabs]} active={tab} onChange={id=>setTab(id as SettingsTab)}/>
+    <div key={tab} className="ws-settings-body ws-content-scroll" role="tabpanel"
+      id={`settings-model-panel-${tab}`} aria-labelledby={`settings-model-tab-${tab}`}>
+      {tab === 'cache' ? <CacheSettings/> : <ModelConfigurations purpose={tab}/>}
     </div>
   </>
 }
