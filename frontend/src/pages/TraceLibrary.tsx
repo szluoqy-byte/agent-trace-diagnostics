@@ -199,7 +199,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
         })}</tbody>
       </table></div>
       {!data?.items.length ? <div className="empty">{loading ? '正在读取轨迹…' : error ?
-        <button className="secondary" onClick={refresh}>重新加载</button> : hasFilters ? '没有符合当前筛选条件的轨迹。' : <p>本周暂无入库轨迹，可调整入库时间查看以往记录。</p>}</div> : null}
+        <button className="secondary" onClick={refresh}>重新加载</button> : hasFilters ? '没有符合当前筛选条件的轨迹。' : <p>最近 7 天暂无入库轨迹，可调整入库时间查看以往记录。</p>}</div> : null}
       <Pagination page={data?.page ?? 1} pages={data?.pages ?? 1} pageSize={size} total={data?.total ?? 0}
         loading={!data} onPage={next => {if (next !== data?.page) update({page: String(next)})}}
         onSize={next => update({page_size: String(next), page: ''})}/>

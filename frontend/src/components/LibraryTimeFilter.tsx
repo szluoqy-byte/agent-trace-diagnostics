@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {libraryDateValue,libraryPeriods,validLibraryDates} from '../traceLibrary'
+import {defaultLibraryPeriod,libraryDateValue,libraryPeriods,validLibraryDates} from '../traceLibrary'
 import type {libraryTimeRange} from '../traceLibrary'
 import {Dialog} from './Dialogs'
 
@@ -18,7 +18,7 @@ export default function LibraryTimeFilter({time,onChange}: {time:TimeRange; onCh
     <label>入库时间<select value={period} onChange={event=>{
       const value = event.target.value
       if (value === 'custom') editRange()
-      else onChange({period:value === 'week' ? '' : value,date_from:'',date_to:'',page:''})
+      else onChange({period:value === defaultLibraryPeriod ? '' : value,date_from:'',date_to:'',page:''})
     }}>
       {libraryPeriods.map(([value,label])=><option key={value} value={value}>{label}</option>)}
     </select></label>

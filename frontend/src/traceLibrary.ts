@@ -36,6 +36,7 @@ export const libraryDiagnosis:Record<string,string> = {
 export const isAnalyzing = (status?:string) => status === 'queued' || status === 'running'
 export const businessOutcomes = {failed: '业务失败', succeeded: '业务成功', unknown: '结果未知'} as const
 export type KnownOutcome = 'failed'|'succeeded'
+export const defaultLibraryPeriod = 'last7'
 export const libraryPeriods = [
   ['today','今天'],['week','本周'],['month','本月'],['last7','最近 7 天'],['all','全部时间'],['custom','自定义'],
 ] as const
@@ -66,7 +67,7 @@ export const validLibraryDates = (from:string,to:string) => !!customTimeRange(fr
 export function libraryTimeRange(params:URLSearchParams, now = new Date()) {
   const requested = params.get('period')
   const custom = requested === 'custom' ? customTimeRange(params.get('date_from') ?? '', params.get('date_to') ?? '') : null
-  const period = libraryPeriods.find(([value]) => value === requested && (value !== 'custom' || custom))?.[0] ?? 'week'
+  const period = libraryPeriods.find(([value]) => value === requested && (value !== 'custom' || custom))?.[0] ?? defaultLibraryPeriod
   if (period === 'all') return {period, range:null}
   if (custom) return {period, range:custom}
   const today = new Date(now.getFullYear(),now.getMonth(),now.getDate())
@@ -85,7 +86,7 @@ export function libraryFilterQuery(params: URLSearchParams) {
     if (value && (key === 'search' || value !== 'all')) query.set(key, value)
   }
   const {period,range} = libraryTimeRange(params)
-  if (period !== 'week') query.set('period',period)
+  if (period !== defaultLibraryPeriod) query.set('period',period)
   if (period === 'custom' && range) {
     query.set('date_from',libraryDateValue(range.start))
     query.set('date_to',libraryDateValue(range.lastDay))
