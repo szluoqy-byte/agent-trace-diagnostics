@@ -569,6 +569,10 @@
 .process-quality-panel .engine-badge{display:inline-block}
 .process-quality>section+section{margin-top:22px}
 .process-quality .section-title h3{margin:0}
+.quality-delivery{padding:10px 12px;border:1px solid var(--border);border-radius:6px;overflow-wrap:anywhere}
+.quality-delivery p{margin:5px 0}
+.quality-delivery button{display:inline-flex;align-items:center;gap:4px;white-space:normal;text-align:left}
+.quality-delivery svg{flex-shrink:0}
 .quality-coverage{padding-inline-start:20px}
 .quality-breakdown{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:12px 0}
 .quality-breakdown div{padding:8px 10px;border:1px solid var(--border);border-radius:6px}

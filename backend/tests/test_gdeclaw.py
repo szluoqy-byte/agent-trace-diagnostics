@@ -100,6 +100,66 @@ def test_trace_s_uses_captured_recovery_without_inventing_time(records):
     assert refs["T1"]["span_id"] != refs["T2"]["span_id"] and metrics["errors"] == 1
 
 
+def test_completion_reference_keeps_delivery_after_cleanup_activity(records):
+    records[-2]["id"] = "visible-answer"
+    records[-1]["data"]["messages"] = [{"message_event_id": "visible-answer"}]
+    records.insert(-1, event("tool.completed", 14, {
+        "tool_call_id": "audit", "tool_name": "audit", "response": {"output": {"recorded": True}},
+    }))
+    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    evidence, refs, stats = build_evidence(trace)
+    assert evidence["final_delivery"]["text"] == "订单已发出"
+    assert stats["delivery"] == {"reason": "completion_reference", "evidence": refs["delivery"]}
+    assert json.loads(trace.messages[refs["delivery"]["step"]].content)["type"] == "message.observed"
+
+
+@pytest.mark.parametrize("variant,reason", [
+    ("empty", "empty"), ("blob", "external_reference"), ("missing", "missing_reference"),
+    ("duplicate", "ambiguous_reference"), ("late_tool", "later_tool"),
+])
+def test_delivery_declines_unverifiable_or_intermediate_candidates(records, variant, reason):
+    answer, completion = records[-2:]
+    answer["id"] = "visible-answer"
+    completion["data"]["messages"] = [{"message_event_id": answer["id"]}]
+    if variant == "empty":
+        answer["data"]["message"]["content"] = "  "
+    if variant == "blob":
+        answer["data"]["message"]["content"] = {"_trajectory_blob_ref": {"key": "body"}}
+    if variant == "missing":
+        completion["data"]["messages"][0]["message_event_id"] = "unavailable-answer"
+    if variant == "duplicate":
+        other = deepcopy(answer)
+        other["seq"] = 14
+        records.insert(-1, other)
+    if variant == "late_tool":
+        records.insert(-1, event("tool.started", 14, {"tool_call_id": "late", "tool_name": "lookup"}))
+        completion["data"]["messages"] = []
+    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    evidence, refs, stats = build_evidence(trace)
+    assert evidence["final_delivery"] is None and "delivery" not in refs
+    assert stats["efficiency_coverage"]["delivery"] == "missing"
+    assert stats["delivery"]["reason"] == reason and stats["delivery"]["evidence"]
+
+
+def test_fallback_stays_with_the_newest_gdeclaw_turn(records):
+    records.extend([
+        event("message.observed", 16, {"message": {"role": "user", "content": "修改配送地址"}}, id="new-turn"),
+        event("trace.completed", 17, {"messages": [{"message_event_id": "new-turn"}]}),
+    ])
+    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    evidence, _, stats = build_evidence(trace)
+    assert evidence["final_delivery"] is None and stats["delivery"]["reason"] == "no_candidate"
+
+
+def test_inline_root_result_can_supply_delivery_when_message_reference_is_missing(records):
+    records[-1]["data"].update(messages=[{"message_event_id": "missing"}], structured_output={"done": True})
+    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    evidence, refs, stats = build_evidence(trace)
+    assert json.loads(evidence["final_delivery"]["text"]) == {"done": True}
+    assert stats["delivery"]["reason"] == "agent_output"
+    assert json.loads(trace.messages[refs["delivery"]["step"]].content)["type"] == "trace.completed"
+
+
 def test_reused_call_id_preserves_each_invocation_and_its_children(records):
     first_model_call = records[3:5]
     second_model_call = [

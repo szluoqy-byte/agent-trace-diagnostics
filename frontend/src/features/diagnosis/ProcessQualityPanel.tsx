@@ -7,6 +7,39 @@ const verdicts = {appropriate:'恢复合理',needs_improvement:'可改进',insuf
 const recoveryOrder:RecoveryVerdict[] = ['needs_improvement','insufficient','not_assessed','appropriate']
 const CASES_PER_GROUP = 8
 
+const deliveryReasons:Record<string,string> = {
+  completion_reference:'完成事件引用了已采集的 assistant 消息。',
+  assistant_event:'从本轮已采集的 assistant 消息提取。',
+  agent_output:'从根 Agent 的输出提取。',
+  model_output:'从本轮可核验的模型输出提取。',
+  no_candidate:'未找到本轮的交付候选。',
+  empty:'候选事件没有可读取的交付内容。',
+  external_reference:'候选引用的外部正文未随轨迹采集。',
+  missing_reference:'完成事件引用的消息未在本轮找到。',
+  ambiguous_reference:'完成事件引用了多条同 ID 的消息，无法唯一定位。',
+  ambiguous_scope:'轨迹中有多个执行范围，无法确认交付归属。',
+  prior_turn:'候选输出来自之前的交互轮次。',
+  failed_output:'候选输出记录了错误、拒绝或内容拦截。',
+  intermediate:'候选仍处于工具调用或其他未完成阶段。',
+  later_tool:'候选之后还有工具活动，缺少可核验的后续交付。',
+}
+
+function DeliveryEvidence({efficiency,onJump}: {efficiency:ProcessQuality['efficiency']; onJump:(e:Evidence)=>void}) {
+  const delivery = efficiency.delivery
+  if (!delivery) return null
+  const source = delivery.evidence
+  const found = efficiency.coverage?.delivery !== 'missing'
+  return <div className="quality-delivery">
+    <strong>最终交付 · {found ? '已识别' : '待补充'}</strong>
+    <p>{Object.hasOwn(deliveryReasons,delivery.reason) ? deliveryReasons[delivery.reason] : '可在执行轨迹中核对原文。'}</p>
+    {source ? <button type="button" className="text-button"
+      onClick={()=>onJump({span_id:source.span_id,step:source.step,quote:''})}>
+      {found ? '查看交付来源' : '查看相关调用'} #{source.call_number} {source.title}
+      <ArrowUpRight size={14} aria-hidden="true"/>
+    </button> : null}
+  </div>
+}
+
 function EfficiencyEvidence({efficiency}: {efficiency:ProcessQuality['efficiency']}) {
   if (efficiency.status === 'completed') return null
   if (!efficiency.tool_calls) return <p>未采集到工具调用。</p>
@@ -91,6 +124,7 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
             <span className={'status-tag' + (efficiency.status === 'completed' ? ' green' : '')}>{statuses[efficiency.status]}</span></div>
           <p className="muted">已评估 {efficiency.assessed_calls} / {efficiency.tool_calls} 次已采集工具调用
             {efficiency.score != null ? ` · 调用效率 ${Math.round(efficiency.score * 100)}%` : ''}</p>
+          <DeliveryEvidence efficiency={efficiency} onJump={onJump}/>
           <EfficiencyEvidence efficiency={efficiency}/>
           {efficiency.findings.map(item => <Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
           {!efficiency.findings.length && (efficiency.status === 'completed' || efficiency.status === 'partial')

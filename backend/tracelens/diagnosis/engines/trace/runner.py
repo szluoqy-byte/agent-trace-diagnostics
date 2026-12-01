@@ -22,7 +22,7 @@ from .evidence import build_evidence
 from .prompts import system_prompt
 
 
-ENGINE_VERSION = "trace-s-v2"
+ENGINE_VERSION = "trace-s-v3"
 REFERENCE = "https://arxiv.org/abs/2510.02837"
 
 
@@ -173,7 +173,8 @@ async def assess_process_quality(trace, settings, progress):
     report["process_quality"] = {
         "efficiency": {"status": efficiency_status, "tool_calls": stats["tools"], "assessed_calls": analyzed,
                        "score": round(1 - len(findings) / analyzed, 4) if efficiency_status == "completed" else None,
-                       "findings": findings, "coverage": stats["efficiency_coverage"]},
+                       "findings": findings, "coverage": stats["efficiency_coverage"],
+                       "delivery": stats["delivery"]},
         "recovery": {"status": recovery_state, "error_calls": stats["errors"], "assessed_errors": assessed_errors,
                      "score": round(appropriate / assessed_errors, 4) if recovery_state == "completed" else None,
                      "assessments": assessments},

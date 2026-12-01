@@ -2,14 +2,16 @@
 
 import json
 
-from tracelens.trajectories.adapters.deepagent import agent_parts, decoded, failed_finish, model_choice, obj, payload
-from tracelens.trajectories.adapters.gdeclaw import blob_count, message_text
-from tracelens.trajectories.adapters.otel_genai import OUTPUT, _attributes
+from tracelens.trajectories.adapters.deepagent import decoded, obj, payload
+from tracelens.trajectories.adapters.gdeclaw import blob_count
+from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.execution_view import execution_view
 
 
+from .delivery import AGENT_KINDS, observed_delivery, tool_kind
+
+
 MAX_TOOL_CALLS = 32
-AGENT_KINDS = {"AGENT", "INVOKE_AGENT", "AGENT_TASK"}
 
 
 def tool_attributes(call, *, otel):
@@ -29,77 +31,6 @@ def tool_failed(call, attrs, output):
     )
 
 
-def observed_delivery(trace, calls, by_span, scopes):
-    if trace.gdeclaw is not None:
-        activity = [call for call in calls if call["kind"] in {"LLM", "TOOL", "message.observed"}]
-        last = max(activity, key=lambda call: max(
-            row["seq"] for row in call["raw"]["records"]), default=None)
-        if last is None or last["kind"] == "TOOL" or last["status_code"] == "error":
-            return None, ""
-        output = obj(last["output"])
-        if last["kind"] == "message.observed" and output.get("role") != "assistant":
-            return None, ""
-        content = output.get("content")
-        if (output.get("tool_calls") or blob_count(content)
-                or (isinstance(content, list) and any(isinstance(block, dict)
-                    and block.get("type") in {"tool_call", "tool_use"} for block in content))):
-            return None, ""
-        return last, message_text(content)
-    if trace.otel is not None:
-        terminal = trace.messages[-1]
-        for ref in terminal.source_refs:
-            if terminal.role != "assistant" or ref.attribute != OUTPUT or ref.span_id not in by_span:
-                continue
-            call = by_span[ref.span_id]
-            messages = decoded(call["output"])
-            index = ref.message_index
-            if not isinstance(messages, list) or index is None or not 0 <= index < len(messages):
-                continue
-            message = messages[index]
-            if not isinstance(message, dict):
-                continue
-            parts = message.get("parts") or []
-            if any(isinstance(part, dict) and part.get("type") == "tool_call" for part in parts):
-                continue
-            if terminal.content.strip():
-                return call, terminal.content
-        return None, ""
-    if not trace.deepagent:
-        return None, ""
-    roots = [call for call in calls if str(call["kind"]).upper() == "AGENT" and scopes[call["span_id"]] is None]
-    root = max(roots, key=end_time, default=None)
-    if root:
-        output = decoded(root["output"])
-        answer = "\n".join(part["text"] for part in agent_parts(obj(output))
-                           if part.get("type") == "text" and isinstance(part.get("text"), str))
-        root_message = obj(output)
-        content = output if isinstance(output, str) else root_message.get("content")
-        if not answer and not root_message.get("tool_calls") and not root_message.get("function_call"):
-            answer = message_text(content)
-        if answer.strip() and not failed_finish(root["finish_reason"]):
-            return root, answer
-    owner = root["span_id"] if root else None
-    final_model = max((call for call in calls if str(call["kind"]).upper() == "LLM" and scopes[call["span_id"]] == owner),
-                      key=end_time, default=None)
-    if final_model:
-        output = obj(final_model["output"])
-        message = obj(model_choice(output).get("message") or output)
-        answer = message_text(message.get("content"))
-        scope_has_later_tool = any(
-            tool_kind(call) and scopes[call["span_id"]] == owner and end_time(call) > end_time(final_model)
-            for call in calls
-        )
-        if answer.strip() and not scope_has_later_tool and not failed_finish(final_model["finish_reason"]) and not any(
-            message.get(field) for field in ("tool_calls", "function_call", "refusal")
-        ):
-            return final_model, answer
-    return None, ""
-
-
-def end_time(call):
-    return call["end_offset_us"] if call["end_offset_us"] is not None else -1
-
-
 def after(previous, following):
     end, start = previous["end_offset_us"], following["start_offset_us"]
     if end is not None and start is not None:
@@ -113,11 +44,6 @@ def preview(value, limit):
         return None, False
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return (text[:limit], len(text) > limit) if text.strip() else (None, False)
-
-
-def tool_kind(call):
-    kind = str(call["kind"]).upper()
-    return kind == "EXECUTE_TOOL" or kind.startswith("TOOL")
 
 
 def build_evidence(trace):
@@ -142,8 +68,9 @@ def build_evidence(trace):
         parent_call = by_span.get(parent)
         scopes[span_id] = (parent if parent_call and str(parent_call["kind"]).upper() in AGENT_KINDS
                            else scopes.get(parent))
-    delivery, answer = observed_delivery(trace, calls, by_span, scopes)
-    answer, answer_partial = preview(answer, 2000)
+    identified = observed_delivery(trace, calls, by_span, scopes)
+    answer, answer_partial = preview(identified.text, 2000)
+    delivery = identified.source if answer else None
     answer_id = "delivery" if delivery else None
     rows, records = {}, {}
     complete, failures = [], []
@@ -204,6 +131,11 @@ def build_evidence(trace):
             break
         selected[key] = None
 
+    if delivery and identified.step is not None:
+        locations[delivery["span_id"]] = {**locations[delivery["span_id"]], "step": identified.step}
+    source = locations[identified.source["span_id"]] if identified.source else None
+    if source is not None and identified.step is not None:
+        source = {**source, "step": identified.step}
     allowed = set(selected)
     if delivery:
         allowed.add(answer_id)
@@ -228,5 +160,6 @@ def build_evidence(trace):
     }, references, {
         "tools": len(rows), "observable": len(rows) - coverage["missing_result"], "errors": len(failures),
         "efficiency_coverage": coverage, "skipped_recoveries": skipped,
+        "delivery": {"reason": identified.reason, "evidence": source},
         "complete_context": bool(delivery and not answer_partial and 0 < len(trace.task_description.strip()) <= 1500),
     }

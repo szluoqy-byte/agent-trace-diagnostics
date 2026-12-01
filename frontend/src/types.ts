@@ -57,9 +57,10 @@ export interface EfficiencyCoverage {
   delivery:'available' | 'missing' | 'partial'
   complete_calls:number; missing_arguments:number; missing_result:number; partial_payload:number; outside_budget:number
 }
+export interface QualityDelivery {reason:string; evidence:QualityEvidence|null}
 export interface ProcessQuality {
   efficiency:{status:QualityStatus; tool_calls:number; assessed_calls:number; score:number|null; findings:QualityFinding[];
-    coverage?:EfficiencyCoverage}
+    coverage?:EfficiencyCoverage; delivery?:QualityDelivery}
   recovery:{status:QualityStatus; error_calls:number; assessed_errors:number; score:number|null;
     assessments:(QualityFinding & {verdict:RecoveryVerdict})[]}
 }

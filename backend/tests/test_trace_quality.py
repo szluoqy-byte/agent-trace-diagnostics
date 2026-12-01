@@ -11,6 +11,7 @@ from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.main import create_app
 from tracelens.trajectories.ingest import parse_upload
+from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, _attributes
 
 from test_diagnosis_engines import agentdebugx_answer
 from test_trajdebug import pipeline_trace, provider
@@ -62,6 +63,24 @@ def test_otel_evidence_uses_captured_tool_name_and_delivery():
     assert refs["T1"]["step"] is not None
     assert evidence["final_delivery"]["text"]
     assert evidence["efficiency_candidates"] == ["T1"]
+    assert stats["delivery"]["reason"] == "model_output" and stats["delivery"]["evidence"]["step"] == 3
+
+
+def test_otel_does_not_reuse_previous_answer_after_new_user_message():
+    envelope = json.loads((TEMPLATES / "otel-genai-template.json").read_bytes())
+    spans = envelope["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    model = json.loads(json.dumps(spans[-1]))
+    end = int(model["endTimeUnixNano"])
+    model.update(spanId="0000000000000004", startTimeUnixNano=str(end + 100), endTimeUnixNano=str(end + 200))
+    attrs = _attributes(model["attributes"])
+    messages = [*attrs[INPUT], *attrs[OUTPUT], {"role": "user", "content": "Another order"}]
+    model["attributes"] = [attr for attr in model["attributes"] if attr["key"] not in {INPUT, OUTPUT}]
+    model["attributes"].append({"key": INPUT, "value": {"stringValue": json.dumps(messages)}})
+    spans.append(model)
+    trace, = parse_upload(json.dumps(envelope).encode(), "OTel.json", workbench=True)
+    evidence, _, stats = build_evidence(trace)
+    assert evidence["final_delivery"] is None and stats["delivery"]["reason"] == "empty"
+    assert stats["delivery"]["evidence"]["span_id"] == model["spanId"]
 
 
 def long_deepagent_trace(*, errors, include_delivery=True):
@@ -109,6 +128,39 @@ async def test_missing_final_delivery_explains_zero_efficiency_despite_available
     assert efficiency["assessed_calls"] == 0 and efficiency["tool_calls"] == 52
     assert efficiency["coverage"]["delivery"] == "missing"
     assert efficiency["coverage"]["complete_calls"] == 20
+
+
+async def test_file_delivery_makes_19_complete_calls_eligible(tmp_path, provider):
+    url, calls, state = provider
+    state["extra_reply"] = lambda prompt: {"efficiency": [], "recovery": []} if "TRACE-S" in prompt else None
+    trace = long_deepagent_trace(errors=set(), include_delivery=False)
+    trace.deepagent.spans[0]["span_output"] = {"content": {"_trajectory_blob_ref": {"key": "deliverable"}}}
+    for index, span in enumerate(trace.deepagent.spans[2:]):
+        span["span_input"] = {"sku": "A"}
+        if index < 33:
+            span["span_output"] = {"payload": "x" * 1100}
+
+    async def progress(*_):
+        pass
+
+    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture")
+    before = await assess_process_quality(trace, settings, progress)
+    efficiency_before = before["process_quality"]["efficiency"]
+    assert efficiency_before["assessed_calls"] == 0 and not calls
+    assert efficiency_before["delivery"]["reason"] == "external_reference"
+    trace.deepagent.spans[0]["span_output"] = {"parts": [
+        {"type": "text", "text": "Preparing the report"},
+        {"type": "tool_call", "name": "create_report", "arguments": {"_trajectory_blob_ref": {"key": "old-input"}}},
+        {"type": "file", "file": {"name": "report.csv", "file_id": "file-1", "headers": {"authorization": "SECRET"}}},
+    ]}
+    after = await assess_process_quality(trace, settings, progress)
+    efficiency = after["process_quality"]["efficiency"]
+    assert efficiency["status"] == "partial" and efficiency["assessed_calls"] == 19 and efficiency["tool_calls"] == 52
+    assert efficiency["delivery"]["reason"] == "agent_output" and efficiency["delivery"]["evidence"]["call_number"] == 1
+    [request] = calls
+    text = request["request"]["messages"][-1]["content"]
+    captured = json.loads(text)["final_delivery"]["text"]
+    assert "report.csv" in captured and "Preparing" not in captured and "old-input" not in captured and "SECRET" not in text
 
 
 async def test_excluded_errors_keep_individual_source_links_and_stay_out_of_assessed_count(tmp_path, monkeypatch):

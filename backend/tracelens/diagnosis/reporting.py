@@ -180,6 +180,19 @@ def quality_markdown(trace, report):
              f"已评估 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次已采集工具调用"]
     if efficiency["score"] is not None:
         lines.append(f"已采集工具调用效率：{efficiency['score']:.0%}")
+    if delivery_detail := efficiency.get("delivery"):
+        reasons = {
+            "completion_reference": "完成事件引用的 assistant 消息", "assistant_event": "本轮 assistant 消息",
+            "agent_output": "根 Agent 输出", "model_output": "本轮模型输出",
+            "no_candidate": "未找到本轮的交付候选", "empty": "候选内容为空",
+            "external_reference": "外部正文未随轨迹采集", "missing_reference": "完成事件引用的消息未在本轮找到",
+            "ambiguous_reference": "消息引用无法唯一定位", "ambiguous_scope": "交付归属不明确",
+            "prior_turn": "候选输出来自之前的交互轮次", "failed_output": "候选输出失败或被拦截",
+            "intermediate": "候选仍处于未完成阶段", "later_tool": "候选之后还有工具活动，缺少后续交付",
+        }
+        lines.append(f"交付识别：{reasons.get(delivery_detail['reason'], '请核对原始轨迹')}")
+        if source := delivery_detail.get("evidence"):
+            lines.append(quality_location(source))
     if (coverage := efficiency.get("coverage")) and efficiency["status"] != "completed":
         delivery = {"available": "已采集", "missing": "未识别到可评估的交付", "partial": "交付内容仅部分纳入证据"}
         lines.append(f"最终交付：{delivery[coverage['delivery']]} · "
@@ -211,6 +224,10 @@ def quality_evidence_lines(findings, verdicts):
         if finding["suggestion"]:
             lines.append(f"  - 建议 {finding['suggestion']}")
         for ref in finding["evidence"]:
-            step = f" · 诊断步骤 #{ref['step']}" if ref["step"] is not None else ""
-            lines.append(f"  - 调用 #{ref['call_number']} {ref['title']} · Span ID `{ref['span_id']}`{step}")
+            lines.append(quality_location(ref))
     return lines
+
+
+def quality_location(ref):
+    step = f" · 诊断步骤 #{ref['step']}" if ref["step"] is not None else ""
+    return f"  - 调用 #{ref['call_number']} {ref['title']} · Span ID `{ref['span_id']}`{step}"

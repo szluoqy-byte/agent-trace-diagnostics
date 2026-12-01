@@ -51,3 +51,17 @@ it('identifies missing assessments in an older result', () => {
   expect(screen.getByText('2 次异常的明细未保存在历史报告中。重新评估后可查看原因。')).toBeTruthy()
   expect(screen.getByText('历史报告未保存证据缺口明细。重新评估后可查看缺失项目。')).toBeTruthy()
 })
+
+it.each([
+  ['completion_reference', 'available', '已识别', '查看交付来源'],
+  ['external_reference', 'missing', '待补充', '查看相关调用'],
+] as const)('links the raw source for %s', (reason, delivery, label, button) => {
+  const onJump = vi.fn()
+  const quality:ProcessQuality = {efficiency:{...efficiency, coverage:{...efficiency.coverage!,delivery},
+    delivery:{reason,evidence:{span_id:'answer',step:17,call_number:12,title:'可核对的消息'}}},
+    recovery:{status:'not_applicable', error_calls:0, assessed_errors:0, score:null, assessments:[]}}
+  render(<ProcessQualityPanel job={job(quality)} onJump={onJump} busy={false}/>)
+  expect(screen.getByText('最终交付 · '+label)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:`${button} #12 可核对的消息`}))
+  expect(onJump).toHaveBeenCalledWith({span_id:'answer',step:17,quote:''})
+})
