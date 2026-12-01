@@ -1,12 +1,31 @@
 import {ArrowUpRight,RotateCcw} from 'lucide-react'
-import type {Evidence,Job,QualityFinding} from '../../types'
+import {useState} from 'react'
+import type {Evidence,Job,ProcessQuality,QualityFinding,RecoveryVerdict} from '../../types'
 
 const statuses = {completed:'已评估',partial:'仅评估部分调用',insufficient:'证据不足',not_applicable:'未记录工具异常'}
-const verdicts = {appropriate:'恢复合理',needs_improvement:'可改进',insufficient:'证据不足'}
+const verdicts = {appropriate:'恢复合理',needs_improvement:'可改进',insufficient:'证据不足',not_assessed:'未纳入评估'}
+const recoveryOrder:RecoveryVerdict[] = ['needs_improvement','insufficient','not_assessed','appropriate']
+const CASES_PER_GROUP = 8
 
-function Finding({item, verdict, onJump}: {item:QualityFinding; verdict?:string; onJump:(e:Evidence)=>void}) {
+function EfficiencyEvidence({efficiency}: {efficiency:ProcessQuality['efficiency']}) {
+  if (efficiency.status === 'completed') return null
+  if (!efficiency.tool_calls) return <p>未采集到工具调用。</p>
+  const coverage = efficiency.coverage
+  if (!coverage) return efficiency.status === 'insufficient'
+    ? <p>历史报告未保存证据缺口明细。重新评估后可查看缺失项目。</p> : null
+  return <ul className="quality-coverage">
+    {coverage.delivery === 'missing' ? <li>未识别到可核对的最终交付，未评估冗余调用。</li> : null}
+    {coverage.delivery === 'partial' ? <li>最终交付仅部分纳入证据，评估结果仅覆盖已核对的调用。</li> : null}
+    <li>{coverage.complete_calls} 次调用具备完整的入参与返回值。</li>
+    {coverage.missing_arguments ? <li>{coverage.missing_arguments} 次缺少入参。</li> : null}
+    {coverage.missing_result ? <li>{coverage.missing_result} 次缺少返回值。</li> : null}
+    {coverage.partial_payload ? <li>{coverage.partial_payload} 次报文超出评估长度或含未展开的外部引用。</li> : null}
+    {coverage.outside_budget ? <li>{coverage.outside_budget} 次证据完整的调用因评估条数上限未纳入。</li> : null}
+  </ul>
+}
+
+function Finding({item, onJump}: {item:QualityFinding; onJump:(e:Evidence)=>void}) {
   return <article className="instance-card quality-finding">
-    {verdict ? <h4>{verdict}</h4> : null}
     <p>{item.reason}</p>
     {item.suggestion ? <p><strong>建议</strong> {item.suggestion}</p> : null}
     <ul className="quality-evidence">
@@ -17,6 +36,38 @@ function Finding({item, verdict, onJump}: {item:QualityFinding; verdict?:string;
       </li>)}
     </ul>
   </article>
+}
+
+function RecoveryGroup({verdict, items, onJump}: {
+  verdict:RecoveryVerdict; items:QualityFinding[]; onJump:(e:Evidence)=>void
+}) {
+  const [open,setOpen] = useState(verdict !== 'appropriate')
+  const [limit,setLimit] = useState(CASES_PER_GROUP)
+  return <details className="quality-recovery-group" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>{verdicts[verdict]} · {items.length} 次</summary>
+    {open ? <>
+      {items.slice(0,limit).map(item=><Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
+      {items.length > limit ? <button type="button" className="text-button" onClick={()=>setLimit(value=>value+CASES_PER_GROUP)}>
+        显示更多（剩余 {items.length-limit} 次）
+      </button> : null}
+    </> : null}
+  </details>
+}
+
+function RecoveryResults({recovery,onJump}: {recovery:ProcessQuality['recovery']; onJump:(e:Evidence)=>void}) {
+  const groups = recoveryOrder.map(verdict=>({verdict,items:recovery.assessments.filter(item=>item.verdict===verdict)}))
+  const missing = Math.max(0,recovery.error_calls-recovery.assessments.length)
+  return <>
+    {recovery.error_calls ? <dl className="quality-breakdown">
+      {groups.map(({verdict,items})=><div key={verdict}>
+        <dt>{verdicts[verdict]}</dt><dd>{items.length + (verdict === 'not_assessed' ? missing : 0)} 次</dd>
+      </div>)}
+    </dl> : null}
+    {groups.filter(({items})=>items.length).map(({verdict,items})=>
+      <RecoveryGroup key={verdict} verdict={verdict} items={items} onJump={onJump}/>)}
+    {missing ? <p>{missing} 次异常的明细未保存在历史报告中。重新评估后可查看原因。</p> : null}
+    {recovery.status === 'insufficient' && !recovery.error_calls ? <p>当前采集内容不足以判断工具异常及后续动作。</p> : null}
+  </>
 }
 
 export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
@@ -40,19 +91,18 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
             <span className={'status-tag' + (efficiency.status === 'completed' ? ' green' : '')}>{statuses[efficiency.status]}</span></div>
           <p className="muted">已评估 {efficiency.assessed_calls} / {efficiency.tool_calls} 次已采集工具调用
             {efficiency.score != null ? ` · 调用效率 ${Math.round(efficiency.score * 100)}%` : ''}</p>
+          <EfficiencyEvidence efficiency={efficiency}/>
           {efficiency.findings.map(item => <Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
-          {efficiency.status === 'insufficient' ? <p>需要可核对的工具入参、返回值和最终交付，才能评估冗余调用。</p> : null}
           {!efficiency.findings.length && (efficiency.status === 'completed' || efficiency.status === 'partial')
             ? <p>本次评估范围内未发现明确可避免的调用。</p> : null}
         </section>
         <section aria-label="异常恢复">
           <div className="section-title"><h3>异常恢复</h3>
-            <span className={'status-tag' + (recovery.status === 'completed' ? ' green' : '')}>{statuses[recovery.status]}</span></div>
+            <span className={'status-tag' + (recovery.status === 'completed' ? ' green' : '')}>
+              {recovery.status === 'partial' ? '仅评估部分异常' : statuses[recovery.status]}</span></div>
           <p className="muted">已评估 {recovery.assessed_errors} / {recovery.error_calls} 次已记录工具异常
             {recovery.score != null ? ` · 恢复合理率 ${Math.round(recovery.score * 100)}%` : ''}</p>
-          {recovery.assessments.map(item => <Finding key={item.evidence[0].span_id}
-            item={item} verdict={verdicts[item.verdict]} onJump={onJump}/>)}
-          {recovery.status === 'insufficient' && !recovery.assessments.length ? <p>当前采集内容不足以判断工具异常及后续动作。</p> : null}
+          <RecoveryResults key={job.id} recovery={recovery} onJump={onJump}/>
         </section>
       </> : <div className="empty inspector-empty">
         <h3>{job.status === 'failed' ? '过程评估失败' : job.status === 'queued' ? '等待过程评估' : '正在进行过程评估'}</h3>

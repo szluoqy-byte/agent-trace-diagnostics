@@ -22,7 +22,7 @@ from .evidence import build_evidence
 from .prompts import system_prompt
 
 
-ENGINE_VERSION = "trace-s-v1"
+ENGINE_VERSION = "trace-s-v2"
 REFERENCE = "https://arxiv.org/abs/2510.02837"
 
 
@@ -158,8 +158,13 @@ async def assess_process_quality(trace, settings, progress):
         recovery[key] = {"verdict": "insufficient", "reason": (
             "未采集到可关联的后续动作。" if language == "zh" else "No related subsequent action was captured."
         ), "suggestion": "", "evidence": [references[key]]}
-    assessments = sorted(recovery.values(), key=lambda item: item["evidence"][0]["call_number"])
-    assessed_errors = sum(item["verdict"] != "insufficient" for item in assessments)
+    assessments = list(recovery.values())
+    assessments.extend({"verdict": "not_assessed", "reason": (
+        "本次评估的证据条数达到上限，未能纳入该异常或其后续动作。" if language == "zh"
+        else "The evidence budget excluded this error or its subsequent actions."
+    ), "suggestion": "", "evidence": [location]} for location in stats["skipped_recoveries"])
+    assessments.sort(key=lambda item: item["evidence"][0]["call_number"])
+    assessed_errors = sum(item["verdict"] in {"appropriate", "needs_improvement"} for item in assessments)
     appropriate = sum(item["verdict"] == "appropriate" for item in assessments)
     recovery_state = recovery_status(stats, assessed_errors)
     analyzed = len(evidence["efficiency_candidates"])
@@ -168,7 +173,7 @@ async def assess_process_quality(trace, settings, progress):
     report["process_quality"] = {
         "efficiency": {"status": efficiency_status, "tool_calls": stats["tools"], "assessed_calls": analyzed,
                        "score": round(1 - len(findings) / analyzed, 4) if efficiency_status == "completed" else None,
-                       "findings": findings},
+                       "findings": findings, "coverage": stats["efficiency_coverage"]},
         "recovery": {"status": recovery_state, "error_calls": stats["errors"], "assessed_errors": assessed_errors,
                      "score": round(appropriate / assessed_errors, 4) if recovery_state == "completed" else None,
                      "assessments": assessments},

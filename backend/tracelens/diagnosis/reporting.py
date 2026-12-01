@@ -172,18 +172,30 @@ def quality_markdown(trace, report):
     efficiency, recovery = quality["efficiency"], quality["recovery"]
     statuses = {"completed": "已评估", "partial": "仅评估部分调用",
                 "insufficient": "证据不足", "not_applicable": "未记录工具异常"}
-    verdicts = {"appropriate": "恢复合理", "needs_improvement": "可改进", "insufficient": "证据不足"}
+    verdicts = {"appropriate": "恢复合理", "needs_improvement": "可改进",
+                "insufficient": "证据不足", "not_assessed": "未纳入评估"}
     lines = [f"# 天罗智能轨迹诊断 · {trace['title']}", "",
              "业务结果：成功", f"过程质量评估：{report['algorithm']}", f"评估模型：{report['model']}", "",
              "## 执行效率", "", f"{statuses[efficiency['status']]} · "
              f"已评估 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次已采集工具调用"]
     if efficiency["score"] is not None:
         lines.append(f"已采集工具调用效率：{efficiency['score']:.0%}")
+    if (coverage := efficiency.get("coverage")) and efficiency["status"] != "completed":
+        delivery = {"available": "已采集", "missing": "未识别到可评估的交付", "partial": "交付内容仅部分纳入证据"}
+        lines.append(f"最终交付：{delivery[coverage['delivery']]} · "
+                     f"完整入参和结果 {coverage['complete_calls']} 次 · "
+                     f"缺入参 {coverage['missing_arguments']} 次 · 缺结果 {coverage['missing_result']} 次 · "
+                     f"报文超限或引用未展开 {coverage['partial_payload']} 次 · 超出选择范围 {coverage['outside_budget']} 次")
     if efficiency["status"] in {"completed", "partial"} and not efficiency["findings"]:
         lines.append("本次评估范围内未发现明确可避免的调用。")
     lines.extend(quality_evidence_lines(efficiency["findings"], verdicts))
-    lines.extend(["", "## 异常恢复", "", f"{statuses[recovery['status']]} · "
+    label = "仅评估部分异常" if recovery["status"] == "partial" else statuses[recovery["status"]]
+    lines.extend(["", "## 异常恢复", "", f"{label} · "
                   f"已评估 {recovery['assessed_errors']} / {recovery['error_calls']} 次已记录工具异常"])
+    if recovery["error_calls"]:
+        counts = {key: sum(item["verdict"] == key for item in recovery["assessments"]) for key in verdicts}
+        counts["not_assessed"] += max(0, recovery["error_calls"] - len(recovery["assessments"]))
+        lines.append(" · ".join(f"{title} {counts[key]} 次" for key, title in verdicts.items()))
     if recovery["score"] is not None:
         lines.append(f"工具异常恢复合理率：{recovery['score']:.0%}")
     lines.extend(quality_evidence_lines(recovery["assessments"], verdicts))

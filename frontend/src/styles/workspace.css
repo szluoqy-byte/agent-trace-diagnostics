@@ -568,7 +568,14 @@
 
 .process-quality-panel .engine-badge{display:inline-block}
 .process-quality>section+section{margin-top:22px}
-.process-quality .section-title h3,.quality-finding h4{margin:0}
+.process-quality .section-title h3{margin:0}
+.quality-coverage{padding-inline-start:20px}
+.quality-breakdown{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin:12px 0}
+.quality-breakdown div{padding:8px 10px;border:1px solid var(--border);border-radius:6px}
+.quality-breakdown dt{font-size:.82em}
+.quality-breakdown dd{margin:2px 0 0;font-weight:600}
+.quality-recovery-group{margin-top:10px}
+.quality-recovery-group>summary{cursor:pointer;padding:8px 0;font-weight:600}
 .quality-finding{margin-top:10px;overflow-wrap:anywhere}
 .quality-finding>p{margin:6px 0}
 .quality-evidence{display:flex;flex-wrap:wrap;gap:6px 14px;padding:0;list-style:none}

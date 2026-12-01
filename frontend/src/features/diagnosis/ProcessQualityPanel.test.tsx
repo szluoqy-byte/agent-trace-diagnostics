@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+import {afterEach, expect, it, vi} from 'vitest'
+import {cleanup, fireEvent, render, screen, within} from '@testing-library/react'
+import type {Job, ProcessQuality, RecoveryVerdict} from '../../types'
+import ProcessQualityPanel from './ProcessQualityPanel'
+
+afterEach(cleanup)
+
+function recoveryItem(call_number:number, verdict:RecoveryVerdict, reason:string) {
+  return {verdict, reason, suggestion:'', evidence:[{span_id:'call-'+call_number, step:call_number-1, call_number, title:'查询库存'}]}
+}
+
+function job(quality:ProcessQuality):Job {
+  return {id:'quality', trace_id:'trace', mode:'live', status:'completed', stage:'', progress:100, attempts:1,
+    error:null, created_at:'', updated_at:'', result:{engine_version:'trace-s-v2', mode:'live', model:'fixture',
+      triggers:[],instances:[],process_quality:quality}}
+}
+
+const efficiency:ProcessQuality['efficiency'] = {
+  status:'insufficient', tool_calls:52, assessed_calls:0, score:null, findings:[],
+  coverage:{delivery:'missing', complete_calls:20, missing_arguments:21, missing_result:8, partial_payload:3, outside_budget:0}
+}
+
+it('explains zero efficiency coverage and shows other recovery judgments separately', () => {
+  const onJump = vi.fn()
+  const quality:ProcessQuality = {efficiency, recovery:{status:'partial', error_calls:6, assessed_errors:5, score:null,
+    assessments:[1,2,3,4].map(n=>recoveryItem(n,'appropriate','可核对的重试')).concat([
+      recoveryItem(5,'needs_improvement','参数未修正'),
+      recoveryItem(6,'insufficient','没有可关联的后续动作'),
+    ])}}
+  render(<ProcessQualityPanel job={job(quality)} onJump={onJump} busy={false}/>)
+  const efficiencyRegion = screen.getByRole('region',{name:'执行效率'})
+  expect(within(efficiencyRegion).getByText('已评估 0 / 52 次已采集工具调用')).toBeTruthy()
+  expect(within(efficiencyRegion).getByText(/未识别到可核对的最终交付/)).toBeTruthy()
+  expect(within(efficiencyRegion).getByText('20 次调用具备完整的入参与返回值。')).toBeTruthy()
+  expect(within(efficiencyRegion).getByText('8 次缺少返回值。')).toBeTruthy()
+  const recoveryRegion = screen.getByRole('region',{name:'异常恢复'})
+  expect(within(recoveryRegion).getByText('恢复合理 · 4 次')).toBeTruthy()
+  expect(within(recoveryRegion).getByText('参数未修正')).toBeTruthy()
+  expect(within(recoveryRegion).getByText('没有可关联的后续动作')).toBeTruthy()
+  expect(within(recoveryRegion).queryByText('可核对的重试')).toBeNull()
+  fireEvent.click(within(recoveryRegion).getByRole('button',{name:'查看调用 #6 查询库存'}))
+  expect(onJump).toHaveBeenCalledWith({span_id:'call-6',step:5,quote:''})
+})
+
+it('identifies missing assessments in an older result', () => {
+  const quality:ProcessQuality = {efficiency:{...efficiency, coverage:undefined},
+    recovery:{status:'partial', error_calls:6, assessed_errors:4, score:null,
+      assessments:[1,2,3,4].map(n=>recoveryItem(n,'appropriate','可核对的重试'))}}
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  expect(screen.getByText('2 次异常的明细未保存在历史报告中。重新评估后可查看原因。')).toBeTruthy()
+  expect(screen.getByText('历史报告未保存证据缺口明细。重新评估后可查看缺失项目。')).toBeTruthy()
+})

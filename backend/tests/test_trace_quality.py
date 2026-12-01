@@ -64,6 +64,79 @@ def test_otel_evidence_uses_captured_tool_name_and_delivery():
     assert evidence["efficiency_candidates"] == ["T1"]
 
 
+def long_deepagent_trace(*, errors, include_delivery=True):
+    raw = json.loads(deepagent_pass())
+    agent, model, example, *_ = raw["result"]["spans"]
+    agent["end_time"] = 3000000
+    agent["span_output"] = "商品 A 库存为 6" if include_delivery else None
+    raw["result"]["spans"] = [agent, model]
+    for number in range(1, 53):
+        start = 1100000 + number * 10000
+        raw["result"]["spans"].append({
+            **example, "span_id": f"tool{number}", "start_time": start, "end_time": start + 3000,
+            "span_input": None if number <= 32 else {"sku": "A"},
+            "span_output": {"error": "timeout"} if number in errors else {"stock": 6},
+        })
+    raw["result"]["totalSpans"] = len(raw["result"]["spans"])
+    trace, = parse_upload(json.dumps(raw).encode(), "long.json", workbench=True)
+    return trace
+
+
+def test_long_trace_uses_complete_calls_after_the_first_32_and_finds_late_errors():
+    errors = {34, 38, 41, 44, 49, 52}
+    evidence, refs, stats = build_evidence(long_deepagent_trace(errors=errors))
+    assert stats["tools"] == 52 and stats["errors"] == 6
+    assert len(evidence["tool_calls"]) == 32 and len(evidence["efficiency_candidates"]) == 20
+    assert evidence["final_delivery"]["text"] == "商品 A 库存为 6"
+    assert set(evidence["recovery_candidates"]) == {f"T{number}" for number in errors}
+    assert evidence["recovery_candidates"]["T52"] == ["delivery"]
+    assert refs["T52"]["span_id"] == "tool52"
+    assert stats["efficiency_coverage"] == {
+        "missing_arguments": 32, "missing_result": 0, "partial_payload": 0,
+        "delivery": "available", "complete_calls": 20, "outside_budget": 0,
+    }
+
+
+async def test_missing_final_delivery_explains_zero_efficiency_despite_available_tool_evidence(tmp_path):
+    trace = long_deepagent_trace(errors=set(), include_delivery=False)
+
+    async def progress(*_):
+        pass
+
+    report = await assess_process_quality(trace, Settings(data_dir=tmp_path), progress)
+    efficiency = report["process_quality"]["efficiency"]
+    assert report["usage"] == {"requests": 0}
+    assert efficiency["assessed_calls"] == 0 and efficiency["tool_calls"] == 52
+    assert efficiency["coverage"]["delivery"] == "missing"
+    assert efficiency["coverage"]["complete_calls"] == 20
+
+
+async def test_excluded_errors_keep_individual_source_links_and_stay_out_of_assessed_count(tmp_path, monkeypatch):
+    from tracelens.diagnosis.engines.trace import runner
+    from tracelens.diagnosis.reporting import quality_markdown
+
+    async def assess(evidence, references, *_):
+        return [], {
+            key: {"verdict": "appropriate", "reason": "Retried successfully", "suggestion": "",
+                  "evidence": [references[key], references["delivery"]]}
+            for key in evidence["recovery_candidates"]
+        }
+
+    async def progress(*_):
+        pass
+
+    monkeypatch.setattr(runner, "assess", assess)
+    trace = long_deepagent_trace(errors=set(range(1, 36)))
+    settings = Settings(data_dir=tmp_path, base_url="http://127.0.0.1:9/v1", model="fixture")
+    report = await assess_process_quality(trace, settings, progress)
+    recovery = report["process_quality"]["recovery"]
+    assert recovery["status"] == "partial" and recovery["assessed_errors"] == 32 and recovery["error_calls"] == 35
+    excluded = [item for item in recovery["assessments"] if item["verdict"] == "not_assessed"]
+    assert [item["evidence"][0]["span_id"] for item in excluded] == ["tool33", "tool34", "tool35"]
+    markdown = quality_markdown({"title": trace.title}, report)
+    assert "未纳入评估 3 次" in markdown and "tool35" in markdown
+
+
 async def test_otel_pass_reports_no_recorded_exception_without_scoring_recovery(tmp_path, provider):
     url, calls, state = provider
     state["extra_reply"] = lambda prompt: {"efficiency": [], "recovery": []} if "TRACE-S" in prompt else None
