@@ -27,10 +27,25 @@ class DeepAgentProvenance(Contract):
     export_metadata: dict
 
 
+class GDEClawArchive(Contract):
+    content_base64: str
+    sha256: str
+    event_path: str
+    file_count: int
+    blob_count: int
+    event_bytes: int = 0
+    analysis_bytes: int = 0
+    referenced_files: int = 0
+    resolved_refs: int = 0
+    unresolved_refs: int = 0
+    template_refs: int = 0
+
+
 class GDEClawProvenance(Contract):
     session_id: str
     records: list[dict] = Field(min_length=2, max_length=20000)
     warnings: list[str] = Field(default_factory=list)
+    archive: GDEClawArchive | None = None
 
 
 class Message(Contract):
@@ -103,6 +118,8 @@ class Trajectory(Contract):
         if not self.agent_framework_description:
             excluded.add("agent_framework_description")
         excluded_fields = {key: True for key in excluded}
+        if fingerprint and self.gdeclaw is not None and self.gdeclaw.archive is None:
+            excluded_fields["gdeclaw"] = {"archive"}
         message_fields = {}
         for i, message in enumerate(self.messages):
             fields = {"source_refs"}

@@ -100,9 +100,11 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 离线路径保留原生 `judgable`、`compress_role` 和 `metadata.extra.agent_framework_description`。工作台新建任务时需要补齐未知的业务结果。人工标注独立用于评估。
 
-工作台支持 **DeepAgent 轨迹 JSON**、**OTel GenAI 的 OTLP JSON / JSONL** 和 **GDEClaw 会话事件 JSONL**，可在新建任务或轨迹库中混合上传。适配层保留原始 span 或事件，并生成统一的调用展示数据、诊断消息和证据映射。TrajDebug 在后台消费通过统一格式校验的消息序列。标准 JSON / JSONL 用于离线评测和回归，历史轨迹可继续查看和复用。OTel 的具体采集要求见 [OTel GenAI 接入说明](docs/otel-genai.md)。
+工作台支持 **DeepAgent 轨迹 JSON**、**OTel GenAI 的 OTLP JSON / JSONL** 和 **GDEClaw 完整 ZIP / 会话事件 JSONL**，可在新建任务或轨迹库中混合上传。适配层保留原始 span 或事件，并生成统一的调用展示数据、诊断消息和证据映射。TrajDebug 在后台消费通过统一格式校验的消息序列。标准 JSON / JSONL 用于离线评测和回归，历史轨迹可继续查看和复用。OTel 的具体采集要求见 [OTel GenAI 接入说明](docs/otel-genai.md)。
 
-GDEClaw 文件以带 `root_session_id` 的 `session.header` 开始，每条记录提供 `type` 和整数 `seq`。适配器按 `seq` 生成诊断步骤，每条记录保留一条可回查的步骤。可从轨迹详情下载 JSONL，文件按导入顺序保留所有原始字段。外部正文引用仍需由采集端提供对应内容。分析前需补齐独立的业务结果。
+GDEClaw 优先使用完整 ZIP，包含以带 `root_session_id` 的 `session.header` 开始的事件 JSONL，以及同目录的 `_blobs/`。适配器按 `seq` 生成诊断步骤，并将匹配的 JSON 或 Gzip JSON blob 加入对应证据。按文件名定位，带有截断标记的引用需能唯一匹配，`events_template.jsonl` 的脱敏模板还支持已知类型别名。每个事件与原始引用仍可回查。首次引用会提供正文，后续重复引用保留文件和首次出现的步骤。详情可下载完整原始 ZIP，也可打开调用所关联的归档文件。未匹配或不可展开的引用会标记，未关联的文件与二进制内容原样保留在原始归档中。
+
+仍可导入单独的 GDEClaw JSONL。它保留上传的记录及引用，随包文件需要通过 ZIP 提供。单个 ZIP 的解压总量上限为 40 MiB，每批 ZIP 导入的归档和转换结果合计上限为 80 MiB。分析前需补齐独立的业务结果。
 
 两种 span 来源共用「调用时序」「调用列表」「诊断步骤」。有有效起止时间时默认打开时序，父调用在子调用前展示，同层按开始时间排序。列表与时序共用调用编号，输入和输出在同一调用详情内。诊断编号沿用算法消息顺序，支持从证据跳到原文和对应调用。缺少 span 的历史记录直接展示诊断步骤。
 

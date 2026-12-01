@@ -113,7 +113,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   return <>
     <div className="ws-heading">
       <div><h1>轨迹库</h1><p>导入轨迹、启动分析，或直接查看已有的诊断结果。</p></div>
-      <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept=".json,.jsonl,application/json,application/x-ndjson"
+      <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept=".json,.jsonl,.zip,application/json,application/x-ndjson,application/zip"
         aria-label="选择要导入的轨迹文件" onChange={event => {void importFiles(Array.from(event.target.files ?? [])); event.target.value = ''}}/>
         <button className="secondary" disabled={importing} onClick={() => importInput.current?.click()}><Upload size={15}/>{importing ? '正在导入…' : '导入轨迹'}</button>
         <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>

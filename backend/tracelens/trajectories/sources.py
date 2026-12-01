@@ -8,6 +8,8 @@ def trace_with_source_summary(trace, *, include_gdeclaw=False):
     if (gdeclaw := data.get("gdeclaw")) and not include_gdeclaw:
         summary = {"session_id": gdeclaw["session_id"], "record_count": len(gdeclaw["records"]),
                    "warnings": gdeclaw["warnings"]}
+        if archive := gdeclaw.get("archive"):
+            summary["archive"] = {key: value for key, value in archive.items() if key != "content_base64"}
         return {**trace, "data": {**data, "gdeclaw": summary}}
     source = data.get("deepagent")
     if not source:

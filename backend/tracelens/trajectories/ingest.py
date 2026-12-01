@@ -3,6 +3,7 @@ import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from tracelens.trajectories.adapters.deepagent import convert_deepagent, is_deepagent
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw, is_gdeclaw
+from tracelens.trajectories.adapters.gdeclaw_archive import parse_gdeclaw_archive
 from tracelens.trajectories.models import Message, Trajectory
 from tracelens.trajectories.adapters.otel_genai import convert_envelopes, is_otlp
 
@@ -68,7 +69,7 @@ def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:
                       agent_framework_description=str(extra.get("agent_framework_description", "")))
 
 
-WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent JSON、OTel GenAI 和 GDEClaw JSONL 轨迹"
+WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent JSON、OTel GenAI 和 GDEClaw ZIP / JSONL 轨迹"
 
 
 def unambiguous_object(pairs):
@@ -91,6 +92,8 @@ def parse_upload_item(data, filename: str, *, workbench=False) -> list[Trajector
 
 
 def parse_upload(content: bytes, filename: str, *, workbench=False) -> list[Trajectory]:
+    if filename.lower().endswith(".zip") or content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+        return parse_gdeclaw_archive(content, filename)
     encoding = "utf-16" if content.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
     try:
         text = content.decode(encoding)

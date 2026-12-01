@@ -1,10 +1,12 @@
 """Group GDEClaw lifecycle events for the shared call viewer."""
 
 from collections import defaultdict
+from base64 import b64decode
 from datetime import datetime, timezone
 import math
 
 from .adapters.gdeclaw import event_failed, object_value, ordered_records
+from .adapters.gdeclaw_blobs import BlobResolver, open_archive
 from .sources import span_display_layout
 
 
@@ -85,7 +87,14 @@ def parent_id_for(key, events, invocations, trace_nodes, position):
     return trace_nodes.get(trace)
 
 
-def build_gdeclaw_view(data):
+def build_gdeclaw_view(data, *, hydrate=True):
+    if hydrate and (archive := data["gdeclaw"].get("archive")):
+        with open_archive(b64decode(archive["content_base64"])) as bundle:
+            return grouped_calls(data, BlobResolver(bundle, archive["event_path"], bounded_view=True))
+    return grouped_calls(data)
+
+
+def grouped_calls(data, resolver=None):
     source = data["gdeclaw"]
     invocations = defaultdict(list)
     groups = {}
@@ -116,6 +125,14 @@ def build_gdeclaw_view(data):
         numbers, events = zip(*indexed)
         kind, _, _ = key
         first, last = (order_by_record[numbers[0]], order_by_record[numbers[-1]])
+        resolved, blob_sources = [], []
+        if resolver:
+            for number, event in indexed:
+                event_data, links = resolver.expand(event)
+                resolved.append(event_data)
+                blob_sources.extend({**{key: value for key, value in link.items() if key not in {"blob_fields", "captured_content"}},
+                                     "step": order_by_record[number]} for link in links)
+        captured = resolved or events
         parent_id = parent_id_for(key, events, invocations, trace_nodes, first)
         start_event = next(((number, row) for number, row in indexed
                             if row["type"].endswith(START)), None)
@@ -133,7 +150,7 @@ def build_gdeclaw_view(data):
             duration = end - start
         title = payload_field(events, "tool_name", "model") or next(
             (row.get("agent") for row in events if kind == "AGENT" and text_id(row.get("agent"))), events[0]["type"])
-        output = payload_field(reversed(events), "response", "output", "message", "summary")
+        output = payload_field(reversed(captured), "response", "output", "message", "summary")
         status = payload_field(reversed(events), "status", "state", "decision")
         finish = object_value(output).get("finished_reason")
         calls_by_id[span_id] = {
@@ -141,11 +158,17 @@ def build_gdeclaw_view(data):
             "duration_us": duration, "start_offset_us": start - origin if start is not None else None,
             "end_offset_us": end - origin if end is not None else None,
             "status_code": "error" if any(event_failed(row) for row in events) else text_id(status),
-            "finish_reason": text_id(finish), "input": payload_field(events, "input", "messages"),
+            "finish_reason": text_id(finish), "input": payload_field(captured, "input", "messages"),
             "output": output, "raw": {"records": list(events)},
             "start_order": order_by_record[start_record[0]] if start_record else None,
             "end_order": order_by_record[end_record[0]] if end_record else None,
         }
+        if blob_sources:
+            calls_by_id[span_id]["blob_sources"] = blob_sources
+        if resolver and kind == "AGENT":
+            completion = next((event for event in reversed(captured) if event["type"] == "trace.completed"), None)
+            if completion and completion not in events:
+                calls_by_id[span_id]["resolved_completion"] = completion
         # Sequence orders the view only; real time fields above stay nullable.
         ordering[span_id] = {"span_id": span_id, "parent_id": parent_id, "start_time": first, "end_time": last}
         by_record.update({number: span_id for number in numbers})
@@ -162,7 +185,7 @@ def build_gdeclaw_view(data):
 def gdeclaw_sources(trace):
     if not trace.gdeclaw:
         return {}
-    view = build_gdeclaw_view(trace.model_dump())
+    view = build_gdeclaw_view(trace.model_dump(), hydrate=False)
     first_steps = {}
     for item in view["message_sources"]:
         first_steps.setdefault(item["span_id"], item["step"])

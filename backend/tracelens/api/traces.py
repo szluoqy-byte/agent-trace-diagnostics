@@ -1,8 +1,11 @@
 """Trace library, imports, execution views and captured source routes."""
 
+from base64 import b64decode
 import json
 from datetime import timezone
+from pathlib import PurePosixPath
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -15,6 +18,8 @@ from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
 from tracelens.trajectories.execution_view import execution_view
 from tracelens.trajectories.ingest import parse_upload
+from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
+from tracelens.trajectories.adapters.gdeclaw_archive import MAX_EXPANDED_ARCHIVES_BYTES, archive_import_bytes
 from tracelens.trajectories.models import trajectory_format
 
 from .records import require_trace, write_or_conflict
@@ -116,13 +121,37 @@ def attach_trace_routes(app, store, settings):
         return Response(json.dumps(source_bundle(data), ensure_ascii=False, indent=2), media_type="application/json", headers=headers)
 
     @app.get("/api/traces/{trace_id}/gdeclaw")
-    def gdeclaw_source(trace_id: str):
+    def gdeclaw_source(trace_id: str, archive: bool = False):
         data = require_trace(store, trace_id)["data"]
         if not (source := data.get("gdeclaw")):
             raise HTTPException(404, "该轨迹没有 GDEClaw 原始记录")
+        if archive:
+            packaged = source.get("archive")
+            if not packaged:
+                raise HTTPException(404, "该轨迹没有原始 GDEClaw ZIP")
+            return Response(b64decode(packaged["content_base64"]), media_type="application/zip",
+                            headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.zip"'})
         jsonl = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in source["records"])
         return Response(jsonl, media_type="application/x-ndjson; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.jsonl"'})
+
+    @app.get("/api/traces/{trace_id}/gdeclaw/blob")
+    def gdeclaw_blob(trace_id: str, member: str = Query(min_length=1, max_length=4096)):
+        data = require_trace(store, trace_id)["data"]
+        packaged = (data.get("gdeclaw") or {}).get("archive")
+        if not packaged:
+            raise HTTPException(404, "该轨迹没有原始 GDEClaw ZIP")
+        with open_archive(b64decode(packaged["content_base64"])) as bundle:
+            try:
+                info = bundle.getinfo(member)
+            except KeyError:
+                raise HTTPException(404, "该文件不在 GDEClaw ZIP 中") from None
+            if info.is_dir():
+                raise HTTPException(404, "该文件不在 GDEClaw ZIP 中")
+            content = bundle.read(info)
+        filename = quote(PurePosixPath(info.filename).name, safe="")
+        return Response(content, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
 
     @app.post("/api/import")
     async def import_files(files: list[UploadFile] = File(...), outcome: str = Form("")):
@@ -130,14 +159,18 @@ def attach_trace_routes(app, store, settings):
             raise HTTPException(422, "运行结果必须为 failed 或 succeeded")
         if len(files) > 50:
             raise HTTPException(413, "每批最多导入 50 个文件")
-        parsed, total = [], 0
+        parsed, total, expanded = [], 0, 0
         try:
             for file in files:
                 content = await file.read(10 * 1024 * 1024 + 1)
                 total += len(content)
                 if total > 20 * 1024 * 1024 or len(content) > 10 * 1024 * 1024:
                     raise HTTPException(413, "单文件最多 10MB，每批最多 20MB")
-                parsed.extend(parse_upload(content, file.filename or "trajectory.json", workbench=True))
+                trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True)
+                expanded += archive_import_bytes(trajectories)
+                if expanded > MAX_EXPANDED_ARCHIVES_BYTES:
+                    raise HTTPException(413, "本批 GDEClaw ZIP 展开后的数据超过 80 MiB")
+                parsed.extend(trajectories)
                 if len(parsed) > 50:
                     raise HTTPException(413, "每批最多导入 50 条轨迹")
         except (ValueError, UnicodeDecodeError, ValidationError) as e:

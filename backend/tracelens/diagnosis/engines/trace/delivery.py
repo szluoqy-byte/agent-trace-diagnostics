@@ -135,6 +135,8 @@ def candidate(call, message, method, *, step=None, explicit=False, finish_reason
 
 
 def gdeclaw_record(call):
+    if completion := call.get("resolved_completion"):
+        return completion
     types = {"LLM": "model.call.completed", "message.observed": "message.observed", "AGENT": "trace.completed"}
     return next((row for row in reversed(call["raw"]["records"]) if row["type"] == types.get(call["kind"])), None)
 
