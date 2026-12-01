@@ -131,6 +131,33 @@ def test_workbench_import_preview_and_exact_archive_download(tmp_path, archive):
     assert example.gdeclaw.archive.resolved_refs == 2
 
 
+@pytest.mark.parametrize("blobs_inside_folder", [True, False])
+def test_workbench_imports_zip_with_an_explicit_outer_folder(tmp_path, archive, blobs_inside_folder):
+    _, records, entries = archive
+    folder = "会话归档 0000"
+    blob_folder = f"{folder}/_blobs" if blobs_inside_folder else "_blobs"
+    wrapped = packed([(f"{folder}/", b""), (f"{blob_folder}/", b""), *[
+        (f"{folder}/{name.removeprefix('run/')}" if "_blobs/" not in name else
+         f"{blob_folder}/{name.split('_blobs/', 1)[1]}", content)
+        for name, content in entries.items()
+    ]])
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    files = {"files": ("wrapped.zip", wrapped, "application/zip")}
+    preview = client.post("/api/import/preview", files=files)
+    assert preview.status_code == 200 and preview.json()["files"][0]["count"] == 1
+    imported = client.post("/api/import", files=files)
+    assert imported.status_code == 200, imported.text
+    trace_id, = imported.json()["trace_ids"]
+    detail = client.get(f"/api/traces/{trace_id}").json()["data"]
+    assert detail["gdeclaw"]["archive"]["event_path"] == f"{folder}/events_template.jsonl"
+    assert detail["gdeclaw"]["archive"]["referenced_files"] == 5
+    assert len(detail["messages"]) == len(records)
+    assert "确认查询权限" in detail["messages"][2]["content"]
+    source = client.get(f"/api/traces/{trace_id}/gdeclaw/blob", params={"member": f"{blob_folder}/system_template.json"})
+    assert source.content == entries["run/_blobs/system_template.json"]
+    assert client.get(f"/api/traces/{trace_id}/gdeclaw?archive=true").content == wrapped
+
+
 def test_nested_blob_references_are_resolved_without_overwriting_originals():
     header = {"type": "session.header", "seq": 0, "root_session_id": "fixture"}
     row = event("message.observed", 1, {"message": {
