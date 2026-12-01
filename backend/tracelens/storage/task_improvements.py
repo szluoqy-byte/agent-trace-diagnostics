@@ -74,7 +74,7 @@ class TaskImprovementStore:
     def claim_task_improvement(self):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('''SELECT i.*,r.config FROM task_improvements i JOIN analysis_runs r ON r.id=i.run_id
+            row = db.execute('''SELECT i.*,r.config,r.task_id FROM task_improvements i JOIN analysis_runs r ON r.id=i.run_id
                 WHERE i.status='queued' ORDER BY i.created_at,i.rowid LIMIT 1''').fetchone()
             if not row:
                 return None

@@ -12,6 +12,8 @@ from pydantic import ConfigDict, Field
 
 from tracelens.diagnosis.review_policy import AGREEMENT_STATES
 from tracelens.diagnosis.synthesis import review_target
+from tracelens.model_runtime.request_log import complete_chat
+from tracelens.observability import log_event
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
@@ -205,7 +207,7 @@ async def request_suggestions(prompts, payload, samples, settings):
     trust_env = os.getenv('DETECTOR_HTTP_TRUST_ENV', '').strip().lower() in {'1', 'true', 'yes', 'on'}
     transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
                                   event_hooks={'request': [count_request]})
-    ModelSlots.for_settings(settings).attach_async(transport)
+    ModelSlots.for_settings(settings).attach_async(transport, operation="improvement_generation", model=settings.model)
     try:
         async with AsyncOpenAI(base_url=base, api_key=settings.api_key or 'EMPTY', default_headers=headers,
                                timeout=settings.timeout, max_retries=settings.max_retries, http_client=transport) as client:
@@ -218,14 +220,16 @@ async def request_suggestions(prompts, payload, samples, settings):
                            'messages': [{'role': 'system', 'content': system_message},
                                         {'role': 'user', 'content': user_message}]}
                 try:
-                    response = await client.chat.completions.create(**request, **format_option)
+                    response = await complete_chat(client, **request, **format_option)
                 except APIStatusError as exc:
                     detail = str(exc.body).lower()
                     if not (format_option and exc.status_code in {400, 422}
                             and any(term in detail for term in ('response_format', 'json mode'))):
                         raise
                     format_option = {}
-                    response = await client.chat.completions.create(**request)
+                    log_event("model.response_format_fallback", level="WARNING", operation="improvement_generation",
+                              http_status=exc.status_code, error_code="unsupported_json_mode")
+                    response = await complete_chat(client, **request)
                 if response.usage:
                     for field in ('prompt_tokens', 'completion_tokens'):
                         usage[field] += getattr(response.usage, field, 0) or 0
@@ -234,6 +238,8 @@ async def request_suggestions(prompts, payload, samples, settings):
                     choice = response.choices[0]
                     content = choice.message.content
                     if choice.finish_reason == 'content_filter' or getattr(choice.message, 'refusal', None):
+                        log_event("model.response_rejected", level="WARNING", operation="improvement_generation",
+                                  error_code="filtered")
                         raise ModelError('模型拒绝返回建议或触发内容过滤。', usage=usage)
                     if choice.finish_reason == 'length':
                         issue = 'length'
@@ -248,6 +254,7 @@ async def request_suggestions(prompts, payload, samples, settings):
                         else:
                             return {'status': 'completed', 'suggestions': suggestions, 'usage': usage}
                 error, zh_correction, en_correction = OUTPUT_ISSUES[issue]
+                log_event("model.response_rejected", level="WARNING", operation="improvement_generation", error_code=issue)
                 correction = zh_correction if language == 'zh' else en_correction
                 system_message = f'{prompt}\n{correction}'
             raise ModelError(error, usage=usage)

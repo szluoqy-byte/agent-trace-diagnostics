@@ -11,10 +11,12 @@ from tracelens._vendor.chief import pipeline
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.trajectories.sources import deepagent_sources
 from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
+from tracelens.model_runtime.request_log import complete_chat
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
+from tracelens.observability import log_event, log_scope
 from tracelens.diagnosis.input import to_unified
 from tracelens.diagnosis.engines.upstream import VENDOR_ROOT, verify_source_tree
 from tracelens.diagnosis.engines.chief import CHIEF_COMMIT, CHIEF_URL, CHIEF_VERSION
@@ -65,11 +67,15 @@ async def run_pipeline(request, language, call_model):
     options = {"call_model": call_model, "zh_prompts": chief_prompts if language == "zh" else None}
     tasks, draft = await pipeline.step1_generate_subtasks(history, question, **options)
     if not valid_partition(tasks, len(history)):
+        log_event("model.response_rejected", level="WARNING", operation="chief",
+                  stage="stage_1", error_code="invalid_step_ranges", step_count=len(history))
         last_step = len(history) - 1
         tasks, draft = await pipeline.step1_generate_subtasks(
             history, question, correction=chief_prompts.retry_step1(language, last_step), **options,
         )
         if not valid_partition(tasks, len(history)):
+            log_event("model.response_rejected", level="WARNING", operation="chief",
+                      stage="stage_1", error_code="invalid_step_ranges", step_count=len(history))
             raise ModelError(f"CHIEF 两次任务分解后仍未得到完整的子任务范围，需连续覆盖步骤 #0 至 #{last_step}。")
     edges, task_edges = await pipeline.step2_generate_subtasks_edges(history, question, tasks, **options)
     agents, agent_analysis = await pipeline.step3_generate_agents(history, question, tasks, **options)
@@ -82,6 +88,8 @@ async def run_pipeline(request, language, call_model):
     ]
     result = await pipeline.step6_predict_final_answer(history, question, candidates, graph, **options)
     if not result["parsed"]:
+        log_event("model.response_rejected", level="WARNING", operation="chief",
+                  stage="stage_6", error_code="format")
         raise ModelError("CHIEF 未返回可解析的根因结论，请重试诊断。")
     return {
         "dag_graph": graph,
@@ -157,7 +165,7 @@ async def diagnose_chief(trace, settings, progress):
 
         transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
                                       event_hooks={"request": [count_request]})
-        ModelSlots.for_settings(settings).attach_async(transport)
+        ModelSlots.for_settings(settings).attach_async(transport, operation="chief", model=settings.model)
         try:
             async with AsyncOpenAI(base_url=base, api_key=settings.api_key or "EMPTY", default_headers=headers,
                                    timeout=settings.timeout, max_retries=settings.max_retries,
@@ -165,23 +173,30 @@ async def diagnose_chief(trace, settings, progress):
                 async def call_model(number, prompt):
                     stage, percent = STAGES[number - 1]
                     await progress(f"CHIEF · {stage}", percent, {"algorithm": "CHIEF", "usage": dict(usage)})
-                    response = await client.chat.completions.create(
-                        model=settings.model, max_tokens=settings.max_tokens, temperature=0.0,
-                        extra_body=settings.request_parameters or None,
-                        messages=[{"role": "system", "content": chief_prompts.SYSTEM_PROMPTS[language]},
-                                  {"role": "user", "content": prompt}],
-                    )
+                    with log_scope(stage=f"stage_{number}"):
+                        response = await complete_chat(
+                            client, model=settings.model, max_tokens=settings.max_tokens, temperature=0.0,
+                            extra_body=settings.request_parameters or None,
+                            messages=[{"role": "system", "content": chief_prompts.SYSTEM_PROMPTS[language]},
+                                      {"role": "user", "content": prompt}],
+                        )
                     if response.usage:
                         for field in ("prompt_tokens", "completion_tokens"):
                             usage[field] = usage.get(field, 0) + (getattr(response.usage, field) or 0)
                     if response.choices:
                         choice = response.choices[0]
                         if choice.finish_reason == "length":
+                            log_event("model.response_rejected", level="WARNING", operation="chief",
+                                      stage=f"stage_{number}", error_code="length")
                             raise ModelError("CHIEF 模型输出达到上限，请检查系统设置中的单次输出上限。")
                         if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+                            log_event("model.response_rejected", level="WARNING", operation="chief",
+                                      stage=f"stage_{number}", error_code="filtered")
                             raise ModelError("CHIEF 模型输出被服务过滤或拒绝。")
                         if isinstance(choice.message.content, str) and choice.message.content.strip():
                             return choice.message.content
+                    log_event("model.response_rejected", level="WARNING", operation="chief",
+                              stage=f"stage_{number}", error_code="empty")
                     raise ModelError("CHIEF 模型未返回诊断内容，请重试。")
 
                 output = await run_pipeline(request, language, call_model)

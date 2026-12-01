@@ -9,6 +9,7 @@ from tracelens.trajectories.models import Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.ingest import WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
+from tracelens.observability import log_event
 from tracelens.model_runtime.execution import selected_execution, snapshot, job_settings, run_settings
 from tracelens.workflows.improvements.feedback import feedback_availability
 from tracelens.evaluation.samples import load_official_samples
@@ -169,6 +170,9 @@ def attach_task_routes(app, store, settings, job_view):
             results.append({'id': str(index), 'name': file.filename or 'trajectory.json', 'errors': errors,
                             'count': len(parsed), 'formats': sorted({trajectory_format(value) for value in values}),
                             'traces': values})
+        invalid = sum(bool(file["errors"]) for file in results)
+        log_event("trace.import_preview", level="WARNING" if invalid else "INFO", file_count=len(files),
+                  trace_count=count, request_bytes=total, invalid_file_count=invalid)
         return stage_preview(results)
 
     @router.post('/import/samples/preview')
@@ -211,7 +215,9 @@ def attach_task_routes(app, store, settings, job_view):
 
     @router.post('/tasks/batch-delete')
     def delete_tasks(body: DeleteSelection):
-        return store.delete_tasks(body.ids)
+        result = store.delete_tasks(body.ids)
+        log_event("task.batch_deleted", completed_count=len(result["deleted_ids"]), failed_count=len(result["skipped"]))
+        return result
 
     def validate_inputs(traces, *, start, execution):
         if not traces or len(traces)>500:
@@ -270,6 +276,9 @@ def attach_task_routes(app, store, settings, job_view):
             fields, traces=traces, trace_ids=trace_ids, config=config,
             auto_feedback=body.auto_feedback, reject_active=body.reject_active and bool(body.trace_ids),
         ))
+        log_event("task.created", task_id=task_id, run_id=run_id, trace_count=len(traces),
+                  outcome="queued" if run_id else "draft", diagnosis_mode=body.diagnosis_mode,
+                  connection_id=connection_id)
         return {'task_id':task_id, 'run_id':run_id}
 
     @router.post('/tasks/{task_id}/runs')
@@ -277,12 +286,14 @@ def attach_task_routes(app, store, settings, job_view):
         task = require_task(task_id)
         preferred_model = body.model_connection_id or task['model_connection_id']
         execution, connection_id = checked(lambda: selected_execution(store, settings, preferred_model))
-        validate_inputs([Trajectory.model_validate(t['data']) for t in store.task_inputs(task_id)],
-                        start=True, execution=execution)
+        traces = [Trajectory.model_validate(t['data']) for t in store.task_inputs(task_id)]
+        validate_inputs(traces, start=True, execution=execution)
         mode = body.diagnosis_mode or task['diagnosis_mode']
         config = snapshot(execution, connection_id, task['prompt_language'], mode)
         run_id = checked(lambda: store.start_run(task_id, config, body.auto_feedback,
                                                 model_connection_id=body.model_connection_id))
+        log_event("task.run_scheduled", task_id=task_id, run_id=run_id, trace_count=len(traces),
+                  diagnosis_mode=mode, connection_id=connection_id)
         return {'run_id':run_id}
 
     def trace_scope(task_id, run_id):
@@ -344,6 +355,8 @@ def attach_task_routes(app, store, settings, job_view):
                 if not execution.ready:
                     raise HTTPException(409, '本次分析使用的模型配置不可用，请使用当前默认模型重新分析')
             jobs = checked(lambda:store.enqueue_items(run_id,selected,body.action))
+            log_event("task.jobs_scheduled", task_id=task_id, run_id=run_id, operation=body.action,
+                      trace_count=len(jobs))
             return {'enqueued':len(jobs),'job_ids':jobs,'skipped':[]}
         created, skipped = [], []
         for row in rows:
@@ -355,7 +368,10 @@ def attach_task_routes(app, store, settings, job_view):
                 continue
             eligible,reason = feedback_availability(store,job,job_settings(store,settings,job['id'])) if job else (False,'尚未完成诊断')
             if eligible:
-                created.append(checked(lambda:store.enqueue_feedback(job['id'])))
+                feedback = checked(lambda:store.enqueue_feedback(job['id']))
+                log_event("feedback.scheduled", job_id=job['id'], feedback_id=feedback['id'],
+                          task_id=task_id, run_id=run_id)
+                created.append(feedback)
             else:
                 skipped.append({'trace_id':row['id'],'reason':reason})
         return {'enqueued':len(created),'skipped':skipped}
@@ -384,7 +400,10 @@ def attach_task_routes(app, store, settings, job_view):
         execution = run_settings(store, settings, run['config'])
         if snapshot['agents'] and not execution.ready:
             raise HTTPException(409, '本轮使用的模型连接不可用，请检查系统设置。')
-        return checked(lambda: store.enqueue_task_improvement(task_id, run_id, execution.model, snapshot))
+        report = checked(lambda: store.enqueue_task_improvement(task_id, run_id, execution.model, snapshot))
+        log_event("improvement.scheduled", task_id=task_id, run_id=run_id, report_id=report['id'],
+                  outcome=report['status'])
+        return report
 
     @router.get('/tasks/{task_id}/runs/{run_id}/export')
     def export(task_id: str, run_id: str, trace_id: list[str] | None=Query(None)):

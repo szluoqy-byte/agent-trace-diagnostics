@@ -1,16 +1,15 @@
 """Delete workbench records without breaking shared trajectory or evidence links."""
 
 import json
-import logging
 import re
 import shutil
 
 from pydantic import Field
 
 from tracelens.contracts import Contract
+from tracelens.observability import log_exception
 
 
-logger = logging.getLogger(__name__)
 ARTIFACT_KEY = 'deleted_artifact:'
 RUN_ID = """COALESCE(json_extract(result,'$.provenance.run_id'),
                      json_extract(result,'$.engine_runs.trajdebug.provenance.run_id'))"""
@@ -176,8 +175,9 @@ class DeletionStore:
                 shutil.rmtree(self.path.parent / 'trajdebug' / kind / artifact_id)
             except FileNotFoundError:
                 pass
-            except OSError:
-                logger.warning('Unable to clean up deleted artifact %s/%s', kind, artifact_id)
+            except OSError as exc:
+                ids = {"engine_run_id": artifact_id} if kind == "runs" else {"feedback_id": artifact_id}
+                log_exception("storage.artifact_cleanup_failed", exc, level="WARNING", engine="trajdebug", **ids)
                 continue
             with self.connect() as db:
                 db.execute('DELETE FROM workspace_meta WHERE key=?', (row['key'],))

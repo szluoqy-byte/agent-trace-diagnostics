@@ -159,14 +159,18 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
 
     def recover(self):
         with self.connect() as db:
-            db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),))
-            db.execute("UPDATE feedback_runs SET status='failed', error='服务重启导致建议生成中断，可重试', updated_at=? WHERE status='running'", (now(),))
-            db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致建议生成中断，可重试' WHERE status='running'")
+            jobs = db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),)).rowcount
+            feedback = db.execute("UPDATE feedback_runs SET status='failed', error='服务重启导致建议生成中断，可重试', updated_at=? WHERE status='running'", (now(),)).rowcount
+            improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致建议生成中断，可重试' WHERE status='running'").rowcount
+        return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements}
 
     def claim(self):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+            row = db.execute("""SELECT j.*,a.run_id,r.task_id FROM jobs j
+                LEFT JOIN run_attempts a ON a.job_id=j.id
+                LEFT JOIN analysis_runs r ON r.id=a.run_id
+                WHERE j.status='queued' ORDER BY j.created_at LIMIT 1""").fetchone()
             if row:
                 db.execute("UPDATE jobs SET status='running', attempts=attempts+1, stage='轨迹解析', updated_at=? WHERE id=?", (now(), row["id"]))
                 return self.row(row)
@@ -212,7 +216,10 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def claim_feedback(self):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM feedback_runs WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+            row = db.execute("""SELECT f.*,j.trace_id,a.run_id,r.task_id FROM feedback_runs f
+                JOIN jobs j ON j.id=f.job_id LEFT JOIN run_attempts a ON a.job_id=f.job_id
+                LEFT JOIN analysis_runs r ON r.id=a.run_id
+                WHERE f.status='queued' ORDER BY f.created_at LIMIT 1""").fetchone()
             if row:
                 db.execute("UPDATE feedback_runs SET status='running', updated_at=? WHERE id=?", (now(), row['id']))
                 return self.row(row)

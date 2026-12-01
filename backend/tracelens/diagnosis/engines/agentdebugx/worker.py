@@ -5,12 +5,15 @@ from dataclasses import asdict
 import json
 import os
 import sys
+from time import monotonic
 
 import httpx
 
 from tracelens.model_runtime.headers import merge_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.model_runtime.request_log import model_attempt, model_call
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
+from tracelens.observability import CURRENT, log_event, log_scope, worker_logging
 from tracelens.diagnosis.engines.agentdebugx.prompts import render_diagnostic_prompt
 from tracelens.diagnosis.engines.agentdebugx.source import load_vendored_agentdebugx
 
@@ -20,7 +23,23 @@ from agentdebug.diagnose.detect.analyzers import HeuristicAnalyzer
 from agentdebug.diagnose.profiles.deepdebug import DeepDebugAnalyzer
 from agentdebug.diagnose.recover import DeepDebugRecovery
 from agentdebug.runtime import OpenAICompatClient, extract_json_block
+from agentdebug.runtime import llm as upstream_llm
 from agentdebug.schema import AgentTrajectory, DiagnosticReport
+
+
+class InstrumentedHTTPX:
+    """Observe the vendored client's POSTs while it retains its retry logic."""
+
+    def __getattr__(self, name):
+        return getattr(httpx, name)
+
+    def post(self, url, *, headers, json, timeout):
+        with httpx.Client(timeout=timeout) as client:
+            request = client.build_request("POST", url, headers=headers, json=json)
+            with model_attempt(request, operation="agentdebugx", model=json.get("model")) as complete:
+                response = client.send(request)
+                complete(response)
+                return response
 
 
 class WorkbenchModel(OpenAICompatClient):
@@ -41,20 +60,24 @@ class WorkbenchModel(OpenAICompatClient):
         self.calls = 0
         self.valid_responses = 0
         self.failure = {"kind": "response"}
+        self.stage = "deepdebug"
 
     def complete(self, messages, *, max_tokens=None, timeout=None, **kwargs):
         self.calls += 1
         try:
-            result = super().complete(
-                messages,
-                max_tokens=min(max_tokens or self.default_max_tokens, self.max_tokens),
-                timeout=min(timeout or self.timeout, self.timeout), **kwargs,
-            )
+            with model_call(), log_scope(stage=self.stage):
+                result = super().complete(
+                    messages,
+                    max_tokens=min(max_tokens or self.default_max_tokens, self.max_tokens),
+                    timeout=min(timeout or self.timeout, self.timeout), **kwargs,
+                )
             if extract_json_block(result.text) is not None:
                 self.valid_responses += 1
             else:
                 finish_reason = (result.raw.get("choices") or [{}])[0].get("finish_reason")
                 self.failure = {"kind": "length" if finish_reason == "length" else "response"}
+                log_event("model.response_rejected", level="WARNING", operation="agentdebugx",
+                          stage=self.stage, error_code=self.failure["kind"])
         except httpx.HTTPStatusError as exc:
             self.failure = {"kind": "http", "status": exc.response.status_code}
             raise
@@ -70,12 +93,15 @@ class WorkbenchModel(OpenAICompatClient):
         return result
 
     def format_diagnostic_prompt(self, key, default, values):
+        self.stage = key
         return render_diagnostic_prompt(self.language, key, default, values)
 
     def _post(self, url, headers, body, timeout):
         headers = merge_headers(headers, self.configured_headers)
+        started = monotonic()
         with self.slots.request() if self.slots else contextlib.nullcontext():
-            return super()._post(url, headers, {**body, **self.request_parameters}, timeout)
+            with log_scope(queue_wait_ms=round((monotonic() - started) * 1000, 2)):
+                return super()._post(url, headers, {**body, **self.request_parameters}, timeout)
 
 
 def run(payload):
@@ -106,6 +132,9 @@ def run(payload):
 
 
 if __name__ == "__main__":
-    with contextlib.redirect_stdout(sys.stderr):
-        result = run(json.load(sys.stdin))
-    print(json.dumps(result, ensure_ascii=False))
+    with worker_logging(), log_scope(engine="agentdebugx"):
+        if CURRENT.get() is not None:
+            upstream_llm.httpx = InstrumentedHTTPX()
+        with contextlib.redirect_stdout(sys.stderr):
+            result = run(json.load(sys.stdin))
+        print(json.dumps(result, ensure_ascii=False))

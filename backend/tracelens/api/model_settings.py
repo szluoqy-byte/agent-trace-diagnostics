@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException
+from tracelens.observability import log_event, log_scope
 from pydantic import Field, JsonValue, SecretStr, field_validator
 
 from tracelens.model_runtime.execution import runtime_snapshot
@@ -96,7 +97,7 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
         url += '/chat/completions'
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
-            ModelSlots.for_settings(settings).attach_async(client)
+            ModelSlots.for_settings(settings).attach_async(client, operation="model_connection_test", model=model)
             request_headers = merge_headers({'Authorization': 'Bearer ' + (api_key or 'EMPTY'),
                                              'Content-Type': 'application/json'}, headers)
             response = await client.post(url, headers=request_headers, json={
@@ -125,6 +126,7 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
         if not isinstance(json.loads(content), dict):
             raise ValueError
     except (ValueError, KeyError, IndexError, TypeError):
+        log_event("model.response_rejected", level="WARNING", operation="model_connection_test", error_code="format")
         raise HTTPException(502, '模型未返回有效的 JSON 对象，请检查所选模型的 JSON 输出能力') from None
     return {'ok': True}
 
@@ -172,6 +174,7 @@ def attach_model_settings_routes(app, connections, settings, queue):
                                         request_parameters=body.request_parameters)
         if purpose == 'diagnosis':
             await queue.apply_settings()
+        log_event("model.connection_created", connection_id=connection_id, operation=purpose)
         return {'id': connection_id}
 
     @router.get('/{connection_id}')
@@ -209,14 +212,15 @@ def attach_model_settings_routes(app, connections, settings, queue):
 
     @router.post('/{connection_id}/test')
     async def test_saved_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis'):
-        if connection_id == ENVIRONMENT_ID and purpose == 'diagnosis' and settings.ready:
-            return await test_connection(settings.base_url, settings.model, settings.api_key, settings.headers, settings,
-                                         request_parameters=settings.request_parameters)
-        connection = connections.get(connection_id, purpose)
-        if connection is None:
-            raise HTTPException(404, '模型配置不存在')
-        return await test_connection(connection['base_url'], connection['model'], connection['api_key'], connection['headers'], settings,
-                                     request_parameters=connection['request_parameters'])
+        with log_scope(connection_id=connection_id):
+            if connection_id == ENVIRONMENT_ID and purpose == 'diagnosis' and settings.ready:
+                return await test_connection(settings.base_url, settings.model, settings.api_key, settings.headers, settings,
+                                             request_parameters=settings.request_parameters)
+            connection = connections.get(connection_id, purpose)
+            if connection is None:
+                raise HTTPException(404, '模型配置不存在')
+            return await test_connection(connection['base_url'], connection['model'], connection['api_key'], connection['headers'], settings,
+                                         request_parameters=connection['request_parameters'])
 
     @router.post('/{connection_id}/default')
     async def set_default_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis'):

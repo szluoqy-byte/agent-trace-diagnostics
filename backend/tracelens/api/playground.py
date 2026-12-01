@@ -11,6 +11,7 @@ from pydantic import Field, ValidationError
 from tracelens.trajectories.adapters.deepagent import content_text, decoded, model_choice
 from tracelens.trajectories.execution_view import execution_view
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
+from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.contracts import Contract
@@ -211,7 +212,7 @@ async def run_model(connection, parameters, settings):
     started = monotonic()
     try:
         async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
-            ModelSlots.for_settings(settings).attach_async(client)
+            ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"])
             response = await client.post(url, headers=headers, json={**payload, "model": connection["model"], "stream": False})
     except httpx.TimeoutException:
         raise HTTPException(504, "模型服务响应超时，请稍后重试。") from None
@@ -228,6 +229,7 @@ async def run_model(connection, parameters, settings):
         if not output:
             raise ValueError
     except (ValueError, KeyError, IndexError, TypeError):
+        log_event("model.response_rejected", level="WARNING", operation="playground", error_code="format")
         raise HTTPException(502, "模型服务未返回可读取的 Chat Completions 响应。") from None
     usage = result.get("usage") or {}
     return {"model": connection["model"], "duration_seconds": round(monotonic() - started, 2),
@@ -253,6 +255,7 @@ def attach_playground_routes(app, store, settings):
             raise HTTPException(404, "所选 Playground 模型不存在，请重新选择。")
         if not any(message.content or message.tool_calls or message.function_call for message in body.parameters.messages):
             raise HTTPException(422, "请至少填写一条有内容的消息。")
-        return await run_model(connection, body.parameters, settings)
+        with log_scope(connection_id=body.model_connection_id):
+            return await run_model(connection, body.parameters, settings)
 
     app.include_router(router)

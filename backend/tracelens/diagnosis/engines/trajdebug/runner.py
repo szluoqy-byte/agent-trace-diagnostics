@@ -10,6 +10,7 @@ from time import monotonic
 from tracelens.config import ROOT
 from tracelens.model_runtime.errors import ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
+from tracelens.observability import log_event, log_scope, worker_log_environment
 from tracelens.diagnosis.engines.trajdebug.report import (
     ENGINE_VERSION, UPSTREAM_COMMIT, present_report, verify_upstream,
 )
@@ -41,12 +42,16 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
     namespace = hashlib.sha256(json.dumps(cache_key, sort_keys=True).encode()).hexdigest()
     config["cache_dir"] = str(settings.data_dir / "trajdebug" / "cache" / namespace)
     (directory / "settings.json").write_text(json.dumps(config), encoding="utf-8")
-    env = {**os.environ, **model_slot_environment(settings), "OPENAI_API_KEY": settings.api_key or "EMPTY",
+    with log_scope(engine="trajdebug", engine_run_id=run_id):
+        log_event("engine.artifacts_created")
+        worker_log = worker_log_environment()
+    env = {**os.environ, **model_slot_environment(settings), **worker_log, "OPENAI_API_KEY": settings.api_key or "EMPTY",
            "TRACELENS_MODEL_HEADERS": json.dumps(headers, ensure_ascii=False),
            "PYTHONIOENCODING": "utf-8",
            "PYTHONPATH": str(ROOT / "backend") + os.pathsep + os.environ.get("PYTHONPATH", "")}
     process = await asyncio.create_subprocess_exec(sys.executable, "-m", "tracelens.diagnosis.engines.trajdebug.worker", str(directory),
                                                  env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    log_event("worker.spawned", engine="trajdebug", engine_run_id=run_id, worker_pid=process.pid)
     try:
         await progress("准备诊断", 0, partial)
         while line := await process.stdout.readline():
@@ -76,4 +81,6 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
         if process.returncode is None:
             process.kill()
             await process.wait()
+        log_event("worker.exited", level="WARNING" if process.returncode else "INFO",
+                  engine="trajdebug", engine_run_id=run_id, worker_pid=process.pid, exit_code=process.returncode)
 

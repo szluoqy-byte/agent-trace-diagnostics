@@ -9,4 +9,4 @@ if [[ ! -x .venv/bin/python ]]; then
   echo "请先创建 .venv 并安装依赖，详见 README.md"
   exit 1
 fi
-exec .venv/bin/python -m uvicorn tracelens.main:app --host 127.0.0.1 --port "${TRACELENS_PORT:-8017}"
+exec .venv/bin/python -m uvicorn tracelens.main:app --no-access-log --host 127.0.0.1 --port "${TRACELENS_PORT:-8017}"

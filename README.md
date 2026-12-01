@@ -28,7 +28,7 @@ bash scripts/start.sh
 从其他设备访问时，使用以下命令监听所有网卡，再通过服务器的实际 IP 或域名打开工作台。
 
 ```bash
-.venv/bin/python -m uvicorn tracelens.main:app --host 0.0.0.0 --port 8017
+.venv/bin/python -m uvicorn tracelens.main:app --no-access-log --host 0.0.0.0 --port 8017
 ```
 
 ### Windows PowerShell
@@ -46,7 +46,7 @@ Pop-Location
 .\scripts\start.ps1
 ```
 
-Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn tracelens.main:app --host 0.0.0.0 --port 8017 --loop none`。
+Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn tracelens.main:app --no-access-log --host 0.0.0.0 --port 8017 --loop none`。
 
 ## 使用
 
@@ -125,6 +125,10 @@ GDEClaw 文件以带 `root_session_id` 的 `session.header` 开始，每条记�
 上游自身的解析重试和回退保持原样。实际 HTTP 请求数、服务端输入/输出 token 和缓存命中分别记录。
 
 聚类阶段使用官方已有的普通输出配置：原提示缺少 DeepSeek JSON 模式要求的 json 关键词。该配置保留原提示和官方解析器，其余阶段继续使用官方 JSON 模式。
+
+## 开发排障
+
+服务将关键运行事件写入 `TRACELENS_DATA_DIR/logs/service.jsonl`，并按大小轮转。可按请求、任务、轨迹、诊断、引擎或模型服务请求 ID 查询。使用方法和保留策略见 [运行日志与问题定位](docs/operational-logging.md)。
 
 ## 验证
 

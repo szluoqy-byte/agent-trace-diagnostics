@@ -10,7 +10,7 @@ try {
     }
     $port = if ($env:TRACELENS_PORT) { $env:TRACELENS_PORT } else { '8017' }
     # Use Python's default Windows event loop to support diagnostic subprocesses.
-    & $python -m uvicorn tracelens.main:app --host 127.0.0.1 --port $port --loop none
+    & $python -m uvicorn tracelens.main:app --no-access-log --host 127.0.0.1 --port $port --loop none
     exit $LASTEXITCODE
 } finally {
     Pop-Location

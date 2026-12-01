@@ -1,0 +1,52 @@
+# 运行日志与问题定位
+
+日志供部署和研发人员排查 API 请求、队列任务和外部模型调用。应用与诊断子进程使用同一份 UTF-8 JSONL 日志，每行一条事件，时间使用 UTC。诊断结论和业务数据继续通过工作台、SQLite 及算法运行产物查看。
+
+## 存储与保留
+
+| 环境变量 | 用途 | 默认值 |
+| --- | --- | --- |
+| `TRACELENS_LOG_DIR` | 日志目录 | `TRACELENS_DATA_DIR/logs` |
+| `TRACELENS_LOG_LEVEL` | 记录级别，支持 `DEBUG`、`INFO`、`WARNING`、`ERROR` | `INFO` |
+| `TRACELENS_LOG_MAX_BYTES` | 单文件轮转阈值 | 10 MiB |
+| `TRACELENS_LOG_BACKUPS` | 归档文件数量 | 5 |
+| `TRACELENS_LOG_CONSOLE` | 同时将服务主进程的结构化事件输出到标准错误 | `false` |
+
+当前文件为 `service.jsonl`，轮转后最近的归档为 `service.jsonl.1`。默认约保留 60 MiB，按体积替换最旧的归档。子进程和后台线程写入与轮转共用文件锁。服务主进程无法写入文件时会将结构化事件输出到标准错误。部署应为日志目录提供可写的本地持久卷。
+
+仓库启动脚本使用结构化 API 日志。直接启动 Uvicorn 时可按 README 添加 `--no-access-log`，避免原生访问日志重复，并防止它记录原始请求路径和查询字符串。默认级别记录 API 写操作和所有 API 错误，成功的 GET、HEAD 和 OPTIONS 在 `DEBUG` 记录，避免页面轮询挤占日志。Uvicorn 自己的启动信息仍可从终端或进程管理器查看。
+
+## 事件和关联字段
+
+| 位置 | 事件 | 排查信息 |
+| --- | --- | --- |
+| 服务和队列 | `service.*`、`queue.recovered`、`queue.workers_changed` | 启停、启动故障、重启后标为中断的作业计数、后台并发变化 |
+| API 与接入 | `api.request`、`api.exception`、`trace.import*`、`task.created`、`task.run_scheduled` | 路由模板、HTTP 状态、耗时、上传大小和校验计数、创建的任务及轮次标识 |
+| 后台作业 | `job.started`、`job.finished`、`job.failed`、`job.interrupted` | 作业标识、轨迹标识、所属任务与轮次、耗时、工作进程的调度槽、处理结果和异常栈位置 |
+| 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`feedback.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
+| 模型请求 | `model.request.started`、`model.request.finished`、`model.request.failed`、`model.response_rejected` | 操作、可用的阶段标识、HTTP 状态、UTF-8 请求体字节数、并发槽等待、请求耗时、异常类型、服务端请求 ID、响应类型及已返回的 token 用量 |
+
+API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`task_id`、`run_id` 和 `trace_id` 关联。请求入队时的操作日志记录生成的任务、轮次或作业 ID，后续可用这些 ID 查询。单个模型 HTTP 尝试有独立 `model_request_id`。模型 SDK 的同一次生成及其重试共用 `model_call_id`。模型供应商提供认可格式的请求标识时，记录为 `provider_request_id`。模型使用的鉴权信息与业务输入不会随请求标识写入。
+
+各引擎、综合分析、单条与任务级建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
+
+CHIEF-S 阶段编号依次对应任务分解、子任务因果关系、Agent 与步骤数据流、Agent 因果关系、候选失败步骤和关键失败归因。看到 HTTP 413 时，可结合 `stage`、`request_bytes`、`response_type` 和 `provider_request_id` 定位网关或模型服务的拒绝记录。
+
+## 查询示例
+
+从仓库根目录、使用服务对应的环境配置运行。查询器会扫描当前文件和已保留的归档，多个条件取交集，也可以通过 `--log-dir` 指定其他目录。
+
+```bash
+.venv/bin/python -m tracelens.log_query --job-id '<诊断 ID>'
+.venv/bin/python -m tracelens.log_query --task-id '<任务 ID>' --min-level WARNING --tail 30
+.venv/bin/python -m tracelens.log_query --operation chief --http-status 413
+.venv/bin/python -m tracelens.log_query --request-id '<X-Request-ID>'
+```
+
+Windows 上将 Python 路径换为 `.\.venv\Scripts\python.exe`。
+
+如果只有 `model.request.started`，可以按 `model_request_id` 确认请求是否还在等待响应，再查看同一 `job_id` 下的引擎中断、超时和子进程退出事件。HTTP 成功后出现 `model.response_rejected`，说明客户端收到响应并进入了格式、输出长度或证据校验。日志中的输入、输出和总 token 分别读取服务端返回的字段，服务未返回时该字段缺省。
+
+## 日志数据边界
+
+日志由受控字段组成，包含标识、计数、状态、耗时和异常栈位置。原始轨迹、提示词、工具参数、模型响应正文、异常消息、鉴权头、URL 查询参数和模型凭据不进入日志文件。工作台继续提供诊断报告和原文证据。第三方子进程的原始控制台输出保持隔离，关键异常通过结构化事件记录。日志随部署实例保存，查询入口仅运行在部署主机。

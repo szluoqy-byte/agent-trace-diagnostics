@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import logging
 from time import monotonic
 
 from tracelens.diagnosis.engines.agentdebugx import AGENTDEBUGX_COMMIT
@@ -11,10 +10,10 @@ from tracelens.diagnosis.engines.chief import CHIEF_COMMIT
 from tracelens.diagnosis.engines.chief.prompts import prompt_profile as chief_profile
 from tracelens.diagnosis.engines.trace.runner import ENGINE_VERSION as TRACE_VERSION
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
+from tracelens.observability import log_event, log_exception
 from tracelens.storage.engine_cache import CACHE_LABELS, cache_directory, read_engine_report, write_engine_report
 
 
-logger = logging.getLogger(__name__)
 # Bump when a platform input adapter or report projection changes compatibility.
 CACHE_VERSION = 1
 ENGINE_IDENTITIES = {
@@ -65,6 +64,7 @@ async def run_cached_engine(engine, run, trace, settings, progress, *, fresh_cac
     if not fresh_cache:
         cached = read_engine_report(path)
         if cacheable(cached, engine, trace):
+            log_event("engine.cache", engine=engine, cache_status="hit")
             usage = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cache_hits": 1,
                      "cache_scope": "engine_result"}
             if unit := cached["usage"].get("request_unit"):
@@ -72,10 +72,11 @@ async def run_cached_engine(engine, run, trace, settings, progress, *, fresh_cac
             report = {**cached, "usage": usage, "duration_seconds": round(monotonic() - started, 2)}
             await progress(f"{CACHE_LABELS[engine]} 缓存命中", 100, report)
             return report
+    log_event("engine.cache", engine=engine, cache_status="bypass" if fresh_cache else "miss")
     report = await run(trace, settings, progress)
     if cacheable(report, engine, trace):
         try:
             write_engine_report(path, report)
         except (OSError, ValueError, TypeError) as exc:
-            logger.warning("Could not cache %s result (%s)", engine, type(exc).__name__)
+            log_exception("engine.cache_write_failed", exc, level="WARNING", engine=engine)
     return report

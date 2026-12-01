@@ -14,12 +14,15 @@ flowchart LR
         Adapter["轨迹接入适配"]
         Analysis["后台分析<br/>失败根因诊断 · 成功过程评估<br/>综合分析 · 建议"]
         Store[("本地存储<br/>轨迹、任务与结果<br/>模型配置")]
+        Logs[("运维日志<br/>请求、任务、引擎与模型调用")]
 
         Workbench -->|导入| Adapter
         Workbench -->|启动分析| Analysis
         Adapter -->|消息与原文映射| Store
         Analysis <-->|任务与结果| Store
         Workbench <-->|查询与复核| Store
+        Workbench -->|请求与操作| Logs
+        Analysis -->|运行与故障元数据| Logs
     end
 
     Source --> Workbench
@@ -65,6 +68,8 @@ TRACE-S 按 TRACE 论文实现证据库。证据项使用已采集的工具入�
 
 模型连接按诊断分析和 Playground 分开存储，各自有默认配置。用户从诊断模型列表选择任务使用的连接，默认诊断模型用于预选。草稿保存连接选择，启动分析时保存连接、运行参数和自定义 JSON 请求参数。运行时从选定的连接读取 API Key 和自定义 Header。使用远程模型时，推理所需的轨迹内容会发往该服务。单轨迹建议使用有限的任务描述、当前结论和关键步骤原文。任务建议使用 Agent 名称、已核验的代表性证据和诊断摘要，已有任务目标可作为补充上下文。
 
+API、后台队列、诊断子进程和模型客户端把运行元数据写到服务端同一组滚动 JSONL 文件。API 请求通过任务 ID 和分析轮次 ID 与后台诊断关联，模型调用可进一步定位到引擎、阶段和 HTTP 尝试。运维日志与业务结果库、算法产物分开管理，轨迹正文、提示词和模型凭据留在各自原有的数据边界内。排障查询在部署主机执行。
+
 轨迹并发限制同时运行的后台作业，模型并发限制同时发出的模型请求。当前默认诊断模型提供这两个上限。诊断引擎、综合分析、改进建议和连接测试共用模型并发额度。已启动分析的请求超时、重试与输出上限沿用启动时的参数。
 
 Playground 从同一个已采集的模型调用提取可复用的请求和输出，用于编辑调试和差异对比。原始报文以轨迹保存的采集范围为准，调试服务另将本次模型响应正文返回给工作台。调试使用独立配置的模型，与诊断共用模型并发额度。对比在工作台内完成，工具执行和诊断结果存储独立于 Playground。诊断知识库仍为后续接入预留。
@@ -77,6 +82,7 @@ Playground 从同一个已采集的模型调用提取可复用的请求和输出
 | `backend/tracelens/trajectories/` | 维护轨迹模型、文件识别、原始来源与调用视图。`adapters/` 分别处理 DeepAgent、OTel GenAI 和 GDEClaw。 |
 | `backend/tracelens/diagnosis/` | 公共输入、引擎编排、证据核验、综合分析、复核规则和报告。`engines/` 中每个引擎独立维护运行器、提示词接入或结果转换。 |
 | `backend/tracelens/model_runtime/` | 统一处理模型连接、执行参数、请求参数、Header 与并发控制。 |
+| `backend/tracelens/observability.py`、`log_query.py` | 统一运行日志的字段、关联标识、跨进程轮转和本机查询。 |
 | `backend/tracelens/workflows/`、`storage/` | 工作流管理队列和建议生成。存储层管理 SQLite、任务、报告及删除规则。 |
 | `backend/tracelens/_vendor/` | 保存固定的上游实现、许可证与完整性清单。工作台接入代码放在各引擎目录。 |
 | `frontend/src/features/` | 按轨迹、诊断、任务、模式分析、Playground 和设置组织页面、局部组件与测试。跨功能组件放在 `components/`，全局样式放在 `styles/`。 |
@@ -90,6 +96,7 @@ Playground 从同一个已采集的模型调用提取可复用的请求和输出
 
 - [用户旅程](user-journey.md)
 - [单轨迹改进建议](feedback.md)
+- [运行日志与问题定位](operational-logging.md)
 - [OTel GenAI 接入](otel-genai.md)
 - [TrajDebug 接入](trajdebug-integration.md) · [AgentDebugX 接入](agentdebugx.md)
 - [TrajDebug 算法优化记录](algorithm-optimization-log.md) · [RSI 离线评估](rsi-evaluation.md)

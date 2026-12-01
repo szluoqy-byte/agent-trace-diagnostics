@@ -15,6 +15,7 @@ from tracelens.trajectories.sources import deepagent_sources
 from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
+from tracelens.observability import log_event, worker_log_environment
 from tracelens.diagnosis.input import to_unified
 from tracelens.diagnosis.engines.agentdebugx import AGENTDEBUGX_COMMIT, AGENTDEBUGX_URL, AGENTDEBUGX_VERSION
 from tracelens.diagnosis.engines.agentdebugx.prompts import prompt_profile
@@ -167,7 +168,8 @@ async def diagnose_agentdebugx(trace, settings, progress):
         "settings": {key: getattr(settings, key) for key in
                      ("model", "base_url", "prompt_language", "timeout", "max_retries", "max_tokens", "request_parameters")},
     }
-    env = {**os.environ, **model_slot_environment(settings), "OPENAI_API_KEY": settings.api_key or "EMPTY",
+    env = {**os.environ, **model_slot_environment(settings), **worker_log_environment(),
+           "OPENAI_API_KEY": settings.api_key or "EMPTY",
            "TRACELENS_MODEL_HEADERS": json.dumps(settings.headers),
            "PYTHONIOENCODING": "utf-8",
            "PYTHONPATH": str(Path(ROOT) / "backend") + os.pathsep + os.environ.get("PYTHONPATH", "")}
@@ -179,12 +181,15 @@ async def diagnose_agentdebugx(trace, settings, progress):
         sys.executable, "-m", "tracelens.diagnosis.engines.agentdebugx.worker", env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
+    log_event("worker.spawned", engine="agentdebugx", worker_pid=process.pid)
     try:
         result, _ = await process.communicate(json.dumps(payload, ensure_ascii=False).encode())
     finally:
         if process.returncode is None:
             process.kill()
             await process.wait()
+        log_event("worker.exited", level="WARNING" if process.returncode else "INFO",
+                  engine="agentdebugx", worker_pid=process.pid, exit_code=process.returncode)
     if process.returncode:
         raise ModelError(WORKER_FAILURE)
     try:

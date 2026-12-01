@@ -8,6 +8,8 @@ import httpx
 from openai import APIError, APIStatusError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
+from tracelens.model_runtime.request_log import complete_chat
+from tracelens.observability import log_event
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
@@ -385,7 +387,7 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
     try:
         transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
                                       event_hooks={"request": [count_request]})
-        ModelSlots.for_settings(settings).attach_async(transport)
+        ModelSlots.for_settings(settings).attach_async(transport, operation="synthesis", model=settings.model)
         async with AsyncOpenAI(
             base_url=base_url, api_key=settings.api_key or "EMPTY", default_headers=headers,
             timeout=settings.timeout, max_retries=settings.max_retries,
@@ -396,8 +398,8 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
             user_message = json.dumps(payload, ensure_ascii=False)
             for _ in range(2):
                 calls += 1
-                response = await client.chat.completions.create(
-                    model=settings.model, max_tokens=budget,
+                response = await complete_chat(
+                    client, model=settings.model, max_tokens=budget,
                     extra_body=settings.request_parameters or None,
                     response_format={"type": "json_object"},
                     messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_message}],
@@ -409,6 +411,7 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                 if response.choices:
                     choice = response.choices[0]
                     if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+                        log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code="filtered")
                         return failed("filtered")
                     content = choice.message.content
                     if isinstance(content, str) and content.strip():
@@ -423,6 +426,7 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                         reason = "length"
                         budget = min(settings.max_tokens, 8192)
                 prompt = f"{system_prompt}\n{RETRY_RULES[language]}"
+                log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code=reason)
             return failed(reason)
     except APIStatusError as exc:
         return failed("http", http_status=exc.status_code)

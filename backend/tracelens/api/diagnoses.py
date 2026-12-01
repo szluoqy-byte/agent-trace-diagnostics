@@ -14,6 +14,7 @@ from tracelens.model_runtime.execution import active_execution, job_settings, sn
 from tracelens.diagnosis.reporting import markdown_report
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.workflows.improvements.feedback import feedback_availability
+from tracelens.observability import log_event
 
 from .records import require_job, require_trace, write_or_conflict
 
@@ -82,7 +83,9 @@ def attach_diagnosis_routes(app, store, settings):
         eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
         if not eligible:
             raise HTTPException(409, reason)
-        return write_or_conflict(lambda:store.enqueue_feedback(job_id))
+        feedback = write_or_conflict(lambda:store.enqueue_feedback(job_id))
+        log_event("feedback.scheduled", job_id=job_id, feedback_id=feedback["id"])
+        return feedback
 
     @app.post('/api/jobs/{job_id}/feedback/regenerate')
     def regenerate_feedback(job_id: str, body: FeedbackRegeneration):
@@ -90,7 +93,9 @@ def attach_diagnosis_routes(app, store, settings):
         eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
         if not eligible:
             raise HTTPException(409, reason)
-        return write_or_conflict(lambda:store.enqueue_feedback(job_id, regenerate_from=body.feedback_id))
+        feedback = write_or_conflict(lambda:store.enqueue_feedback(job_id, regenerate_from=body.feedback_id))
+        log_event("feedback.regenerated", job_id=job_id, feedback_id=feedback["id"])
+        return feedback
 
     @app.get('/api/jobs/{job_id}/feedback/export')
     def export_feedback(job_id: str):
@@ -119,7 +124,10 @@ def attach_diagnosis_routes(app, store, settings):
             if body.mode == "live" and trace["data"]["outcome"] == "unknown":
                 raise HTTPException(422, "轨迹缺少业务结果，请重新导入并标记为业务成功或业务失败")
         frozen = snapshot(execution, connection_id) if body.mode == "live" else None
-        return {"jobs": [write_or_conflict(lambda: store.enqueue(t, body.mode, config=frozen)) for t in dict.fromkeys(body.trace_ids)]}
+        jobs = [write_or_conflict(lambda: store.enqueue(t, body.mode, config=frozen)) for t in dict.fromkeys(body.trace_ids)]
+        for job in jobs:
+            log_event("job.scheduled", job_id=job["id"], trace_id=job["trace_id"], outcome=job["status"])
+        return {"jobs": jobs}
 
     @app.post("/api/jobs/{job_id}/retry")
     def retry(job_id: str):
@@ -139,9 +147,13 @@ def attach_diagnosis_routes(app, store, settings):
             ids = write_or_conflict(lambda:store.enqueue_items(mapping['run_id'], [job['trace_id']], 'retry_failed'))
             if not ids:
                 raise HTTPException(409, '该请求已被重试或已不再处于失败状态')
-            return store.job(ids[0])
-        frozen = (store.job_config(job_id) or snapshot(execution)) if job["mode"] == "live" else None
-        return write_or_conflict(lambda: store.enqueue(job["trace_id"], job["mode"], config=frozen, retry_of=job_id))
+            next_job = store.job(ids[0])
+        else:
+            frozen = (store.job_config(job_id) or snapshot(execution)) if job["mode"] == "live" else None
+            next_job = write_or_conflict(lambda: store.enqueue(job["trace_id"], job["mode"], config=frozen, retry_of=job_id))
+        log_event("job.retried", job_id=next_job["id"], previous_job_id=job_id, trace_id=job["trace_id"],
+                  run_id=mapping["run_id"] if mapping else None)
+        return next_job
 
     @app.post('/api/jobs/{job_id}/regenerate')
     def regenerate(job_id: str):
@@ -152,6 +164,7 @@ def attach_diagnosis_routes(app, store, settings):
         if not job_settings(store, settings, job_id).ready:
             raise HTTPException(409, '原诊断使用的模型配置不可用，请使用当前默认模型重新分析')
         new_id = write_or_conflict(lambda:store.regenerate_attempt(job_id))
+        log_event("job.regenerated", job_id=new_id, previous_job_id=job_id, trace_id=current["trace_id"])
         return require_job(store, new_id)
 
     @app.post("/api/jobs/{job_id}/reviews")

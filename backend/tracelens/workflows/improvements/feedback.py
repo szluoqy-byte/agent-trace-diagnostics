@@ -11,6 +11,7 @@ import sys
 from tracelens.config import ROOT
 from tracelens.model_runtime.errors import ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
+from tracelens.observability import log_event, log_scope, worker_log_environment
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.workflows.improvements.trace import trace_feedback_context, uses_trace_feedback
 from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT, UPSTREAM_URL, verify_upstream
@@ -107,12 +108,15 @@ async def generate_feedback(job, settings, feedback_id):
     namespace = hashlib.sha256(json.dumps([hashes, config, headers, UPSTREAM_COMMIT, 'official-feedback-v1', feedback_id], sort_keys=True).encode()).hexdigest()
     config['cache_path'] = str(settings.data_dir / 'trajdebug' / 'cache' / namespace / 'feedback.pkl')
     (directory / 'settings.json').write_text(json.dumps(config), encoding='utf-8')
-    env = {**os.environ, **model_slot_environment(settings), 'OPENAI_API_KEY': settings.api_key or 'EMPTY',
+    with log_scope(engine="trajdebug", engine_run_id=source.name, feedback_id=feedback_id):
+        worker_log = worker_log_environment()
+    env = {**os.environ, **model_slot_environment(settings), **worker_log, 'OPENAI_API_KEY': settings.api_key or 'EMPTY',
            'TRACELENS_MODEL_HEADERS': json.dumps(headers, ensure_ascii=False),
            'PYTHONIOENCODING': 'utf-8',
            'PYTHONPATH': str(ROOT / 'backend') + os.pathsep + os.environ.get('PYTHONPATH', '')}
     process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'tracelens.workflows.improvements.worker', str(directory),
                                                  env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    log_event("worker.spawned", engine="trajdebug", engine_run_id=source.name, worker_pid=process.pid)
     try:
         code = await process.wait()
         result_path = directory / 'result.json'
@@ -135,3 +139,5 @@ async def generate_feedback(job, settings, feedback_id):
         if process.returncode is None:
             process.kill()
             await process.wait()
+        log_event("worker.exited", level="WARNING" if process.returncode else "INFO",
+                  engine="trajdebug", engine_run_id=source.name, worker_pid=process.pid, exit_code=process.returncode)

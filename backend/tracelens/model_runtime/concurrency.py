@@ -10,6 +10,7 @@ import time
 from filelock import FileLock, Timeout
 
 from tracelens.model_runtime.connections import DATABASE_NAME
+from tracelens.model_runtime.request_log import model_attempt
 
 
 MAX_MODEL_CONCURRENCY = 16
@@ -120,20 +121,30 @@ class ModelSlots:
         finally:
             slot.release()
 
-    def attach(self, client):
+    def attach(self, client, *, operation="inference", model=None, stage=None):
         send = client.send
 
-        def limited_send(*args, **kwargs):
+        def limited_send(request, *args, **kwargs):
+            started = time.monotonic()
             with self.request():
-                return send(*args, **kwargs)
+                wait = round((time.monotonic() - started) * 1000, 2)
+                with model_attempt(request, operation=operation, model=model, stage=stage, queue_wait_ms=wait) as complete:
+                    response = send(request, *args, **kwargs)
+                    complete(response)
+                    return response
 
         client.send = limited_send
 
-    def attach_async(self, client):
+    def attach_async(self, client, *, operation="inference", model=None):
         send = client.send
 
-        async def limited_send(*args, **kwargs):
+        async def limited_send(request, *args, **kwargs):
+            started = time.monotonic()
             async with self.async_request():
-                return await send(*args, **kwargs)
+                wait = round((time.monotonic() - started) * 1000, 2)
+                with model_attempt(request, operation=operation, model=model, queue_wait_ms=wait) as complete:
+                    response = await send(request, *args, **kwargs)
+                    complete(response)
+                    return response
 
         client.send = limited_send

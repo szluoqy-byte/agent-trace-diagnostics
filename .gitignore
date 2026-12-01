@@ -16,6 +16,8 @@ frontend/dist-*/
 *.sqlite3
 *.sqlite3-*
 *.log
+service.jsonl
+service.jsonl.*
 *.py[cod]
 /archive/
 /prototypes/

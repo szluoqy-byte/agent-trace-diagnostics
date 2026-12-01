@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, Field, ValidationError
 
 from tracelens.contracts import Contract
 from tracelens.evaluation.samples import load_official_samples
+from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
 from tracelens.trajectories.execution_view import execution_view
@@ -49,7 +50,9 @@ def attach_trace_routes(app, store, settings):
 
     @app.post('/api/traces/batch-delete')
     def delete_traces(body: DeleteSelection):
-        return store.delete_traces(body.ids)
+        result = store.delete_traces(body.ids)
+        log_event("trace.batch_deleted", completed_count=len(result["deleted_ids"]), failed_count=len(result["skipped"]))
+        return result
 
     @app.get("/api/traces/{trace_id}/execution")
     def trace_execution(trace_id: str):
@@ -90,7 +93,9 @@ def attach_trace_routes(app, store, settings):
 
     @app.patch('/api/trace-library/outcomes')
     def fill_trace_outcomes(body: TraceOutcomeBatch):
-        return store.fill_trace_outcomes(body.ids, body.outcome)
+        result = store.fill_trace_outcomes(body.ids, body.outcome)
+        log_event("trace.batch_outcome_set", outcome=body.outcome, trace_count=len(body.ids))
+        return result
 
     @app.get("/api/traces/{trace_id}/otel")
     def otel_source(trace_id: str):
@@ -136,6 +141,7 @@ def attach_trace_routes(app, store, settings):
                 if len(parsed) > 50:
                     raise HTTPException(413, "每批最多导入 50 条轨迹")
         except (ValueError, UnicodeDecodeError, ValidationError) as e:
+            log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
             raise HTTPException(422, str(e)) from e
         if not parsed:
             raise HTTPException(422, "文件中没有轨迹")
@@ -143,7 +149,10 @@ def attach_trace_routes(app, store, settings):
             if trajectory.outcome == "unknown" and outcome:
                 trajectory.outcome = outcome
         # Validate the entire batch before writing anything.
-        return {"trace_ids": [store.add_trace(t)["id"] for t in parsed]}
+        trace_ids = [store.add_trace(t)["id"] for t in parsed]
+        log_event("trace.imported", file_count=len(files), trace_count=len(trace_ids), request_bytes=total,
+                  trace_id=trace_ids[0] if len(trace_ids) == 1 else None)
+        return {"trace_ids": trace_ids}
 
     @app.post("/api/samples")
     def samples():

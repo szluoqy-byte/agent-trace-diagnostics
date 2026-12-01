@@ -1,10 +1,10 @@
 """Orchestrate independent engine runs and report workbench evidence alignment."""
 
 import asyncio
-import logging
 from time import monotonic
 
 from tracelens.model_runtime.errors import ModelError
+from tracelens.observability import log_event, log_exception, log_scope
 from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
@@ -14,7 +14,6 @@ from .caching import run_cached_engine
 from .synthesis import synthesize
 
 
-logger = logging.getLogger(__name__)
 FAILURE = "该引擎运行失败，请重试。"
 
 
@@ -42,7 +41,7 @@ def compare_results(trace, runs):
 
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
-        return await run_cached_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache=fresh_cache)
+        return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:
@@ -52,9 +51,26 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
 
 
 async def _run_engine(name, run, trace, settings, progress, fresh_cache):
-    if name == "trajdebug":
-        return await run(trace, settings, progress, **({"fresh_cache": True} if fresh_cache else {}))
-    return await run_cached_engine(name, run, trace, settings, progress, fresh_cache=fresh_cache)
+    with log_scope(engine=name):
+        started = monotonic()
+        log_event("engine.started")
+        try:
+            if name == "trajdebug":
+                report = await run(trace, settings, progress, **({"fresh_cache": True} if fresh_cache else {}))
+            else:
+                report = await run_cached_engine(name, run, trace, settings, progress, fresh_cache=fresh_cache)
+        except asyncio.CancelledError:
+            log_event("engine.interrupted", level="WARNING", duration_ms=round((monotonic() - started) * 1000, 2))
+            raise
+        except Exception as exc:
+            log_exception("engine.failed", exc, level="WARNING" if isinstance(exc, ModelError) else "ERROR",
+                          duration_ms=round((monotonic() - started) * 1000, 2))
+            raise
+        usage = report.get("usage") or {}
+        log_event("engine.finished", duration_ms=round((monotonic() - started) * 1000, 2),
+                  request_count=usage.get("requests"), input_tokens=usage.get("prompt_tokens"),
+                  output_tokens=usage.get("completion_tokens"))
+        return report
 
 
 async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache):
@@ -85,7 +101,6 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
             latest[name].update(status="completed", report=report, progress=100)
             latest[name].pop("usage", None)
         except Exception as exc:
-            logger.warning("Diagnosis engine %s failed (%s)", name, type(exc).__name__)
             error = str(exc) if isinstance(exc, ModelError) else FAILURE
             latest[name].update(status="failed", error=error, progress=100)
             if isinstance(exc, ModelError) and exc.usage:
@@ -106,6 +121,8 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
         engine_runs={name: {key: value for key, value in row.items() if key != "report" or name != primary}
                      for name, row in latest.items()},
     )
+    log_event("engine.group_finished", engine_count=len(latest), completed_count=len(reports),
+              failed_count=len(latest) - len(reports), outcome=result["comparison"]["state"])
     if len(reports) < 2:
         result["synthesis"] = {"status": "incomplete"}
     else:
@@ -114,13 +131,17 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
                 name: {"status": latest[name]["status"]} for name in names
             }, "comparison": result["comparison"], "synthesis": {"status": "running"}})
         started = monotonic()
+        log_event("synthesis.started", engine_count=len(reports))
         try:
             result["synthesis"] = await synthesize(
                 trace, reports, {name: root_evidence(report) for name, report in reports.items()}, settings, result["comparison"],
             )
         except Exception as exc:
-            logger.warning("Diagnosis synthesis failed (%s)", type(exc).__name__)
+            log_exception("synthesis.failed", exc)
             result["synthesis"] = {"status": "failed"}
+        log_event("synthesis.finished", outcome=result["synthesis"].get("status"),
+                  error_code=result["synthesis"].get("failure"), request_count=result["synthesis"].get("requests"),
+                  duration_ms=round((monotonic() - started) * 1000, 2))
         if trace.outcome == "failed":
             result["synthesis"]["duration_seconds"] = round(monotonic() - started, 2)
     return result

@@ -16,39 +16,58 @@ from .api.model_settings import MODEL_SETTINGS_PATH, attach_model_settings_route
 from .api.patterns import attach_pattern_routes
 from .api.playground import attach_playground_routes
 from .api.runtime_settings import attach_runtime_settings_routes
+from .api.request_log import RequestLog
 from .api.tasks import attach_task_routes
 from .api.traces import attach_trace_routes
 from .config import ROOT, Settings
 from .diagnosis.engines.trajdebug.report import ENGINE_VERSION, UPSTREAM_COMMIT, UPSTREAM_URL
 from .model_runtime.execution import RUNTIME_FIELDS, active_execution, load_runtime_settings, runtime_snapshot, snapshot
+from .observability import ServiceLog, log_event, log_exception, log_scope
 from .storage.sqlite import Store
 from .workflows.queue import JobQueue
 
 
 def create_app(settings=None, *, frontend_dir=None):
     settings = settings or Settings()
-    store = Store(settings.data_dir)
-    store.purge_deleted_artifacts()
-    loaded_settings = load_runtime_settings(store, settings)
-    for key in RUNTIME_FIELDS:
-        setattr(settings, key, getattr(loaded_settings, key))
-    store.model_connections.migrate_runtime(runtime_snapshot(settings))
-    execution, connection_id = active_execution(store, settings)
-    store.freeze_legacy_runs(snapshot(execution, connection_id))
+    service_log = ServiceLog.from_environment(settings.data_dir)
+    with log_scope(service=service_log):
+        try:
+            store = Store(settings.data_dir)
+            store.purge_deleted_artifacts()
+            loaded_settings = load_runtime_settings(store, settings)
+            for key in RUNTIME_FIELDS:
+                setattr(settings, key, getattr(loaded_settings, key))
+            store.model_connections.migrate_runtime(runtime_snapshot(settings))
+            execution, connection_id = active_execution(store, settings)
+            store.freeze_legacy_runs(snapshot(execution, connection_id))
+        except Exception as exc:
+            log_exception("service.initialization_failed", exc)
+            raise
     queue = JobQueue(store, settings)
 
     @asynccontextmanager
     async def lifespan(app):
-        await queue.start()
-        yield
-        await queue.stop()
+        with log_scope(service=service_log):
+            try:
+                await queue.start()
+                log_event("service.started", workers=queue.worker_limit)
+                yield
+            except Exception as exc:
+                log_exception("service.lifecycle_failed", exc)
+                raise
+            finally:
+                await queue.stop()
+                log_event("service.stopped")
 
     app = FastAPI(title="天罗智能轨迹诊断 API", version="0.2.0", lifespan=lifespan)
+    app.add_middleware(RequestLog, service=service_log)
     app.state.store = store
     app.state.settings = settings
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
+        log_event("api.validation_failed", level="WARNING", error_type=type(exc).__name__,
+                  failed_count=len(exc.errors()), route=getattr(request.scope.get("route"), "path", "/unmatched"))
         if request.url.path.startswith(MODEL_SETTINGS_PATH):
             return JSONResponse({'detail': '请检查模型配置和运行参数的格式及取值范围'}, status_code=422)
         if request.url.path == "/api/playground/run":

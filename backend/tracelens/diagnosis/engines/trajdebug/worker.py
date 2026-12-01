@@ -11,6 +11,8 @@ from tracelens.diagnosis.engines.trajdebug.report import STAGES, VENDOR, verify_
 from tracelens.model_runtime.headers import apply_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.prompt_language import localize_model
+from tracelens.model_runtime.request_log import model_call
+from tracelens.observability import log_event, log_exception, worker_logging
 
 
 class Usage:
@@ -28,12 +30,12 @@ class Usage:
         with self.lock:
             return dict(self.data)
 
-    def attach(self, model, config):
+    def attach(self, model, config, *, operation="trajdebug", stage=None):
         model.client = model.client.with_options(timeout=config["timeout"], max_retries=config["max_retries"])
         if parameters := config.get("request_parameters"):
             model.extra_params["extra_body"] = {**(model.extra_params.get("extra_body") or {}), **parameters}
         if slots := ModelSlots.from_environment():
-            slots.attach(model.http_client)
+            slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage)
         def request(_request):
             self.add(requests=1)
         def response(reply):
@@ -57,7 +59,8 @@ class Usage:
         model.cache.check_prompt = cache
         for name in ("generate", "generate_chat"):
             def wrap(*args, _call=getattr(model, name), **kwargs):
-                result = _call(*args, **kwargs)
+                with model_call():
+                    result = _call(*args, **kwargs)
                 return_usage = kwargs.get("return_usage", args[4] if len(args) > 4 else False)
                 text = result[0] if return_usage else result
                 if not text:
@@ -89,9 +92,11 @@ async def run(directory):
              "phase1": directory / "input_stage_c_phase1.json", "phase2": directory / "input_stage_c_phase2.json",
              "final": directory / "input_final.json"}
     current_progress = 0
+    key = None
     try:
         for (key, name, start, end), cls in zip(STAGES, classes):
             current_progress = start
+            log_event("engine.stage_started", stage=key)
             event(name, start)
             cache_name = key + ("-json" if config.get("cluster_json_mode") else "-text") if key == "phase1" else key
             stage_config = {"base_url": config["base_url"], "model": config["model"], "api_key": os.environ["OPENAI_API_KEY"],
@@ -107,7 +112,7 @@ async def run(directory):
                 model = getattr(stage, "compress_model", None) or stage.model
                 apply_headers(model, parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS")))
                 localize_model(model, config.get("prompt_language", "en"))
-                usage.attach(model, config)
+                usage.attach(model, config, stage=key)
                 try:
                     if key == "stage_a":
                         payload = await stage.process_file(input_file, str(directory))
@@ -129,9 +134,13 @@ async def run(directory):
             outputs[key] = payload
             if delta["empty_responses"] and delta["requests"] and not delta["completion_tokens"]:
                 raise RuntimeError("No usable model responses in upstream stage")
+            log_event("engine.stage_finished", stage=key, duration_ms=round((time.monotonic() - started) * 1000, 2),
+                      request_count=delta["requests"], input_tokens=delta["prompt_tokens"],
+                      output_tokens=delta["completion_tokens"], cached_count=delta["cache_hits"])
             event(name, end)
         (directory / "result.json").write_text(json.dumps({"outputs": outputs, "usage": usage.snapshot(), "stage_metrics": metrics}, ensure_ascii=False), encoding="utf-8")
     except Exception as exc:
+        log_exception("engine.stage_failed", exc, stage=key)
         event("诊断失败", current_progress)
         (directory / "failure.json").write_text(json.dumps({"failure_type": type(exc).__name__, "completed_stages": list(outputs), "usage": usage.snapshot(), "stage_metrics": metrics}), encoding="utf-8")
         return 1
@@ -139,4 +148,5 @@ async def run(directory):
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(run(Path(sys.argv[1]))))
+    with worker_logging():
+        raise SystemExit(asyncio.run(run(Path(sys.argv[1]))))

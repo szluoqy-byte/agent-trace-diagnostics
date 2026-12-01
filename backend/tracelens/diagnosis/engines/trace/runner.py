@@ -10,6 +10,8 @@ from openai import APIError, APIStatusError, AsyncOpenAI
 from pydantic import Field, StrictStr
 
 from tracelens.contracts import Contract
+from tracelens.model_runtime.request_log import complete_chat
+from tracelens.observability import log_event
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.headers import merge_headers
@@ -92,14 +94,14 @@ async def assess(evidence, references, settings, language, usage):
     trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
     transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
                                   event_hooks={"request": [count_request]})
-    ModelSlots.for_settings(settings).attach_async(transport)
+    ModelSlots.for_settings(settings).attach_async(transport, operation="trace_assessment", model=settings.model)
     try:
         async with AsyncOpenAI(base_url=base_url, api_key=settings.api_key or "EMPTY", default_headers=headers,
                                timeout=settings.timeout, max_retries=settings.max_retries, http_client=transport) as client:
             user_message = json.dumps(evidence, ensure_ascii=False)
             for repair in (False, True):
-                reply = await client.chat.completions.create(
-                    model=settings.model, max_tokens=min(settings.max_tokens, 4096),
+                reply = await complete_chat(
+                    client, model=settings.model, max_tokens=min(settings.max_tokens, 4096),
                     extra_body=settings.request_parameters or None, response_format={"type": "json_object"},
                     messages=[{"role": "system", "content": system_prompt(language, repair=repair)},
                               {"role": "user", "content": user_message}],
@@ -109,12 +111,16 @@ async def assess(evidence, references, settings, language, usage):
                         usage[field] = usage.get(field, 0) + (getattr(reply.usage, field) or 0)
                 choice = reply.choices[0] if reply.choices else None
                 if choice and (choice.finish_reason == "content_filter" or choice.message.refusal):
+                    log_event("model.response_rejected", level="WARNING", operation="trace_assessment", error_code="filtered")
                     raise ModelError("TRACE-S 评估响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
                 if not choice or choice.finish_reason == "length" or not choice.message.content:
+                    reason = "length" if choice and choice.finish_reason == "length" else "empty"
+                    log_event("model.response_rejected", level="WARNING", operation="trace_assessment", error_code=reason)
                     continue
                 try:
                     return ground_answer(QualityAnswer.model_validate_json(choice.message.content), evidence, references)
                 except ValueError:
+                    log_event("model.response_rejected", level="WARNING", operation="trace_assessment", error_code="format_or_evidence")
                     continue
     except APIStatusError as exc:
         hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")

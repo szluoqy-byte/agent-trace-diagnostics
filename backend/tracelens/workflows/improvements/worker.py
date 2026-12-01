@@ -11,6 +11,7 @@ from tracelens.diagnosis.engines.trajdebug.report import VENDOR, verify_upstream
 from tracelens.diagnosis.engines.trajdebug.worker import Usage
 from tracelens.model_runtime.headers import apply_headers, parse_headers
 from tracelens.model_runtime.prompt_language import localize_model
+from tracelens.observability import log_exception, worker_logging
 
 
 async def run(directory):
@@ -28,7 +29,7 @@ async def run(directory):
                              extra_params=resolve_extra_params(None))
             apply_headers(model, parse_headers(os.environ.get('TRACELENS_MODEL_HEADERS')))
             localize_model(model, config.get('prompt_language', 'en'))
-            usage.attach(model, config)
+            usage.attach(model, config, operation="trajdebug_feedback", stage="feedback")
             path = await _process_one(str(directory / 'input_final.json'), str(directory), str(directory), str(directory),
                                       model, _build_taxonomy_block(), config['max_tokens'], 0.0, asyncio.Semaphore(1))
         report = json.loads(Path(path).read_text(encoding='utf-8')) if path else None
@@ -36,6 +37,7 @@ async def run(directory):
                                                          'seconds': round(time.monotonic() - started, 2)}, ensure_ascii=False), encoding='utf-8')
         return 0
     except Exception as exc:
+        log_exception("worker.feedback_failed", exc)
         (directory / 'failure.json').write_text(json.dumps({'failure_type': type(exc).__name__, 'usage': usage.snapshot()}), encoding='utf-8')
         return 1
     finally:
@@ -44,4 +46,5 @@ async def run(directory):
 
 
 if __name__ == '__main__':
-    raise SystemExit(asyncio.run(run(Path(sys.argv[1]))))
+    with worker_logging():
+        raise SystemExit(asyncio.run(run(Path(sys.argv[1]))))
