@@ -61,7 +61,7 @@ def attach_trace_routes(app, store, settings):
         search: str = Query('', max_length=200),
         diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed'] = 'all',
         business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
-        input_format: Literal['all', 'messages', 'otel_genai', 'deepagent'] = 'all',
+        input_format: Literal['all', 'messages', 'otel_genai', 'deepagent', 'gdeclaw'] = 'all',
         created_from: AwareDatetime | None = None,
         created_before: AwareDatetime | None = None,
         selection: bool = False,
@@ -109,6 +109,15 @@ def attach_trace_routes(app, store, settings):
             raise HTTPException(404, "该轨迹尚未保存 DeepAgent 原始 span")
         headers = {"Content-Disposition": f'attachment; filename="deepagent-source-{trace_id}.json"'} if download else None
         return Response(json.dumps(source_bundle(data), ensure_ascii=False, indent=2), media_type="application/json", headers=headers)
+
+    @app.get("/api/traces/{trace_id}/gdeclaw")
+    def gdeclaw_source(trace_id: str):
+        data = require_trace(store, trace_id)["data"]
+        if not (source := data.get("gdeclaw")):
+            raise HTTPException(404, "该轨迹没有 GDEClaw 原始记录")
+        jsonl = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in source["records"])
+        return Response(jsonl, media_type="application/x-ndjson; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.jsonl"'})
 
     @app.post("/api/import")
     async def import_files(files: list[UploadFile] = File(...), outcome: str = Form("")):

@@ -396,7 +396,7 @@ def attach_task_routes(app, store, settings, job_view):
         for row in rows:
             if trace_id is not None and row['id'] not in trace_id:
                 continue
-            items.append({'trace':trace_with_source_summary(store.trace(row['id'])), 'job':job_view(row['job_id']) if row['job_id'] else None,
+            items.append({'trace':trace_with_source_summary(store.trace(row['id']), include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
                           'attempts':[{'job':job_view(a['id']),'feedback_history':store.feedback_history(a['id'])} for a in store.item_attempts(run_id,row['id'])]})
         payload = {'schema_version':1,'task':require_task(task_id),'analysis':run,'trajectories':items}
         return Response(json.dumps(payload,ensure_ascii=False,indent=2), media_type='application/json',

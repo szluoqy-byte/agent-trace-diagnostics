@@ -1,0 +1,184 @@
+"""Group GDEClaw lifecycle events for the shared call viewer."""
+
+from collections import defaultdict
+from datetime import datetime, timezone
+import math
+
+from .adapters.gdeclaw import event_failed, object_value, ordered_records
+from .sources import span_display_layout
+
+
+LIFECYCLES = {"AGENT", "LLM", "TOOL", "COMPACTION", "APPROVAL"}
+START = (".started", ".requested")
+END = (".completed", ".error", ".failed", ".skipped", ".resolved", ".cancelled", ".timeout")
+RESTART = (*START, ".queued")
+
+
+def text_id(value):
+    return value if isinstance(value, str) and value else None
+
+
+def event_key(record, number):
+    kind, trace = record["type"], text_id(record.get("trace"))
+    data = object_value(record.get("data"))
+    if kind.startswith("trace."):
+        return "AGENT", trace, trace or number
+    if kind.startswith("model.call."):
+        return "LLM", trace, text_id(record.get("call")) or number
+    for prefix, category, field in (("tool.", "TOOL", "tool_call_id"),
+                                     ("context.compaction.", "COMPACTION", "compaction_id"),
+                                     ("approval.", "APPROVAL", "request_id")):
+        if kind.startswith(prefix):
+            return category, trace, text_id(data.get(field)) or number
+    return kind, trace, number
+
+
+def timestamp_us(value):
+    try:
+        if type(value) in (int, float) or (isinstance(value, str) and value.isdecimal()):
+            return milliseconds_us(value)
+        if isinstance(value, str):
+            stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                elapsed = stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)
+                return (elapsed.days * 86400 + elapsed.seconds) * 1000000 + elapsed.microseconds
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def milliseconds_us(value):
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        if math.isfinite(number) and 0 <= number < 2**53:
+            return round(number * 1000)
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def payload_field(events, *keys):
+    for record in events:
+        data = object_value(record.get("data"))
+        for key in keys:
+            if data.get(key) is not None:
+                return data[key]
+    return None
+
+
+def parent_id_for(key, events, invocations, trace_nodes, position):
+    kind, trace, _ = key
+    if kind == "AGENT":
+        parent = next((text_id(row.get("parent_trace")) for row in events if text_id(row.get("parent_trace"))), None)
+        return trace_nodes.get(parent) if parent != trace else None
+    if kind == "TOOL":
+        for row in events:
+            models = invocations.get(("LLM", trace, text_id(row.get("call"))), [])
+            if model := next((span_id for start, span_id in reversed(models) if start <= position), None):
+                return model
+    if kind == "APPROVAL":
+        tools = invocations.get(("TOOL", trace, text_id(payload_field(events, "tool_call_id"))), [])
+        if tools:
+            return next((span_id for start, span_id in reversed(tools) if start <= position), tools[0][1])
+    return trace_nodes.get(trace)
+
+
+def build_gdeclaw_view(data):
+    source = data["gdeclaw"]
+    invocations = defaultdict(list)
+    groups = {}
+    order_by_record = {}
+    for position, (number, record) in enumerate(ordered_records(source["records"])):
+        key = event_key(record, number)
+        instances = invocations[key]
+        kind = record["type"]
+        previous = groups[instances[-1][1]][1] if instances else []
+        # Some exporters reuse a call ID for a later invocation in the same trace.
+        if not previous or (
+            key[0] in {"LLM", "TOOL", "COMPACTION", "APPROVAL"}
+            and kind.endswith(RESTART)
+            and previous[-1][1]["type"].endswith(END)
+        ):
+            span_id = f"gdeclaw-{number}"
+            instances.append((position, span_id))
+            groups[span_id] = (key, [])
+        groups[instances[-1][1]][1].append((number, record))
+        order_by_record[number] = position
+
+    trace_nodes = {trace: entries[0][1] for (kind, trace, _), entries in invocations.items()
+                   if kind == "AGENT" and trace}
+    times = [stamp for record in source["records"] if (stamp := timestamp_us(record.get("time"))) is not None]
+    origin = min(times, default=0)
+    calls_by_id, ordering, by_record = {}, {}, {}
+    for span_id, (key, indexed) in groups.items():
+        numbers, events = zip(*indexed)
+        kind, _, _ = key
+        first, last = (order_by_record[numbers[0]], order_by_record[numbers[-1]])
+        parent_id = parent_id_for(key, events, invocations, trace_nodes, first)
+        start_event = next(((number, row) for number, row in indexed
+                            if row["type"].endswith(START)), None)
+        end_event = next(((number, row) for number, row in reversed(indexed)
+                          if row["type"].endswith(END)), None)
+        is_point = kind not in LIFECYCLES
+        start_record = indexed[0] if is_point else start_event
+        end_record = indexed[-1] if is_point else end_event
+        start = timestamp_us(start_record[1].get("time")) if start_record else None
+        end = timestamp_us(end_record[1].get("time")) if end_record else None
+        duration = milliseconds_us(payload_field(reversed(events), "duration_ms"))
+        if start is not None and end is not None and end < start:
+            end = None
+        if duration is None and start is not None and end is not None:
+            duration = end - start
+        title = payload_field(events, "tool_name", "model") or next(
+            (row.get("agent") for row in events if kind == "AGENT" and text_id(row.get("agent"))), events[0]["type"])
+        output = payload_field(reversed(events), "response", "output", "message", "summary")
+        status = payload_field(reversed(events), "status", "state", "decision")
+        finish = object_value(output).get("finished_reason")
+        calls_by_id[span_id] = {
+            "span_id": span_id, "parent_id": parent_id, "title": str(title), "kind": kind,
+            "duration_us": duration, "start_offset_us": start - origin if start is not None else None,
+            "end_offset_us": end - origin if end is not None else None,
+            "status_code": "error" if any(event_failed(row) for row in events) else text_id(status),
+            "finish_reason": text_id(finish), "input": payload_field(events, "input", "messages"),
+            "output": output, "raw": {"records": list(events)},
+            "start_order": order_by_record[start_record[0]] if start_record else None,
+            "end_order": order_by_record[end_record[0]] if end_record else None,
+        }
+        # Sequence orders the view only; real time fields above stay nullable.
+        ordering[span_id] = {"span_id": span_id, "parent_id": parent_id, "start_time": first, "end_time": last}
+        by_record.update({number: span_id for number in numbers})
+    calls = [{**calls_by_id[span["span_id"]], "depth": depth}
+             for span, _, _, depth in span_display_layout(ordering.values())]
+    mappings = []
+    for message in data["messages"]:
+        record = message["source_step"].removeprefix("gdeclaw:")
+        if record.isdecimal() and int(record) in by_record:
+            mappings.append({"step": message["step"], "span_id": by_record[int(record)], "field": "record", "primary": True})
+    return {"calls": calls, "message_sources": mappings}
+
+
+def gdeclaw_sources(trace):
+    if not trace.gdeclaw:
+        return {}
+    view = build_gdeclaw_view(trace.model_dump())
+    first_steps = {}
+    for item in view["message_sources"]:
+        first_steps.setdefault(item["span_id"], item["step"])
+    owners = {}
+    calls = {}
+    for call in view["calls"]:
+        span_id, parent = call["span_id"], call["parent_id"]
+        owner = next((text_id(row.get("agent")) or text_id(object_value(row.get("data")).get("agent_id"))
+                      for row in call["raw"]["records"]
+                      if text_id(row.get("agent")) or text_id(object_value(row.get("data")).get("agent_id"))), None)
+        owners[span_id] = owner or owners.get(parent)
+        calls[span_id] = (call["kind"], parent)
+    sources = {}
+    for link in view["message_sources"]:
+        span_id, step = link["span_id"], link["step"]
+        kind, parent = calls[span_id]
+        earlier = first_steps.get(parent)
+        sources[step] = (span_id, kind, owners[span_id], earlier if earlier is not None and earlier < step else None)
+    return sources

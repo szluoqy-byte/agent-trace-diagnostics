@@ -195,7 +195,7 @@ def trace_request(trace, span_id):
                 break
             if message["content"].strip():
                 fallback.append({"role": message["role"], "content": message["content"]})
-        if not fallback and data.get("deepagent") and data.get("task_description", "").strip():
+        if not fallback and (data.get("deepagent") or data.get("gdeclaw")) and data.get("task_description", "").strip():
             fallback.append({"role": "user", "content": data["task_description"]})
     return {"title": trace["title"], "calls": calls, "selected_span": chosen[0]["span_id"] if chosen else None,
             "parameters": chosen[1] if chosen else {"messages": fallback},

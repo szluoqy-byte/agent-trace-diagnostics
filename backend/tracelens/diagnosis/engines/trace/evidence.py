@@ -3,6 +3,7 @@
 import json
 
 from tracelens.trajectories.adapters.deepagent import agent_parts, decoded, model_choice, obj, payload
+from tracelens.trajectories.adapters.gdeclaw import blob_count, message_text
 from tracelens.trajectories.adapters.otel_genai import OUTPUT, _attributes
 from tracelens.trajectories.execution_view import execution_view
 
@@ -29,6 +30,21 @@ def tool_failed(call, attrs, output):
 
 
 def observed_delivery(trace, calls, by_span, scopes):
+    if trace.gdeclaw is not None:
+        activity = [call for call in calls if call["kind"] in {"LLM", "TOOL", "message.observed"}]
+        last = max(activity, key=lambda call: max(
+            row["seq"] for row in call["raw"]["records"]), default=None)
+        if last is None or last["kind"] == "TOOL" or last["status_code"] == "error":
+            return None, ""
+        output = obj(last["output"])
+        if last["kind"] == "message.observed" and output.get("role") != "assistant":
+            return None, ""
+        content = output.get("content")
+        if (output.get("tool_calls") or blob_count(content)
+                or (isinstance(content, list) and any(isinstance(block, dict)
+                    and block.get("type") in {"tool_call", "tool_use"} for block in content))):
+            return None, ""
+        return last, message_text(content)
     if trace.otel is not None:
         terminal = trace.messages[-1]
         for ref in terminal.source_refs:
@@ -75,7 +91,10 @@ def end_time(call):
 
 def after(previous, following):
     end, start = previous["end_offset_us"], following["start_offset_us"]
-    return end is not None and start is not None and start >= end
+    if end is not None and start is not None:
+        return start >= end
+    end, start = previous.get("end_order"), following.get("start_order")
+    return end is not None and start is not None and start > end
 
 
 def preview(value, limit):
@@ -119,6 +138,8 @@ def build_evidence(trace):
         scopes[span_id] = (parent if parent_call and str(parent_call["kind"]).upper() in AGENT_KINDS
                            else scopes.get(parent))
     delivery, answer = observed_delivery(trace, calls, by_span, scopes)
+    if not answer.strip():
+        delivery = None
     answer, answer_partial = preview(answer, 2000)
     answer_id = "delivery" if delivery else None
     selected = tools[:MAX_TOOL_CALLS]
@@ -135,6 +156,9 @@ def build_evidence(trace):
         key = f"T{index}"
         arguments, input_partial = preview(payload(args), 650)
         result, output_partial = preview(payload(output), 950)
+        if trace.gdeclaw:
+            input_partial = input_partial or bool(blob_count(args))
+            output_partial = output_partial or bool(blob_count(output))
         if arguments is not None and result is not None and not (input_partial or output_partial):
             complete.add(key)
         if failed:
@@ -146,6 +170,8 @@ def build_evidence(trace):
     def relevant(failed, candidate):
         prior, later = records[failed], records[candidate]
         if candidate == answer_id:
+            if prior.get("end_order") is not None and later.get("end_order") is not None:
+                return later["end_order"] > prior["end_order"]
             return (prior["end_offset_us"] is not None and later["end_offset_us"] is not None
                     and later["end_offset_us"] > prior["end_offset_us"])
         return after(prior, later) and scopes.get(prior["span_id"]) == scopes.get(later["span_id"])

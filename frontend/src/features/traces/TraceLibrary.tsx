@@ -142,7 +142,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       </select>
       <select aria-label="输入格式" value={filters.input_format} onChange={event => update({input_format: event.target.value, page: ''})}>
         <option value="">全部输入格式</option>
-        {['messages', 'otel_genai', 'deepagent'].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
+        {['messages', 'otel_genai', 'deepagent', 'gdeclaw'].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
       </select>
       {hasFilters ? <button type="button" className="text-button" onClick={() => {
         setSearchInput('')

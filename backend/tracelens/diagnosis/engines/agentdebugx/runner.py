@@ -12,6 +12,7 @@ from time import monotonic
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.config import ROOT
 from tracelens.trajectories.sources import deepagent_sources
+from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
 from tracelens.diagnosis.input import to_unified
@@ -21,6 +22,17 @@ from tracelens.diagnosis.engines.agentdebugx.source import verify_agentdebugx
 
 
 EVENT_TYPES = {"assistant": "llm.response", "tool": "tool.result", "user": "observation", "system": "observation"}
+GDECLAW_EVENT_TYPES = {
+    "trace.started": "agent.step",
+    "trace.completed": "agent.step",
+    "model.call.started": "llm.call",
+    "model.call.completed": "llm.response",
+    "tool.queued": "tool.call",
+    "tool.started": "tool.call",
+    "tool.completed": "tool.result",
+    "tool.error": "error",
+    "approval.resolved": "human.feedback",
+}
 WORKER_FAILURE = "AgentDebugX 运行器异常退出，请检查服务部署和日志。"
 MODEL_FAILURES = {
     "response": "AgentDebugX 未收到可解析的 JSON 诊断结果，请检查模型的返回格式。",
@@ -35,6 +47,10 @@ def to_agentdebugx(trace):
     digest = hashlib.sha256(trace.input_json().encode()).hexdigest()
     trace_id = f"trace-{digest}"
     sources = deepagent_sources(trace)
+    gdeclaw_types = {}
+    if trace.gdeclaw:
+        sources = gdeclaw_sources(trace)
+        gdeclaw_types = {f"gdeclaw:{index}": row["type"] for index, row in enumerate(trace.gdeclaw.records, 1)}
     events = []
     for item, message in zip(unified["messages"], trace.messages, strict=True):
         role = item["role"]
@@ -63,6 +79,9 @@ def to_agentdebugx(trace):
                 event["parent_event_id"] = f"step-{parent_step}"
         elif message.source_refs:
             event["metadata"]["source_refs"] = [reference.model_dump() for reference in message.source_refs]
+        if native_type := gdeclaw_types.get(message.source_step):
+            event["metadata"]["gdeclaw_type"] = native_type
+            event["event_type"] = GDECLAW_EVENT_TYPES.get(native_type, "observation")
         events.append(event)
     return {
         "trace_id": trace_id,

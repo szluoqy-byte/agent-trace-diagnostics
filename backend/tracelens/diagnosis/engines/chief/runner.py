@@ -10,6 +10,7 @@ from openai import APIError, APIStatusError, APITimeoutError, AsyncOpenAI
 from tracelens._vendor.chief import pipeline
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.trajectories.sources import deepagent_sources
+from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
@@ -29,7 +30,7 @@ STAGES = (
 
 def to_chief(trace):
     unified = to_unified(trace)
-    deepagent = deepagent_sources(trace)
+    sources = deepagent_sources(trace) or gdeclaw_sources(trace)
     history = []
     for message, item in zip(trace.messages, unified["messages"], strict=True):
         actor = {"user": "human", "system": "system", "tool": "tool"}.get(message.role, "agent")
@@ -40,7 +41,7 @@ def to_chief(trace):
             event["operation"] = message.name
         if message.judgable is not None:
             event["judgable"] = message.judgable
-        if source := deepagent.get(message.step):
+        if source := sources.get(message.step):
             _, kind, owner, parent = source
             event.update(role=owner or actor, span_kind=kind)
             if parent is not None:

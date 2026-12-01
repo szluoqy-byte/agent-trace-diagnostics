@@ -1,0 +1,5 @@
+{"type":"session.header","version":7,"sequence_scope":"session","seq":0,"root_session_id":"session-example","root_agent_id":"order-agent"}
+{"type":"trace.started","seq":1,"time":1733101200000,"trace":"trace-example","agent":"order-agent","data":{"input":[{"role":"user","content":"查询订单的配送进度"}]}}
+{"type":"model.call.started","seq":2,"time":1733101200100,"trace":"trace-example","call":"model-1","data":{"model":"example-model","input":[{"role":"user","content":"查询订单的配送进度"}]}}
+{"type":"model.call.completed","seq":3,"time":1733101200350,"trace":"trace-example","call":"model-1","data":{"model":"example-model","duration_ms":250,"response":{"content":"订单已发出，目前正在配送。","finished_reason":"stop"}}}
+{"type":"trace.completed","seq":4,"time":1733101200400,"trace":"trace-example","agent":"order-agent","data":{"status":"completed","duration_ms":400}}

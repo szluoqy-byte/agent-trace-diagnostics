@@ -2,6 +2,7 @@
 
 from tracelens.trajectories.sources import source_bundle, span_display_layout
 from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes
+from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
 def _deepagent_execution(data):
@@ -77,4 +78,6 @@ def execution_view(data):
         return _deepagent_execution(data)
     if data.get("otel"):
         return _otel_execution(data)
+    if data.get("gdeclaw"):
+        return build_gdeclaw_view(data)
     return {"calls": [], "message_sources": []}

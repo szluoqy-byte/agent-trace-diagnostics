@@ -27,6 +27,12 @@ class DeepAgentProvenance(Contract):
     export_metadata: dict
 
 
+class GDEClawProvenance(Contract):
+    session_id: str
+    records: list[dict] = Field(min_length=2, max_length=20000)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class Message(Contract):
     step: int = Field(ge=0)
     role: Literal["system", "user", "assistant", "tool"]
@@ -70,8 +76,9 @@ class Trajectory(Contract):
     runtime_inputs: list[RuntimeInput] = Field(default_factory=list)
     agent_framework_description: str = ""
     otel: OTelProvenance | None = None
-    input_format: Literal["deepagent"] | None = None
+    input_format: Literal["deepagent", "gdeclaw"] | None = None
     deepagent: DeepAgentProvenance | None = None
+    gdeclaw: GDEClawProvenance | None = None
     agent_identity: AgentIdentity | None = None
 
     @model_validator(mode="after")
@@ -87,6 +94,8 @@ class Trajectory(Contract):
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.
         excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity"}
+        if self.gdeclaw is None or not fingerprint:
+            excluded.add("gdeclaw")
         if fingerprint:
             excluded |= {"title", "source"}
         if not self.runtime_inputs:

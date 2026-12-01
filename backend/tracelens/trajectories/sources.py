@@ -1,10 +1,15 @@
-"""Read captured DeepAgent provenance and map spans to canonical steps."""
+"""Summarize stored provenance and map DeepAgent spans to canonical steps."""
 
 from .adapters.deepagent import finish_reason, obj, span_kind, span_timeline, span_title
 
 
-def trace_with_source_summary(trace):
-    source = trace["data"].get("deepagent")
+def trace_with_source_summary(trace, *, include_gdeclaw=False):
+    data = trace["data"]
+    if (gdeclaw := data.get("gdeclaw")) and not include_gdeclaw:
+        summary = {"session_id": gdeclaw["session_id"], "record_count": len(gdeclaw["records"]),
+                   "warnings": gdeclaw["warnings"]}
+        return {**trace, "data": {**data, "gdeclaw": summary}}
+    source = data.get("deepagent")
     if not source:
         return trace
     summary = {"trace_id": source["trace_id"], "span_count": len({span["span_id"] for span in source["spans"]})}
