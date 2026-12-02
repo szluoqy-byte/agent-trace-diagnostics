@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env", encoding="utf-8-sig")
-GDECLAW_IMPORT_MAX_BYTES = max(1, int(os.getenv("TRACELENS_GDECLAW_IMPORT_MAX_MIB", "128"))) * 1024 * 1024
+GDECLAW_IMPORT_MAX_BYTES = max(1, int(os.getenv("TRACELENS_GDECLAW_IMPORT_MAX_MIB", "1024"))) * 1024 * 1024
 
 
 @dataclass
