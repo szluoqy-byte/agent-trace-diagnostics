@@ -1,6 +1,6 @@
 # TrajDebug 接入与运行参考
 
-系统整体结构见 [系统架构](architecture.md)。本文用于核对算法基线、运行产物和证据口径。
+本文用于核对运行产物和证据口径。 [系统架构](architecture.md) · [TrajDebug-S 各阶段及改动](algorithms/trajdebug-s.md)
 
 后台基于 TrajDebug 固定提交 `5b04f98b1995ec758d9aba70940d17bb7d2d169b`。项目内的上游目录附有 MIT 许可证、引用信息、启动脚本和哈希清单。诊断开始前校验源码完整性。 [上游仓库](https://github.com/THU-KEG/TrajDebug)
 
@@ -33,7 +33,7 @@ FastAPI / SQLite 队列 → 公共输入转换 → TrajDebug 运行器 → 独�
 
 官方反馈通过独立进程执行原样保存的 `applications/generate_feedback.py`。建议与诊断共享工作槽，单独存入 `feedback_runs`，输入来自原有诊断产物。建议重试保留历史产物，并使用新的缓存空间。 [反馈编排](../backend/tracelens/workflows/improvements/feedback.py) · [官方改进建议](feedback.md)
 
-工作台接收 DeepAgent 与 OTel GenAI。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
+工作台接收 DeepAgent、OTel GenAI 和 GDEClaw。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
 
 当前结果使用 `schema_version=2`，引用展示版本为 `official_views_v1`。旧格式报告作为历史诊断展示，支持重新运行。人工复核和算法输出各自保存。
 

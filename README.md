@@ -1,10 +1,8 @@
 # 天罗智能轨迹诊断
 
-基于 [TrajDebug 官方代码](https://github.com/THU-KEG/TrajDebug/tree/5b04f98b1995ec758d9aba70940d17bb7d2d169b) 的本地 Agent 轨迹诊断项目。前端采用中文研发工作台，后端直接执行固定官方版本的五阶段流水线。
+面向 Agent 的轨迹诊断工作台。业务失败轨迹按 Fast、Standard、Deep 选择诊断引擎，支持中文和英文提示词。业务成功轨迹由 TRACE-S 评估执行效率与异常恢复。 [各引擎算法架构](docs/architecture.md#算法架构)
 
-新建任务时可选标准诊断、AgentDebugX 或双路诊断，并选择中文或英文提示词。双路模式在单条轨迹详情中展示两路原始结论和证据对照。 [AgentDebugX 接入说明](docs/agentdebugx.md)
-
-用户流程为**分析任务列表 → 上传与校验 → 任务详情 → 单条证据与复核**。任务详情展示当前分析结果和配置。整体设计见 [系统架构](docs/architecture.md)。
+用户从**轨迹库 → 导入并补齐业务结果 → 创建分析任务 → 查看证据与复核**完成诊断。任务详情保留当前分析结果和配置，多引擎结论可在单条轨迹详情对照。 [系统架构](docs/architecture.md)
 
 ## 启动
 

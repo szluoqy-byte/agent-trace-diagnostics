@@ -44,7 +44,7 @@ flowchart LR
 
 展示名中的 `-S` 代表 Service（服务），沿用 GTS 的命名含义。原始报告和运行记录继续使用上游算法标识追溯对应基线。
 
-AgentDebugX 提供检测、归因和恢复推演。CHIEF 提供子任务依赖、因果回溯和关键步骤。CHIEF 最终编号缺失时，适配层可通过唯一匹配的候选原文核对并定位。TrajDebug 提供错误触发、错误实例和生命周期。三路共享工作台的轨迹与证据编号，并使用各自的执行输入。TrajDebug 读取统一消息结构，AgentDebugX 转换为事件流，CHIEF 转换为任务与执行历史。各引擎报告通过原有步骤编号回指同一份轨迹。
+AgentDebugX-S 提供检测、归因和恢复建议。CHIEF-S 构建子任务和 Agent 的因果图，再由模型确定关键步骤。CHIEF-S 最终编号缺失时，适配层可通过唯一匹配的候选原文核对并定位。TrajDebug-S 提供错误触发、错误实例和生命周期。三路共享工作台的轨迹与证据编号，并使用各自的执行输入。TrajDebug-S 读取统一消息结构，AgentDebugX-S 转换为事件流，CHIEF-S 转换为任务与执行历史。各引擎报告通过原有步骤编号回指同一份轨迹。
 
 TRACE-S 按 TRACE 论文实现证据库。证据项使用已采集的工具入参、返回、调用时序和异常信号，评估发现可以跳到原始 span，存在映射时也保留诊断步骤号。过程评估单独保存两个维度的结论及采集覆盖状态，模型调用复用工作台的连接、语言和并发配置。 [TRACE 论文](https://arxiv.org/abs/2510.02837)
 
@@ -95,6 +95,17 @@ Playground 从同一个已采集的模型调用提取请求和输出，用于编
 | `backend/tests/`、`backend/tracelens/evaluation/`、`scripts/` | 后端回归测试独立于业务代码。离线评估模块负责样例及评分，脚本保留启动和评估命令入口。 |
 
 新增轨迹格式从 [接入入口](../backend/tracelens/trajectories/ingest.py) 接入，将原始字段和步骤映射收敛到公共轨迹模型。新增诊断引擎在 `diagnosis/engines/` 增加独立模块，由 [诊断编排](../backend/tracelens/diagnosis/orchestrator.py) 选择并执行。诊断等级与引擎顺序由 [等级配置](../backend/tracelens/diagnosis/modes.py) 定义，运行快照负责保存引擎版本。共享的证据定位、模型请求并发与任务状态仍由各自的公共模块管理。
+
+## 算法架构
+
+各文档记录上游基线、阶段流程、服务侧改动、代码入口和验证依据。跨引擎编排与人机复核仍在本文维护。
+
+| 引擎 | 算法主线 | 逐阶段文档 |
+| --- | --- | --- |
+| TrajDebug-S | 多粒度压缩、错误触发、实例生命周期和关键步归因 | [TrajDebug-S 算法架构](algorithms/trajdebug-s.md) |
+| AgentDebugX-S | 规则检测、DeepDebug 双候选归因、恢复建议 | [AgentDebugX-S 算法架构](algorithms/agentdebugx-s.md) |
+| CHIEF-S | 六阶段分解、分层因果图和关键失败归因 | [CHIEF-S 算法架构](algorithms/chief-s.md) |
+| TRACE-S | 工具证据库、最终交付识别、效率与异常恢复评估 | [TRACE-S 算法架构](algorithms/trace-s.md) |
 
 ## 维护入口
 
