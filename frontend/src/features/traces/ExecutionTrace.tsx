@@ -5,6 +5,7 @@ import {useResource} from '../../workspace'
 import CallTimeline, {durationLabel} from './CallTimeline'
 import Tabs from '../../components/Tabs'
 import TraceViewer from './TraceViewer'
+import GDEClawPacket from './GDEClawPacket'
 
 interface Call {
   span_id: string
@@ -20,7 +21,6 @@ interface Call {
   input: unknown
   output: unknown
   raw: unknown
-  blob_sources?:{pointer:string;reference:string|null;member?:string;match?:string;status:string;step:number}[]
 }
 
 interface ExecutionView {
@@ -31,10 +31,6 @@ interface ExecutionView {
 const timelineTab = {id:'timeline', label:'调用时序'}
 const callsTab = {id:'calls', label:'调用列表'}
 const stepsTab = {id:'steps', label:'诊断步骤'}
-const blobStatus:Record<string,string> = {
-  missing:'文件缺失', ambiguous:'引用不唯一', invalid_json:'无法解析 JSON', invalid_gzip:'无法展开压缩正文',
-  binary:'文件已保存', nested_reference:'嵌套引用无法展开', deferred:'正文可从归档下载', template_mismatch:'模板内容类型不匹配',
-}
 
 function capturedText(raw: unknown): string | null {
   let value = raw
@@ -57,10 +53,10 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, traceId, parentTitle, steps, critical, focused, selection, gdeclaw, onStep}: {
+function CallRecord({call, traceId, parentTitle, steps, critical, focused, selection, gdeclaw, hasArchive, onStep}: {
   traceId: string
   call: Call & {number: number}; parentTitle?: string; steps: number[]; critical: boolean;
-  focused: boolean; selection?:Evidence | null; gdeclaw: boolean; onStep: (step: number) => void
+  focused: boolean; selection?:Evidence | null; gdeclaw: boolean; hasArchive:boolean; onStep: (step: number) => void
 }) {
   const record = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
@@ -99,20 +95,11 @@ function CallRecord({call, traceId, parentTitle, steps, critical, focused, selec
         {steps.map(step => <button type="button" key={step} className="text-button" onClick={() => onStep(step)}>诊断步骤 #{step}</button>)}
         {hasModelInput ? <a className="text-button" href={playgroundLink(traceId, call.span_id)}>在 Playground 调试此调用</a> : null}
       </div> : null}
-      {call.blob_sources?.length ? <details className="execution-blob-sources">
-        <summary>归档引用（{call.blob_sources.length}）</summary>
-        <ul>{call.blob_sources.map((source,index)=><li key={index}>
-          {source.member ? <a className="text-button" download
-            href={`/api/traces/${traceId}/gdeclaw/blob?member=${encodeURIComponent(source.member)}`}>{source.member}</a>
-            : <code>{source.reference ?? source.pointer}</code>}
-          <small>{source.status === 'resolved' ? (source.match === 'template' ? '模板类型关联' : '已关联') :
-            blobStatus[source.status] ?? '未展开'} · 诊断步骤 #{source.step}</small>
-        </li>)}</ul>
-      </details> : null}
-      <details>
+      {hasArchive ? <GDEClawPacket traceId={traceId} steps={steps}/> : null}
+      {hasArchive ? null : <details>
         <summary>{rawLabel}</summary>
         <pre aria-label={`${rawLabel} ${call.span_id}`}>{JSON.stringify(call.raw, null, 2)}</pre>
-      </details>
+      </details>}
     </div> : null}
   </details>
 }
@@ -190,8 +177,8 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
         {gdeclaw?.archive ? '下载原始 ZIP' : gdeclaw ? '下载原始 JSONL' : '下载原始 span 和步骤映射'}
       </a> : null}
     </div>
-    {gdeclaw?.archive ? <p className="execution-notice">
-      归档含 {gdeclaw.archive.blob_count} 个 blob，已关联 {gdeclaw.archive.referenced_files} 个 · {gdeclaw.archive.unresolved_refs} 处引用未展开
+    {gdeclaw?.archive && !gdeclaw.archive.events_inlined ? <p className="execution-notice">
+      此轨迹使用旧版导入格式。重新导入原始 ZIP 后，诊断步骤将直接包含完整报文。
     </p> : null}
     {input_format === 'deepagent' && !deepagent ? <p className="execution-notice">重新上传原文件后可查看调用时序。</p> : null}
     {warnings.length ? <details className="execution-notice"><summary>导入提示（{warnings.length}）</summary>
@@ -204,6 +191,7 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
     {active === 'steps' && (!loading || selection) ? <div className="execution-messages"
       role={tabs.length > 1 ? 'tabpanel' : undefined} id={`${tabsId}-panel-steps`} aria-labelledby={tabs.length > 1 ? `${tabsId}-tab-steps` : undefined}>
       <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw}
+        gdeclawArchiveId={gdeclaw?.archive && !gdeclaw.archive.events_inlined ? trace.id : undefined}
         sourceCalls={byStep} onOpenCall={openCall}/>
     </div> : null}
     {active !== 'steps' ? <>
@@ -216,7 +204,7 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
           parentTitle={call.parent_id ? byId.get(call.parent_id)?.title : undefined}
           steps={stepsBySpan.get(call.span_id) ?? []} critical={criticalSpan === call.span_id}
           focused={focusedSpan === call.span_id} selection={selectedCall?.span_id === call.span_id ? selection : undefined}
-          gdeclaw={!!gdeclaw} onStep={openStep}/>) : null}
+          gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} onStep={openStep}/>) : null}
         {!visible.length ? <p role="status">没有匹配的调用</p> : null}
         {visible.length > limit ? <button className="text-button" onClick={() => setLimit(value => value + 20)}>显示更多调用（已显示 {limit} / {visible.length}）</button> : null}
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, ChevronDown } from 'lucide-react'
 import type { Evidence, Message, OTelProvenance, OTelSpan } from '../../types'
+import GDEClawPacket from './GDEClawPacket'
 
 function MessageSources({message, spans}: {message:Message; spans:Map<string,OTelSpan>}) {
   const [open, setOpen] = useState(false)
@@ -16,10 +17,11 @@ interface Props {
   selection: Evidence | null
   otel?: OTelProvenance | null
   gdeclaw?: boolean
+  gdeclawArchiveId?:string
   sourceCalls?: ReadonlyMap<number, string>
   onOpenCall?: (spanId: string) => void
 }
-export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, sourceCalls, onOpenCall}: Props) {
+export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId, sourceCalls, onOpenCall}: Props) {
   const [query, setQuery] = useState('')
   const [role, setRole] = useState('all')
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -56,6 +58,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
       <span className="timeline-node"/><span className="step-number">#{m.step}</span><div className="message-main"><div className="message-meta"><span className={'role role-' + m.role}>{m.role}</span>{m.name && m.name !== m.role ? <span className="muted">{m.name}</span> : null}{m.step === criticalStep ? <span className="critical-label">关键步骤</span> : null}<span className="source-step">{gdeclaw ? `原始记录 #${m.source_step.replace('gdeclaw:', '')}` : m.source_refs?.length ? 'OTel GenAI' : `原始 #${m.source_step}`}</span></div>
       <pre>{renderContent(m)}</pre>{m.content.length > 900 ? <button className="text-button expand-button" aria-expanded={expanded.has(m.step)} onClick={() => setExpanded(old => {const next=new Set(old); if(next.has(m.step)) next.delete(m.step); else next.add(m.step); return next})}><ChevronDown size={13}/>{expanded.has(m.step) ? '收起内容' : `展开完整内容 (${m.content.length.toLocaleString()} 字符)`}</button> : null}
       {sourceCalls?.has(m.step) && onOpenCall ? <button type="button" className="text-button" onClick={() => onOpenCall(sourceCalls.get(m.step)!)}>查看来源调用</button> : null}
+      {gdeclawArchiveId ? <GDEClawPacket traceId={gdeclawArchiveId} steps={[m.step]}/> : null}
       {m.source_refs?.length ? <MessageSources message={m} spans={spans}/> : null}</div>
     </article>) : <div className="empty">没有匹配的消息<button className="secondary small" onClick={()=>{setQuery('');setRole('all')}}>清除搜索和筛选</button></div>}</div>
     <div className="panel-foot">{gdeclaw ? '步骤从 #0 开始 · 按会话事件序号排列 · 可回查原始事件' : otel ? '步骤从 #0 开始 · 按消息历史还原 · 可展开查看原始 span' : '步骤从 #0 开始 · 原始消息顺序与内容保留'}</div>

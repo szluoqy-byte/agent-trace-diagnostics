@@ -17,6 +17,7 @@ from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
 from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.gdeclaw_view import archived_event_packet
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
 from tracelens.trajectories.adapters.gdeclaw_archive import MAX_EXPANDED_ARCHIVES_BYTES, archive_import_bytes
@@ -61,7 +62,13 @@ def attach_trace_routes(app, store, settings):
 
     @app.get("/api/traces/{trace_id}/execution")
     def trace_execution(trace_id: str):
-        return execution_view(require_trace(store, trace_id)["data"])
+        data = require_trace(store, trace_id)["data"]
+        view = execution_view(data)
+        if (data.get("gdeclaw") or {}).get("archive"):
+            for call in view["calls"]:
+                call.pop("raw", None)
+                call.pop("resolved_completion", None)
+        return view
 
     @app.get('/api/trace-library')
     def trace_library(
@@ -152,6 +159,17 @@ def attach_trace_routes(app, store, settings):
         filename = quote(PurePosixPath(info.filename).name, safe="")
         return Response(content, media_type="application/octet-stream",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+
+    @app.get("/api/traces/{trace_id}/gdeclaw/events/{step}")
+    def gdeclaw_event(trace_id: str, step: int):
+        data = require_trace(store, trace_id)["data"]
+        try:
+            packet = archived_event_packet(data, step)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if packet is None:
+            raise HTTPException(404, "该轨迹步骤没有已保存的 GDEClaw 归档报文")
+        return packet
 
     @app.post("/api/import")
     async def import_files(files: list[UploadFile] = File(...), outcome: str = Form("")):

@@ -14,7 +14,9 @@ MAX_BLOB_BYTES = 20 * 1024 * 1024
 MAX_BLOB_TOTAL = 40 * 1024 * 1024
 BODY = "_trajectory_blob_ref"
 FIELDS = {"toolset_ref": "toolset", "model_config_ref": "model_config"}
-MESSAGE_LISTS = {"removed_message_refs", "after_message_refs"}
+MESSAGE_LISTS = {"removed_message_refs": "removed_messages", "after_message_refs": "after_messages"}
+UNAVAILABLE = "_gdeclaw_unavailable"
+CAPTURED_FIELDS = "_gdeclaw_captured_fields"
 TEMPLATE_NAMES = {"system-prompt": "system_template.json", "model-config": "model_template.json",
                   "skill-text": "skill_template.json", "toolset": "toolset_template.json"}
 DIGESTED_NAME = re.compile(r"^([a-z][a-z-]*)-([a-f0-9]{32,64})(?:\.|$)")
@@ -42,8 +44,14 @@ def reference_name(value):
     return value if isinstance(value, str) and value else None
 
 
-def json_pointer(path):
-    return "/" + "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in path)
+def merge_fields(original, replacement):
+    collisions = {key: original[key] for key, value in replacement.items() if key in original and original[key] != value}
+    merged = {**original, **replacement}
+    if collisions:
+        if CAPTURED_FIELDS in merged:
+            collisions[CAPTURED_FIELDS] = merged[CAPTURED_FIELDS]
+        merged[CAPTURED_FIELDS] = collisions
+    return merged
 
 
 def template_body_matches(member, value):
@@ -137,86 +145,91 @@ class BlobResolver:
         self.cache[member] = result
         return result
 
-    def expand(self, value, *, seen=None):
-        """Return resolved data plus an occurrence map; never modify original records."""
+    def expand(self, value, *, message_lookup=None):
+        """Replace archive locators with captured values and track resolution separately."""
         links = []
         expanded_bytes = 0
 
-        def resolve(reference, path, stack):
+        def resolve(reference, stack):
             nonlocal expanded_bytes
             name = reference_name(reference)
             member, match = self.find(name)
-            link = {"pointer": json_pointer(path), "reference": name, "status": match}
+            link = {"status": match}
             links.append(link)
+            if len(links) > 20000:
+                raise ValueError("GDEClaw 单条事件展开后的引用数量超过上限")
             if member is None:
-                return False, None
+                return False, {UNAVAILABLE: match}
             link.update(member=member, match=match)
             if member in stack or len(stack) >= 24:
                 link["status"] = "nested_reference"
-                return False, None
+                return False, {UNAVAILABLE: link["status"]}
             blob, status = self.read(member)
             if status == "resolved" and match == "template" and not template_body_matches(member, blob):
                 status = "template_mismatch"
             link["status"] = status
             if status != "resolved":
-                return False, None
-            if seen is not None and member in seen:
-                link["first_step"] = seen[member]
-                return False, None
+                return False, {UNAVAILABLE: status}
             size = self.sizes[member]
             if self.view_remaining is not None:
                 if size > self.view_remaining:
                     link["status"] = "deferred"
-                    return False, None
+                    return False, {UNAVAILABLE: link["status"]}
                 self.view_remaining -= size
             expanded_bytes += size
-            if len(links) > 20000 or expanded_bytes > MAX_BLOB_TOTAL:
+            if expanded_bytes > MAX_BLOB_TOTAL:
                 raise ValueError("GDEClaw 单条事件展开后的引用数量或大小超过上限")
-            nested = walk(blob, (*path, "$blob"), (*stack, member))
+            nested = walk(blob, (*stack, member))
             return True, nested
 
-        def walk(item, path, stack):
+        def message_body(reference):
+            body, reason = message_lookup(reference)
+            if reason is None:
+                return body
+            links.append({"status": reason})
+            return {UNAVAILABLE: reason}
+
+        def walk(item, stack):
             if isinstance(item, list):
-                return [walk(value, (*path, index), stack) for index, value in enumerate(item)]
+                return [walk(value, stack) for value in item]
             if not isinstance(item, dict):
                 return item
-            output = {key: walk(value, (*path, key), stack) for key, value in item.items()}
+            output = {key: walk(value, stack) for key, value in item.items()
+                      if key != BODY and key not in FIELDS}
+            for key, field in MESSAGE_LISTS.items():
+                if not isinstance(item.get(key), list):
+                    continue
+                values = output.pop(key)
+                for index, reference in enumerate(item[key]):
+                    name = reference_name(reference) or ""
+                    if (name.endswith((".json", ".json.gz", TRUNCATED))
+                            or "_blobs" in PurePosixPath(name).parts or self.find(name)[0]):
+                        _, values[index] = resolve(reference, stack)
+                    elif message_lookup is not None and isinstance(reference, str) and reference:
+                        values[index] = message_body(reference)
+                output = merge_fields(output, {field: values})
+            if message_lookup is not None and isinstance(ref := item.get("message_event_id"), str) and ref:
+                del output["message_event_id"]
+                output = merge_fields(output, {"message": message_body(ref)})
             if BODY in item:
-                link_index = len(links)
-                found, body = resolve(item[BODY], (*path, BODY), stack)
-                if found:
-                    output.pop(BODY)
-                    if not output:
-                        return body
-                    if isinstance(body, dict):
-                        if any(key in body and body[key] != value for key, value in output.items()):
-                            links[link_index]["blob_fields"] = body
-                        return {**body, **output}
-                    if "content" in output and output["content"] != body:
-                        links[link_index]["captured_content"] = output["content"]
-                    return {**output, "content": body}
+                _, body = resolve(item[BODY], stack)
+                if not output and not item.keys() & FIELDS.keys():
+                    return body
+                if isinstance(body, dict):
+                    # The exporter may keep a short preview beside the reference.
+                    output = merge_fields(output, body)
+                else:
+                    output = merge_fields(output, {"content": body})
             for key, field in FIELDS.items():
                 if key in item:
-                    link_index = len(links)
-                    found, body = resolve(item[key], (*path, key), stack)
+                    found, body = resolve(item[key], stack)
                     if found:
-                        if field in output and output[field] != body:
-                            links[link_index]["blob_fields"] = body
+                        output = merge_fields(output, {field: body})
+                    else:
                         output.setdefault(field, body)
-            for key in MESSAGE_LISTS:
-                values = item.get(key)
-                if isinstance(values, list):
-                    # Message event ids remain intact. Blob-shaped entries can
-                    # carry newly observed input as well as a reference.
-                    for index, reference in enumerate(values):
-                        name = reference_name(reference) or ""
-                        if name.endswith((".json", ".json.gz", TRUNCATED)) or name.startswith("_blobs/"):
-                            found, body = resolve(reference, (*path, key, index), stack)
-                            if found:
-                                output.setdefault(key + "_resolved", {})[str(index)] = body
             return output
 
-        return walk(value, (), ()), links
+        return walk(value, ()), links
 
 
 def open_archive(content):

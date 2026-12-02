@@ -79,3 +79,26 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(screen.queryByRole('tablist')).toBeNull()
   expect(api).not.toHaveBeenCalled()
 })
+
+it('shows inlined GDEClaw content in diagnosis steps and complete call packets', async () => {
+  const packet = {event:{data:{toolset:[{name:'lookup_order'}],model_config:{temperature:0.1}}}}
+  vi.mocked(api).mockImplementation(path=>Promise.resolve(path.includes('/gdeclaw/events/') ? packet : source))
+  const content = JSON.stringify(packet.event)
+  const data:Trace['data'] = {...trace.data,deepagent:undefined,input_format:'gdeclaw',
+    messages:[{...trace.data.messages[0],content}],gdeclaw:{session_id:'session',
+    record_count:2,warnings:[],archive:{event_path:'events.jsonl',file_count:2,blob_count:1,referenced_files:1,
+      resolved_refs:1,unresolved_refs:0,template_refs:0,events_inlined:true}}}
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
+  await screen.findByRole('tab',{name:'调用时序'})
+  fireEvent.click(screen.getByRole('tab',{name:'诊断步骤'}))
+  expect(screen.getByText(content)).toBeTruthy()
+  expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('tab',{name:'调用列表'}))
+  fireEvent.click(screen.getByText('#1 Model call'))
+  fireEvent.click(await screen.findByText('查看完整报文'))
+  const rendered = await screen.findByLabelText('完整报文 #0')
+  expect(rendered.textContent).toContain('lookup_order')
+  expect(rendered.textContent).toContain('model_config')
+  expect(screen.queryByText('原始事件')).toBeNull()
+  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0')
+})

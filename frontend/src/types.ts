@@ -42,7 +42,7 @@ export interface OTelProvenance { trace_id: string; adapter_version: string; spa
 export interface GDEClawProvenance {
   session_id:string; record_count:number; warnings:string[]
   archive?:{event_path:string;file_count:number;blob_count:number;referenced_files:number;
-    resolved_refs:number;unresolved_refs:number;template_refs:number}
+    resolved_refs:number;unresolved_refs:number;template_refs:number;events_inlined?:boolean}
 }
 export interface Message { step: number; role: string; content: string; name: string; source_step: string; judgable?: boolean | null; compress_role?: string; source_refs?: OTelSource[] }
 export interface Trace { id: string; data: { title: string; task_description: string; messages: Message[]; annotation: Record<string, unknown>; source: string; kind: string; outcome: string; otel?: OTelProvenance | null; gdeclaw?: GDEClawProvenance | null; input_format?: 'deepagent' | 'otel_genai' | 'gdeclaw' | null; deepagent?: {trace_id: string; span_count: number} | null; agent_identity?: {name:string; span_id:string; field:string} | null } }

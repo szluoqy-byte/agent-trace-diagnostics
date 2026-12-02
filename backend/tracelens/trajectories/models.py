@@ -39,6 +39,7 @@ class GDEClawArchive(Contract):
     resolved_refs: int = 0
     unresolved_refs: int = 0
     template_refs: int = 0
+    events_inlined: bool = False
 
 
 class GDEClawProvenance(Contract):
@@ -118,8 +119,11 @@ class Trajectory(Contract):
         if not self.agent_framework_description:
             excluded.add("agent_framework_description")
         excluded_fields = {key: True for key in excluded}
-        if fingerprint and self.gdeclaw is not None and self.gdeclaw.archive is None:
-            excluded_fields["gdeclaw"] = {"archive"}
+        if fingerprint and self.gdeclaw is not None:
+            if self.gdeclaw.archive is None:
+                excluded_fields["gdeclaw"] = {"archive"}
+            elif not self.gdeclaw.archive.events_inlined:
+                excluded_fields["gdeclaw"] = {"archive": {"events_inlined"}}
         message_fields = {}
         for i, message in enumerate(self.messages):
             fields = {"source_refs"}

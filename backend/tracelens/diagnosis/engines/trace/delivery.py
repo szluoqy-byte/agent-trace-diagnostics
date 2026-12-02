@@ -134,8 +134,8 @@ def candidate(call, message, method, *, step=None, explicit=False, finish_reason
     return Delivery(method, call, text, step) if text else replace(result, reason="empty")
 
 
-def gdeclaw_record(call):
-    if completion := call.get("resolved_completion"):
+def gdeclaw_record(call, *, resolved=True):
+    if resolved and (completion := call.get("resolved_completion")):
         return completion
     types = {"LLM": "model.call.completed", "message.observed": "message.observed", "AGENT": "trace.completed"}
     return next((row for row in reversed(call["raw"]["records"]) if row["type"] == types.get(call["kind"])), None)
@@ -185,7 +185,10 @@ def gdeclaw_delivery(calls, by_span, scopes):
                 and obj(call["output"]).get("role") == "user"), default=-1)
     if root and (completion := gdeclaw_record(root)) and gdeclaw_order(root) > turn:
         data = obj(completion.get("data"))
-        messages = data.get("messages")
+        # Validate native message IDs against the original capture. The normalized
+        # completion supplies inline bodies for display and the explicit output.
+        original = gdeclaw_record(root, resolved=False)
+        messages = obj(original.get("data")).get("messages")
         reference = completed_message(root, messages, scoped, turn) if isinstance(messages, list) else None
         if reference and reference.text:
             return reference

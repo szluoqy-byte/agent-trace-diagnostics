@@ -3,10 +3,12 @@
 from collections import defaultdict
 from base64 import b64decode
 from datetime import datetime, timezone
+import json
 import math
 
-from .adapters.gdeclaw import event_failed, object_value, ordered_records
+from .adapters.gdeclaw import archive_messages, event_failed, object_value, ordered_records
 from .adapters.gdeclaw_blobs import BlobResolver, open_archive
+from .models import GDEClawArchive
 from .sources import span_display_layout
 
 
@@ -89,12 +91,32 @@ def parent_id_for(key, events, invocations, trace_nodes, position):
 
 def build_gdeclaw_view(data, *, hydrate=True):
     if hydrate and (archive := data["gdeclaw"].get("archive")):
+        if archive.get("events_inlined"):
+            events = {int(message["source_step"].removeprefix("gdeclaw:")): json.loads(message["content"])
+                      for message in data["messages"]}
+            return grouped_calls(data, inlined_events=events)
         with open_archive(b64decode(archive["content_base64"])) as bundle:
-            return grouped_calls(data, BlobResolver(bundle, archive["event_path"], bounded_view=True))
+            return grouped_calls(data, resolver=BlobResolver(bundle, archive["event_path"], bounded_view=True))
     return grouped_calls(data)
 
 
-def grouped_calls(data, resolver=None):
+def archived_event_packet(data, step):
+    """Show the inlined packet, preserving the saved input of older reports."""
+    source = data.get("gdeclaw")
+    if not source or not (archive := source.get("archive")) or not 0 <= step < len(data["messages"]):
+        return None
+    if archive.get("events_inlined"):
+        content = data["messages"][step]["content"]
+    else:
+        provenance = GDEClawArchive.model_validate(archive)
+        with open_archive(b64decode(provenance.content_base64)) as bundle:
+            resolver = BlobResolver(bundle, provenance.event_path)
+            messages, _, _ = archive_messages(ordered_records(source["records"]), resolver, provenance, [])
+        content = messages[step].content
+    return {"step": step, "event": json.loads(content)}
+
+
+def grouped_calls(data, *, inlined_events=None, resolver=None):
     source = data["gdeclaw"]
     invocations = defaultdict(list)
     groups = {}
@@ -125,14 +147,12 @@ def grouped_calls(data, resolver=None):
         numbers, events = zip(*indexed)
         kind, _, _ = key
         first, last = (order_by_record[numbers[0]], order_by_record[numbers[-1]])
-        resolved, blob_sources = [], []
-        if resolver:
-            for number, event in indexed:
-                event_data, links = resolver.expand(event)
-                resolved.append(event_data)
-                blob_sources.extend({**{key: value for key, value in link.items() if key not in {"blob_fields", "captured_content"}},
-                                     "step": order_by_record[number]} for link in links)
-        captured = resolved or events
+        if inlined_events is not None:
+            captured = [inlined_events[number] for number in numbers]
+        elif resolver:
+            captured = [resolver.expand(event)[0] for event in events]
+        else:
+            captured = events
         parent_id = parent_id_for(key, events, invocations, trace_nodes, first)
         start_event = next(((number, row) for number, row in indexed
                             if row["type"].endswith(START)), None)
@@ -163,9 +183,7 @@ def grouped_calls(data, resolver=None):
             "start_order": order_by_record[start_record[0]] if start_record else None,
             "end_order": order_by_record[end_record[0]] if end_record else None,
         }
-        if blob_sources:
-            calls_by_id[span_id]["blob_sources"] = blob_sources
-        if resolver and kind == "AGENT":
+        if (inlined_events is not None or resolver) and kind == "AGENT":
             completion = next((event for event in reversed(captured) if event["type"] == "trace.completed"), None)
             if completion and completion not in events:
                 calls_by_id[span_id]["resolved_completion"] = completion
