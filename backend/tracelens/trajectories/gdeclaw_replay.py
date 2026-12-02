@@ -5,19 +5,26 @@ import json
 from .adapters.deepagent import payload
 from .adapters.gdeclaw import blob_count, object_value
 from .gdeclaw_reader import read_gdeclaw
+from .replay import system_already_recorded
 
 REQUEST_FIELDS = {"request", "input", "messages", "tools", "toolset", "toolset_ref", "model_config",
                   "model_config_ref", "structured_output", "system", "system_instructions", "model",
                   "temperature", "top_p", "max_tokens", "max_completion_tokens", "tool_choice",
                   "parallel_tool_calls", "response_format", "presence_penalty", "frequency_penalty",
                   "seed", "stop", "functions", "function_call"}
+SYSTEM_FIELDS = ("system_instructions", "system")
+
+
+def message_body(value):
+    if isinstance(value, dict) and isinstance(value.get("message"), dict):
+        return value["message"]
+    return value
 
 
 def chat_message(value):
+    value = message_body(value)
     if not isinstance(value, dict):
         return value
-    if isinstance(value.get("message"), dict) and "role" not in value:
-        value = value["message"]
     content = value.get("content", value.get("parts"))
     if not isinstance(content, list):
         return value
@@ -46,8 +53,7 @@ def chat_message(value):
 
 
 def chat_messages(value):
-    source = value.get("message", value) if isinstance(value, dict) and "role" not in value else value
-    source = object_value(source)
+    source = object_value(message_body(value))
     content = source.get("content", source.get("parts"))
     if not isinstance(content, list) or not any(
         object_value(part).get("type") in {"tool_result", "tool_call_response"} for part in content
@@ -69,6 +75,53 @@ def chat_messages(value):
     if pending:
         output.append(chat_message({**source, "content": pending}))
     return output
+
+
+def request_messages(messages, instruction, recorded_count):
+    if not isinstance(messages, list) or blob_count(messages) or blob_count(instruction):
+        return []
+    replay = [message for item in messages for message in chat_messages(item)]
+    system = chat_message({"role": "system", "content": instruction}) if (
+        isinstance(instruction, (str, list)) and instruction
+    ) else None
+    add_system = bool(system and not system_already_recorded(replay, system["content"]))
+    if type(recorded_count) is int and recorded_count > len(messages) + int(add_system):
+        return []
+    if add_system:
+        replay.insert(0, system)
+    return replay
+
+
+def model_request(start, raw_request):
+    # A captured provider request defines what the model saw. Assembly is for split captures only.
+    if raw_request is not None:
+        request = dict(raw_request)
+        if "model" in start:
+            request.setdefault("model", start["model"])
+        captured = raw_request
+    else:
+        config = object_value(start.get("model_config"))
+        request = {**object_value(config.get("provider_defaults")), **object_value(config.get("parameters")),
+                   **object_value(config.get("call_overrides"))}
+        request.update({key: value for key, value in start.items() if key in REQUEST_FIELDS - {
+            "toolset_ref", "model_config_ref", "toolset", "model_config", "structured_output", "request", "input",
+            *SYSTEM_FIELDS,
+        }})
+        if isinstance(start.get("toolset"), list):
+            request.setdefault("tools", start["toolset"])
+        if isinstance(start.get("structured_output"), dict):
+            request.setdefault("response_format", start["structured_output"])
+        if not isinstance(request.get("messages"), list) and isinstance(start.get("input"), list):
+            request["messages"] = start["input"]
+        captured = start
+    instruction = next((captured[key] for key in SYSTEM_FIELDS if captured.get(key)), None)
+    if isinstance(instruction, (str, list)):
+        for key in SYSTEM_FIELDS:
+            if captured.get(key) == instruction:
+                request.pop(key, None)
+    recorded_count = captured.get("messages_count", start.get("messages_count"))
+    request["messages"] = request_messages(request.get("messages"), instruction, recorded_count)
+    return request
 
 
 def stream_response(data):
@@ -138,32 +191,10 @@ def gdeclaw_replay(source, call):
 
     raw_request = next((start[key] for key in ("request", "input")
                         if isinstance(start.get(key), dict) and isinstance(start[key].get("messages"), list)), None)
-    config = object_value(start.get("model_config"))
-    request = {**object_value(config.get("provider_defaults")), **object_value(config.get("parameters")),
-               **object_value(config.get("call_overrides"))}
-    request.update({key: value for key, value in start.items() if key in REQUEST_FIELDS - {
-        "toolset_ref", "model_config_ref", "toolset", "model_config", "structured_output", "request", "input",
-        "system", "system_instructions",
-    }})
-    if isinstance(start.get("toolset"), list):
-        request.setdefault("tools", start["toolset"])
-    if isinstance(start.get("structured_output"), dict):
-        request.setdefault("response_format", start["structured_output"])
-    if isinstance(start.get("input"), list):
-        request.setdefault("messages", start["input"])
-    if raw_request is not None:
-        request.update(raw_request)
-    messages = request.get("messages", [])
-    if isinstance(messages, list):
-        messages = [message for item in messages for message in chat_messages(item)]
-        instruction = start.get("system_instructions", start.get("system"))
-        if isinstance(instruction, (str, list)):
-            system = {"role": "system", "content": instruction}
-            if not messages or any(system[key] != object_value(messages[0]).get(key) for key in system):
-                messages.insert(0, chat_message(system))
-        request["messages"] = messages
-    partial = bool(blob_count(start)) or not bool(messages)
+    captured = raw_request if raw_request is not None else start
+    request = model_request(start, raw_request)
+    partial = bool(blob_count(captured)) or not request["messages"]
     mode = "partial" if partial else "captured" if raw_request is not None and not any(
         link.get("match") == "template" for link in provenance
     ) else "reconstructed"
-    return payload(request), payload(raw_request if raw_request is not None else start), payload(end), mode
+    return payload(request), payload(captured), payload(end), mode

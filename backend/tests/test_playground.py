@@ -75,6 +75,31 @@ def test_playground_loads_model_inputs_from_deepagent_and_otel(tmp_path):
     assert seed["original_output"] is None
 
 
+def test_playground_does_not_repeat_an_otel_system_instruction(tmp_path):
+    export = json.loads((TEMPLATES / "otel-genai-template.json").read_bytes())
+    spans = export["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    del spans[1:]
+    span = spans[0]
+    messages = [
+        {"role": "system", "content": "Use the order tool."},
+        {"role": "system", "content": "Check approval before refunding."},
+        {"role": "user", "content": "Check order 42."},
+    ]
+    attributes = span["attributes"]
+    next(attr for attr in attributes if attr["key"] == "gen_ai.input.messages")["value"] = {
+        "stringValue": json.dumps(messages),
+    }
+    attributes.append({"key": "gen_ai.system_instructions", "value": {"stringValue": json.dumps([
+        {"type": "text", "content": messages[1]["content"]},
+    ])}})
+    trace, = parse_upload(json.dumps(export).encode(), "otel.json")
+    app = create_app(Settings(data_dir=tmp_path))
+    trace_id = app.state.store.add_trace(trace)["id"]
+    response = TestClient(app).get(f"/api/playground/traces/{trace_id}", params={"span_id": span["spanId"]})
+    assert response.status_code == 200, response.text
+    assert response.json()["parameters"]["messages"] == messages
+
+
 def test_playground_calls_only_the_selected_playground_connection(tmp_path, monkeypatch):
     app = create_app(Settings(data_dir=tmp_path))
     connections = app.state.store.model_connections

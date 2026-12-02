@@ -4,6 +4,7 @@ import json
 import stat
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -268,6 +269,91 @@ def test_import_indexes_repeated_messages_without_copying_bodies():
     assert sum(len(message.content) for message in projected.messages) < mib
 
 
+def test_repeated_evidence_points_to_a_complete_excerpt_in_the_same_trace(monkeypatch):
+    from tracelens.diagnosis import gdeclaw_input
+
+    monkeypatch.setattr(gdeclaw_input, "BODY_BYTES", 1280)
+    text = "preserve this constraint in the model context " * 4
+    message = {"role": "user", "content": text}
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "dedup"},
+        event("trace.started", 1, {"input": [message, *[{"role": "user", "content": str(i) * 100} for i in range(4)]]}),
+        event("message.observed", 2, {"message": {"content": text, "role": "user", "name": None}}),
+        event("model.call.started", 3, {"messages": [message]}),
+        event("message.observed", 4, {"message": message}, trace="child"),
+    ]
+    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows)))]),
+                          "dedup.zip", workbench=True)
+    projected, snapshot = project_failure_trace(trace)
+    assert 1 in snapshot["deferred_steps"]
+    assert text not in projected.messages[1].content
+    assert text in projected.messages[2].content
+    assert "Repeated context from step #2" in projected.messages[3].content
+    assert text in projected.messages[4].content
+
+
+def test_context_links_preserve_order_without_copying_prior_messages():
+    body = "user contract and unchanged context"
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "context"},
+        event("message.observed", 1, {"message": {"role": "user", "content": body}}),
+        event("context.input_changed", 2, {"reason": "context changed",
+                                          "removed_message_refs": ["missing"], "after_message_refs": ["event-1", "new.json"]}),
+        event("context.compaction.skipped", 3, {"changed": False, "messages": [
+            {"message_event_id": "event-1"}], "before_count": 1, "after_count": 1,
+        }),
+        event("trace.completed", 4, {"messages": [{"message_event_id": "event-1"}], "status": "completed"}),
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, rows))),
+                  ("_blobs/new.json", encode({"role": "system", "content": "new constraint"}))])
+    trace, = parse_upload(raw, "context.zip", workbench=True)
+    projected, snapshot = project_failure_trace(trace)
+    assert body in projected.messages[1].content
+    assert all(body not in message.content for message in projected.messages[2:])
+    changed = projected.messages[2].content
+    assert '"source_step":1' in changed and "new constraint" in changed and "missing_event" in changed
+    assert 2 in snapshot["deferred_steps"]
+    assert "/data/changed\nfalse" in projected.messages[3].content
+    assert '"source_step":1' in projected.messages[4].content
+    assert archived_event_packet(trace.model_dump(), 4)["event"]["data"]["messages"][0]["message"]["content"] == body
+
+
+def test_tool_evidence_removes_only_verified_wrapper_duplicates():
+    skill = "unique tool result " * 35
+    execution = {"exit_code": 1, "status": "error", "timed_out": False}
+    response = {
+        "type": "tool_result", "name": "lookup", "state": "provider_finished",
+        "output": [{"type": "text", "text": skill}],
+        "metadata": {"gdeclaw_skill_invocation_origin": {"markdown": skill, "version": "test"},
+                     "validation": {"warning": "important detail"}},
+    }
+    assert len(json.dumps(response, separators=(",", ":"))) > 950
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "tool"},
+        event("tool.started", 1, {"tool_call_id": "one", "tool_name": "lookup", "input": {"order": 42}}),
+        event("tool.completed", 2, {"tool_call_id": "one", "tool_name": "lookup", "state": "completed",
+                                    "execution": execution, "response": response}),
+    ]
+    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows)))]), "tool.zip", workbench=True)
+    trace.outcome = "succeeded"
+    evidence, _, stats = build_evidence(trace)
+    result = json.loads(evidence["tool_calls"]["T1"]["result"])
+    assert stats["efficiency_coverage"]["partial_payload"] == 0
+    assert result["output"][0]["text"] == skill and result["state"] == "provider_finished"
+    assert "name" not in result and result["metadata"]["gdeclaw_skill_invocation_origin"] == {"version": "test"}
+    assert result["metadata"]["validation"]["warning"] == "important detail"
+    assert archived_event_packet(trace.model_dump(), 2)["event"]["data"]["response"] == response
+
+    from tracelens.trajectories.adapters.gdeclaw import tool_evidence_result
+
+    distinct = {**execution, "status": "provider_failed"}
+    annotated = {**response, "metadata": {"shell_execution": execution, "error": distinct,
+                                         "gdeclaw_skill_invocation_origin": {"markdown": "unique metadata"}}}
+    compact = tool_evidence_result(annotated, execution=execution)
+    assert compact["metadata"] == {"error": distinct, "gdeclaw_skill_invocation_origin": {"markdown": "unique metadata"}}
+    assert tool_evidence_result(annotated, execution={**execution, "exit_code": True}) == annotated
+
+
 def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
     from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 
@@ -328,6 +414,103 @@ def test_playground_replays_the_selected_invocation_and_downloads_full_packets(t
     assert original.json()["messages"][0]["content"] == body
 
 
+@pytest.mark.parametrize("file_type", ["jsonl", "zip"])
+def test_playground_uses_the_captured_messages_before_and_after_compaction(tmp_path, monkeypatch, file_type):
+    developer = {"role": "developer", "content": "固定开发者指令"}
+    initial_system = {"role": "system", "content": [{"type": "text", "text": "压缩前指令"}]}
+    old_turn = {"role": "user", "content": "已被压缩的早期历史"}
+    summary = {"role": "user", "content": "实际带入第二次调用的会话摘要"}
+    tool_call = {"role": "assistant", "tool_calls": [{"type": "function", "id": "t1", "function": {
+        "name": "lookup", "arguments": '{"id":42}',
+    }}]}
+    tool_result = {"role": "tool", "tool_call_id": "t1", "content": "工具调用结果"}
+    records = [
+        {"type": "session.header", "seq": 0, "root_session_id": "compact-playground"},
+        event("model.call.started", 1, {
+            "messages": [developer, initial_system, old_turn], "messages_count": 3,
+            "system_instructions": "压缩前指令",
+        }, call="before"),
+        event("model.call.completed", 2, {"response": {"role": "assistant", "content": "压缩前输出"}}, call="before"),
+        event("context.compaction.completed", 3, {"summary": "压缩事件记录的摘要", "messages": [old_turn]}),
+        event("message.observed", 4, {"message": summary}),
+        event("model.call.started", 5, {
+            "request": {"model": "recorded", "system": "当前系统指令", "temperature": 0.3,
+                        "messages": [{"role": "user", "message_event_id": "event-4", "content": "采集时的预览"},
+                                     tool_call, tool_result]},
+            "messages": [old_turn], "messages_count": 4, "system_instructions": "过时的外围指令",
+            "toolset": [{"type": "function", "function": {"name": "old_tool"}}],
+            "model_config": {"parameters": {"max_tokens": 100}},
+        }, call="after"),
+        event("model.call.completed", 6, {"response": {"role": "assistant", "content": "压缩后输出"}}, call="after"),
+    ]
+    raw = b"\n".join(map(encode, records))
+    if file_type == "zip":
+        raw = packed([("events.jsonl", raw)])
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    trace_id, = client.post("/api/import", files={"files": (f"compaction.{file_type}", raw)}).json()["trace_ids"]
+    endpoint = f"/api/playground/traces/{trace_id}"
+    first = client.get(endpoint, params={"span_id": "gdeclaw-2"}).json()
+    assert first["parameters"]["messages"] == [developer, initial_system, old_turn]
+    assert first["original_output"]["message"]["content"] == "压缩前输出"
+    latest = client.get(endpoint).json()
+    assert latest["selected_span"] == "gdeclaw-6"
+    assert latest["capture"]["mode"] == "captured"
+    assert latest["original_output"]["message"]["content"] == "压缩后输出"
+    expected = {"messages": [{"role": "system", "content": "当前系统指令"}, summary, tool_call, tool_result],
+                "temperature": 0.3}
+    assert latest["parameters"] == expected
+    packet = client.get(endpoint + "/packet", params={"span_id": "gdeclaw-6", "direction": "request",
+                                                     "download": True}).json()
+    assert packet["system"] == "当前系统指令"
+
+    play = app.state.store.model_connections.add(name="Debug", model="playground-model",
+                                                 base_url="https://playground.example/v1", api_key="", purpose="playground")
+    sent = []
+
+    def provider(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr("tracelens.api.playground.httpx.AsyncClient",
+                        lambda **kwargs: original(transport=httpx.MockTransport(provider), **kwargs))
+    response = client.post("/api/playground/run", json={"model_connection_id": play, "parameters": latest["parameters"]})
+    assert response.status_code == 200, response.text
+    assert sent == [{**expected, "model": "playground-model", "stream": False, "max_tokens": 2048}]
+
+
+def test_playground_leaves_uncaptured_or_unresolved_messages_empty(tmp_path):
+    system = {"role": "system", "content": "已采集的系统消息"}
+    user = {"role": "user", "content": "另一条轨迹或调用的消息"}
+    records = [
+        {"type": "session.header", "seq": 0, "root_session_id": "partial-playground"},
+        event("message.observed", 1, {"message": user}),
+        event("message.observed", 2, {"message": user}, trace="other-run"),
+        event("model.call.started", 3, {"messages": [system], "messages_count": 2}, call="short"),
+        event("model.call.started", 4, {"messages": [
+            system, {"role": "user", "message_event_id": "event-2", "content": "旧预览"},
+        ]}, call="outside-scope"),
+        event("model.call.started", 5, {"messages": [system, {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": {"_trajectory_blob_ref": "missing.json"}},
+        ]}]}, call="missing-blob"),
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, records)))])
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    trace_id, = client.post("/api/import", files={"files": ("partial.zip", raw)}).json()["trace_ids"]
+    endpoint = f"/api/playground/traces/{trace_id}"
+    for call in ("gdeclaw-4", "gdeclaw-5", "gdeclaw-6"):
+        partial = client.get(endpoint, params={"span_id": call}).json()
+        assert partial["selected_span"] == call
+        assert partial["capture"]["mode"] == "partial"
+        assert partial["capture"]["request_packet"]
+        assert partial["parameters"] == {"messages": []}
+        packet = client.get(endpoint + "/packet", params={
+            "span_id": call, "direction": "request", "download": True,
+        }).json()
+        assert packet["messages"][0] == system
+
+
 def test_zip_is_shared_by_sessions_and_removed_only_after_last_trace(tmp_path):
     records = [
         {"type": "session.header", "seq": 0, "root_session_id": session}
@@ -377,7 +560,7 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v1"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v2"
     assert "input_snapshot" not in conclusion
     assert "订单已送达" not in client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
 

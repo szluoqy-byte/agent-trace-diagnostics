@@ -3,7 +3,7 @@
 import json
 
 from tracelens.trajectories.adapters.deepagent import decoded, obj, payload
-from tracelens.trajectories.adapters.gdeclaw import blob_count
+from tracelens.trajectories.adapters.gdeclaw import blob_count, tool_evidence_result
 from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.execution_view import execution_view
@@ -15,6 +15,7 @@ from .delivery import AGENT_KINDS, observed_delivery, tool_kind
 
 
 MAX_TOOL_CALLS = 32
+GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v2"
 
 
 def tool_attributes(call, *, otel):
@@ -76,13 +77,21 @@ def gdeclaw_tool_selection(calls, scopes):
 
 
 def tool_payload(call, reader):
-    fields = {"input", "arguments", "response", "output", "result"}
+    fields = {"input", "arguments", "response", "output", "result", "tool_name", "state"}
     try:
         captured = [reader.event(number, fields, follow_messages=False)[0] for number in call["records"]]
     except ArchiveBodyLimit:
         missing = {UNAVAILABLE: "size_limit"}
-        return missing if call["has_input"] else None, missing if call["has_output"] else None
-    return payload_field(captured, "input", "arguments"), payload_field(reversed(captured), "response", "output", "result")
+        output = missing if call["has_output"] else None
+        return missing if call["has_input"] else None, output, output
+    args = decoded(payload_field(captured, "input", "arguments"))
+    for record in reversed(captured):
+        value = payload_field((record,), "response", "output", "result")
+        if value is not None:
+            output = decoded(value)
+            data = obj(record.get("data"))
+            return args, output, tool_evidence_result(output, name=data.get("tool_name"), state=data.get("state"))
+    return args, None, None
 
 
 def build_from_calls(trace, view, reader=None):
@@ -134,14 +143,17 @@ def build_from_calls(trace, view, reader=None):
             coverage["missing_result"] += not call["has_output"]
             coverage["unexpanded_payload"] += 1
             continue
-        stored = tool_payload(call, reader) if reader is not None else (call["input"], call["output"])
-        args, output = map(decoded, stored)
+        if reader is not None:
+            args, output, result_evidence = tool_payload(call, reader)
+        else:
+            args, output = map(decoded, (call["input"], call["output"]))
+            result_evidence = tool_evidence_result(output) if trace.gdeclaw else output
         failed = tool_failed(call, attrs, output)
         arguments, input_partial = preview(payload(args), 650)
-        result, output_partial = preview(payload(output), 950)
+        result, output_partial = preview(payload(result_evidence), 950)
         if trace.gdeclaw:
             input_partial = input_partial or bool(blob_count(args))
-            output_partial = output_partial or bool(blob_count(output))
+            output_partial = output_partial or bool(blob_count(result_evidence))
         partial = input_partial or output_partial
         coverage["missing_arguments"] += arguments is None
         coverage["missing_result"] += result is None

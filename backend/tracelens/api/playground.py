@@ -12,6 +12,7 @@ from tracelens.trajectories.adapters.deepagent import content_text, decoded, mod
 from tracelens.trajectories.execution_view import execution_view
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
+from tracelens.trajectories.replay import system_already_recorded
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
 from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
@@ -117,9 +118,9 @@ def otel_request(call):
         return None
     messages = [item for message in inputs for item in otel_chat_message(message)]
     if SYSTEM in attrs:
-        system = {"role": "system", "content": _parts(decoded(attrs[SYSTEM]))}
-        if any(system[field] != messages[0].get(field) for field in system):
-            messages.insert(0, system)
+        instructions = _parts(decoded(attrs[SYSTEM]))
+        if instructions and not system_already_recorded(messages, instructions):
+            messages.insert(0, {"role": "system", "content": instructions})
     request = {"messages": messages}
     if isinstance(definitions := decoded(attrs.get("gen_ai.tool.definitions")), list):
         tools = []
@@ -191,7 +192,7 @@ def prepare_gdeclaw(trace, span_id):
         return None
     request, original, terminal, mode = gdeclaw_replay(trace["data"]["gdeclaw"], selected)
     parameters = captured_parameters(request)
-    unsupported = sorted(request.keys() - (parameters or {}).keys() - {"model", "stream"})
+    unsupported = sorted(request.keys() - (parameters or {}).keys() - {"messages", "model", "stream"})
     response = terminal.get("response", terminal.get("output"))
     from_stream = stream_response(terminal) if response is None else None
     response = from_stream if from_stream is not None else response

@@ -70,11 +70,11 @@ def template_body_matches(member, value):
 
 
 class BlobResolver:
-    def __init__(self, archive, event_path, *, bounded_view=False):
+    def __init__(self, archive=None, event_path="", *, bounded_view=False):
         self.archive = archive
         self.template = PurePosixPath(event_path).name == "events_template.jsonl"
         folder = PurePosixPath(event_path).parent / "_blobs"
-        files = [PurePosixPath(member.filename) for member in archive.infolist() if not member.is_dir()]
+        files = [PurePosixPath(member.filename) for member in archive.infolist() if not member.is_dir()] if archive else []
         if not any(path.is_relative_to(folder) for path in files):
             folder = PurePosixPath("_blobs")
         self.members = {path.relative_to(folder).as_posix(): path.as_posix() for path in files if path.is_relative_to(folder)}

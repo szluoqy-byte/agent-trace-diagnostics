@@ -47,6 +47,45 @@ def object_value(value):
     return value if isinstance(value, dict) else {}
 
 
+def tool_evidence_result(value, *, name=None, state=None, execution=None):
+    """Remove verified repeats from the evidence view of a tool response."""
+    if not isinstance(value, dict):
+        return value
+    result = value.copy()
+    if value.get("type") == "tool_result" and "output" in value:
+        for key, recorded in (("name", name), ("state", state)):
+            if isinstance(recorded, str) and result.get(key) == recorded:
+                result.pop(key)
+    original_metadata = object_value(value.get("metadata"))
+    metadata = original_metadata
+    origin = object_value(metadata.get("gdeclaw_skill_invocation_origin"))
+    markdown = origin.get("markdown")
+    output = value.get("output")
+    duplicate = isinstance(markdown, str) and bool(markdown) and (
+        output == markdown or isinstance(output, list) and any(
+            object_value(part).get("type") == "text" and object_value(part).get("text") == markdown
+            for part in output
+        )
+    )
+    if duplicate:
+        origin = {key: item for key, item in origin.items() if key != "markdown"}
+        metadata = metadata.copy()
+        if origin:
+            metadata["gdeclaw_skill_invocation_origin"] = origin
+        else:
+            metadata.pop("gdeclaw_skill_invocation_origin")
+    if isinstance(execution, dict) and execution and metadata.get("shell_execution") == execution and (
+        json.dumps(metadata["shell_execution"], sort_keys=True) == json.dumps(execution, sort_keys=True)
+    ):
+        metadata = {key: item for key, item in metadata.items() if key != "shell_execution"}
+    if metadata is not original_metadata:
+        if metadata:
+            result["metadata"] = metadata
+        else:
+            result.pop("metadata")
+    return result
+
+
 def is_gdeclaw(value):
     return isinstance(value, list) and any(
         isinstance(row, dict) and row.get("type") == HEADER and
