@@ -42,13 +42,13 @@ export interface OTelProvenance { trace_id: string; adapter_version: string; spa
 export interface GDEClawProvenance {
   session_id:string; record_count:number; warnings:string[]
   archive?:{event_path:string;file_count:number;blob_count:number;referenced_files:number;
-    resolved_refs:number;unresolved_refs:number;template_refs:number;events_inlined?:boolean}
+    resolved_refs:number;unresolved_refs:number;template_refs:number;events_inlined?:boolean;indexed?:boolean}
 }
 export interface Message { step: number; role: string; content: string; name: string; source_step: string; judgable?: boolean | null; compress_role?: string; source_refs?: OTelSource[] }
 export interface Trace { id: string; data: { title: string; task_description: string; messages: Message[]; annotation: Record<string, unknown>; source: string; kind: string; outcome: string; otel?: OTelProvenance | null; gdeclaw?: GDEClawProvenance | null; input_format?: 'deepagent' | 'otel_genai' | 'gdeclaw' | null; deepagent?: {trace_id: string; span_count: number} | null; agent_identity?: {name:string; span_id:string; field:string} | null } }
 export interface ViewMatch { step: number; tier: string; start: number; end: number }
 export type CompressionViews = Record<string, Record<string, string>>
-export interface Evidence { span_id?: string; step?: number | null; source_id?: string | null; quote: string; start?: number; end?: number; matched?: boolean; original_matched?: boolean; source_kind?: 'original' | 'compressed' | 'task' | 'runtime' | 'framework' | 'unlocated'; view_matches?: ViewMatch[]; view_scope?: string }
+export interface Evidence { span_id?: string; step?: number | null; source_id?: string | null; quote: string; start?: number; end?: number; field_path?:string; matched?: boolean; original_matched?: boolean; source_kind?: 'original' | 'compressed' | 'task' | 'runtime' | 'framework' | 'unlocated'; view_matches?: ViewMatch[]; view_scope?: string }
 export interface Trigger { id: string; step: number; category: string; taxonomy_tag: string; attribution: string; description: string; confidence: string; commitment: Evidence; reference: Evidence }
 export interface Instance { id: string; instance_id: number; trigger_ids: string[]; object: string; origin_step: number; qualified_origin_step?: number | null; last_trigger_step: number; origin_relocated?: boolean; fix_status?: string; terminal_connection?: string; error_state: string; terminal_relevant: boolean; explanation: string; lifecycle_evidence: Evidence[]; attribution?: string; parse_failed?: boolean }
 export interface Attribution { critical_instance_id: string | null; critical_step: number | null; category: string; summary: string; reasoning: string; fix_suggestions: string[]; confidence: string; source?: string }
@@ -59,7 +59,7 @@ type QualityStatus = 'completed' | 'partial' | 'insufficient' | 'not_applicable'
 export type RecoveryVerdict = 'appropriate' | 'needs_improvement' | 'insufficient' | 'not_assessed'
 export interface EfficiencyCoverage {
   delivery:'available' | 'missing' | 'partial'
-  complete_calls:number; missing_arguments:number; missing_result:number; partial_payload:number; outside_budget:number
+  complete_calls:number; missing_arguments:number; missing_result:number; partial_payload:number; outside_budget:number; unexpanded_payload?:number
 }
 export interface QualityDelivery {reason:string; evidence:QualityEvidence|null}
 export interface ProcessQuality {

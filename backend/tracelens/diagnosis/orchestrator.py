@@ -11,6 +11,7 @@ from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .caching import run_cached_engine
+from .gdeclaw_input import project_failure_trace
 from .synthesis import synthesize
 
 
@@ -42,12 +43,17 @@ def compare_results(trace, runs):
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
         return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
+    snapshot = None
+    if trace.gdeclaw and trace.gdeclaw.archive:
+        trace, snapshot = await asyncio.to_thread(project_failure_trace, trace)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:
         name = names[0]
-        return await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
-    return await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
+        report = await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
+    else:
+        report = await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
+    return {**report, "input_snapshot": snapshot} if snapshot else report
 
 
 async def _run_engine(name, run, trace, settings, progress, fresh_cache):

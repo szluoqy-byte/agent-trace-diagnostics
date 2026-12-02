@@ -102,11 +102,11 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 工作台支持 **DeepAgent 轨迹 JSON**、**OTel GenAI 的 OTLP JSON / JSONL** 和 **GDEClaw 完整 ZIP / 会话事件 JSONL**，可在新建任务或轨迹库中混合上传。适配层保留原始 span 或事件，并生成统一的调用展示数据、诊断消息和证据映射。TrajDebug 在后台消费通过统一格式校验的消息序列。标准 JSON / JSONL 用于离线评测和回归，历史轨迹可继续查看和复用。OTel 的具体采集要求见 [OTel GenAI 接入说明](docs/otel-genai.md)。
 
-GDEClaw 优先使用完整 ZIP。事件 JSONL 可以放在 ZIP 根目录，也可以放在外层会话目录（如 `0000/events.jsonl`）。解析器优先从事件文件同目录的 `_blobs/` 查找正文，未提供该目录的文件时使用 ZIP 根目录的 `_blobs/`。事件文件以带 `root_session_id` 的 `session.header` 开始，适配器按 `seq` 生成诊断步骤，并将匹配的 JSON 或 Gzip JSON blob 加入对应证据。按文件名定位，带有截断标记的引用需能唯一匹配，`events_template.jsonl` 的脱敏模板还支持已知类型别名。导入时将可核验的正文回填到每个引用位置，包括重复引用和已关联的嵌套文本。诊断步骤和调用的完整报文使用同一份解析结果。无法还原的位置有缺失标记，原始引用和无对应位置的文件保存在原始 ZIP 中。旧版 ZIP 轨迹可重新导入获取新的诊断输入，已生成报告的证据保持对应原输入。
+GDEClaw 优先使用完整 ZIP。事件 JSONL 可以放在 ZIP 根目录，也可以放在外层会话目录（如 `0000/events.jsonl`）。解析器优先从事件文件同目录的 `_blobs/` 查找正文，未提供该目录的文件时使用 ZIP 根目录的 `_blobs/`。事件文件以带 `root_session_id` 的 `session.header` 开始，适配器按 `seq` 建立诊断步骤和调用索引，并记录 JSON 或 Gzip JSON blob 的来源。按文件名定位，带有截断标记的引用需能唯一匹配，`events_template.jsonl` 的脱敏模板还支持已知类型别名。每个 ZIP 按内容标识保存一次。导入时保存索引及任务目标，诊断运行和报文查看按需解析正文。诊断输入保留原步骤编号并去重重复内容，历史报告保留生成时的输入和证据位置。无法还原的位置有缺失标记，原始引用和无对应位置的文件可在 ZIP 中核验。
 
-仍可导入单独的 GDEClaw JSONL。它保留上传的记录及引用，随包文件需要通过 ZIP 提供。单个 ZIP 的解压总量上限为 40 MiB。每批 GDEClaw ZIP 的原始归档和展开结果合计默认最多 1 GiB，可通过 `TRACELENS_GDECLAW_IMPORT_MAX_MIB` 配置。分析前需补齐独立的业务结果。
+仍可导入单独的 GDEClaw JSONL。它保留上传的记录及引用，随包文件需要通过 ZIP 提供。单个 ZIP 的解压总量上限为 40 MiB。每批 GDEClaw ZIP 的原始归档、事件数据和索引合计默认最多 1 GiB，可通过 `TRACELENS_GDECLAW_IMPORT_MAX_MIB` 配置。分析前需补齐独立的业务结果。
 
-已保存 ZIP 的轨迹可在「调用列表」或「诊断步骤」打开「展开归档报文」。该视图按事件展开可关联的 blob 和同一会话中的原始消息引用，包含工具定义、模型配置等调用摘要之外的字段。原始事件与 ZIP 下载保留采集时的数据，用于核对引用和未采集内容。
+已保存 ZIP 的轨迹可在「调用列表」或「诊断步骤」打开「查看完整报文」。该视图按事件展开可关联的 blob 和同一会话中的原始消息引用，包含工具定义、模型配置等调用摘要之外的字段。原始事件与 ZIP 下载保留采集时的数据。GDEClaw 的模型调用可以带入 Playground，按调用还原已采集的消息、工具定义和配置，并预览、下载原始请求和响应。按采集字段重建或无法直接带入的内容会单独标识。
 
 两种 span 来源共用「调用时序」「调用列表」「诊断步骤」。有有效起止时间时默认打开时序，父调用在子调用前展示，同层按开始时间排序。列表与时序共用调用编号，输入和输出在同一调用详情内。诊断编号沿用算法消息顺序，支持从证据跳到原文和对应调用。缺少 span 的历史记录直接展示诊断步骤。
 
@@ -124,7 +124,7 @@ GDEClaw 优先使用完整 ZIP。事件 JSONL 可以放在 ZIP 根目录，也�
 | DIAG_TIMEOUT | 模型请求超时秒数 | 120 |
 | DIAG_MAX_RETRIES | SDK 瞬时请求重试 | 2 |
 | TRACELENS_DATA_DIR | 数据与运行产物 | 未设置时为 ./data，所附配置文件使用 ./data/production |
-| TRACELENS_GDECLAW_IMPORT_MAX_MIB | 每批 GDEClaw ZIP 归档和展开结果的总容量（MiB），修改后重启服务 | 1024 |
+| TRACELENS_GDECLAW_IMPORT_MAX_MIB | 每批 GDEClaw ZIP 归档、事件数据和索引的总容量（MiB），修改后重启服务 | 1024 |
 | TRACELENS_ENABLE_VALIDATION_DATA | 启用评测数据导入接口，仅用于独立验证工作区 | false |
 
 上游自身的解析重试和回退保持原样。实际 HTTP 请求数、服务端输入/输出 token 和缓存命中分别记录。

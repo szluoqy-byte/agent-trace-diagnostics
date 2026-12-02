@@ -27,7 +27,7 @@ MODEL_FIELDS = ("base_url", "model", "prompt_language", "api_key", "headers", "r
 
 def cache_path(engine, trace, settings):
     _, version, profile = ENGINE_IDENTITIES[engine]
-    evidence = trace.model_dump(mode="json", exclude={"annotation"})
+    evidence = trace.model_dump(mode="json", exclude={"annotation": True, "gdeclaw": {"archive": {"content_base64"}}})
     model = {key: getattr(settings, key) for key in MODEL_FIELDS}
     # Connection settings contribute only to the hash. Cache files store reports.
     key = json.dumps([CACHE_VERSION, engine, version, profile(settings.prompt_language), evidence, model],

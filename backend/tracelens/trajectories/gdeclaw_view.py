@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 import json
 import math
 
-from .adapters.gdeclaw import archive_messages, event_failed, object_value, ordered_records
+from .adapters.deepagent import payload
+from .adapters.gdeclaw import event_failed, object_value, ordered_records
 from .adapters.gdeclaw_blobs import BlobResolver, open_archive
-from .models import GDEClawArchive
+from .gdeclaw_reader import read_gdeclaw
 from .sources import span_display_layout
 
 
@@ -91,6 +92,8 @@ def parent_id_for(key, events, invocations, trace_nodes, position):
 
 def build_gdeclaw_view(data, *, hydrate=True):
     if hydrate and (archive := data["gdeclaw"].get("archive")):
+        if archive.get("indexed"):
+            return grouped_calls(data)
         if archive.get("events_inlined"):
             events = {int(message["source_step"].removeprefix("gdeclaw:")): json.loads(message["content"])
                       for message in data["messages"]}
@@ -101,19 +104,14 @@ def build_gdeclaw_view(data, *, hydrate=True):
 
 
 def archived_event_packet(data, step):
-    """Show the inlined packet, preserving the saved input of older reports."""
+    """Resolve one displayed packet against its original archive."""
     source = data.get("gdeclaw")
     if not source or not (archive := source.get("archive")) or not 0 <= step < len(data["messages"]):
         return None
-    if archive.get("events_inlined"):
-        content = data["messages"][step]["content"]
-    else:
-        provenance = GDEClawArchive.model_validate(archive)
-        with open_archive(b64decode(provenance.content_base64)) as bundle:
-            resolver = BlobResolver(bundle, provenance.event_path)
-            messages, _, _ = archive_messages(ordered_records(source["records"]), resolver, provenance, [])
-        content = messages[step].content
-    return {"step": step, "event": json.loads(content)}
+    number = int(data["messages"][step]["source_step"].removeprefix("gdeclaw:"))
+    with read_gdeclaw(source) as reader:
+        event, _ = reader.event(number)
+    return {"step": step, "event": payload({key: value for key, value in event.items() if key not in {"chat_id", "user_id"}})}
 
 
 def grouped_calls(data, *, inlined_events=None, resolver=None):
@@ -148,7 +146,7 @@ def grouped_calls(data, *, inlined_events=None, resolver=None):
         kind, _, _ = key
         first, last = (order_by_record[numbers[0]], order_by_record[numbers[-1]])
         if inlined_events is not None:
-            captured = [inlined_events[number] for number in numbers]
+            captured = [inlined_events.get(number, event) for number, event in indexed]
         elif resolver:
             captured = [resolver.expand(event)[0] for event in events]
         else:
@@ -180,9 +178,19 @@ def grouped_calls(data, *, inlined_events=None, resolver=None):
             "status_code": "error" if any(event_failed(row) for row in events) else text_id(status),
             "finish_reason": text_id(finish), "input": payload_field(captured, "input", "messages"),
             "output": output, "raw": {"records": list(events)},
+            "records": list(numbers),
+            "has_input": any(row.get("_has_input") for row in events)
+            or payload_field(events, "input", "messages") is not None,
+            "has_output": any(row.get("_has_output") for row in events)
+            or payload_field(events, "response", "output", "message", "summary") is not None,
             "start_order": order_by_record[start_record[0]] if start_record else None,
             "end_order": order_by_record[end_record[0]] if end_record else None,
         }
+        if kind == "LLM":
+            calls_by_id[span_id]["has_request"] = any(
+                row.get("_has_request") or any(key in object_value(row.get("data")) for key in ("messages", "input", "request"))
+                for row in events if row["type"] == "model.call.started"
+            )
         if (inlined_events is not None or resolver) and kind == "AGENT":
             completion = next((event for event in reversed(captured) if event["type"] == "trace.completed"), None)
             if completion and completion not in events:

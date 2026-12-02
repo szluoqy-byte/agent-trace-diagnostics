@@ -28,7 +28,7 @@ class DeepAgentProvenance(Contract):
 
 
 class GDEClawArchive(Contract):
-    content_base64: str
+    content_base64: str | None = None
     sha256: str
     event_path: str
     file_count: int
@@ -40,6 +40,7 @@ class GDEClawArchive(Contract):
     unresolved_refs: int = 0
     template_refs: int = 0
     events_inlined: bool = False
+    indexed: bool = False
 
 
 class GDEClawProvenance(Contract):
@@ -58,6 +59,7 @@ class Message(Contract):
     judgable: bool | None = None
     compress_role: Literal["compress", "preserve", "default"] = "default"
     source_refs: list[OTelSource] = Field(default_factory=list)
+    evidence_fields: list[dict] = Field(default_factory=list, exclude=True)
 
 
 class RuntimeInput(Contract):
@@ -122,8 +124,12 @@ class Trajectory(Contract):
         if fingerprint and self.gdeclaw is not None:
             if self.gdeclaw.archive is None:
                 excluded_fields["gdeclaw"] = {"archive"}
+            elif self.gdeclaw.archive.indexed:
+                excluded_fields["gdeclaw"] = {"archive": {"content_base64"}}
             elif not self.gdeclaw.archive.events_inlined:
-                excluded_fields["gdeclaw"] = {"archive": {"events_inlined"}}
+                excluded_fields["gdeclaw"] = {"archive": {"events_inlined", "indexed"}}
+            else:
+                excluded_fields["gdeclaw"] = {"archive": {"indexed"}}
         message_fields = {}
         for i, message in enumerate(self.messages):
             fields = {"source_refs"}

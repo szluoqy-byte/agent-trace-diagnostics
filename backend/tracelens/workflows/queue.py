@@ -103,7 +103,11 @@ class JobQueue:
             self.store.update(job["id"], stage=stage, progress=value, result=partial)
         execution = self.settings
         try:
-            trace = Trajectory.model_validate(self.store.trace(job["trace_id"])["data"])
+            saved = self.store.trace(job["trace_id"])
+            archive = (saved["data"].get("gdeclaw") or {}).get("archive")
+            if archive and archive.get("indexed"):
+                saved = self.store.trace(job["trace_id"], with_archive=True)
+            trace = Trajectory.model_validate(saved["data"])
             if job["mode"] == "demo":
                 if not self.settings.enable_validation_data:
                     raise ValueError("该历史诊断不可执行")

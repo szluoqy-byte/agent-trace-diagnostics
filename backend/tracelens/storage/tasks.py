@@ -1,5 +1,6 @@
 """Persistent task scopes and analysis rounds; diagnosis artifacts stay in jobs."""
 import json
+from base64 import b64decode
 import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
@@ -320,15 +321,38 @@ class TaskStore:
     def save_preview(self, data):
         from tracelens.storage.sqlite import now
         token = uuid.uuid4().hex
+        archives = {}
+        files = []
+        for file in data:
+            traces = []
+            for trace in file["traces"]:
+                source = trace.get("gdeclaw")
+                archive = source.get("archive") if source else None
+                if archive and archive.get("indexed") and archive.get("content_base64"):
+                    archives[archive["sha256"]] = archive["content_base64"]
+                    trace = {**trace, "gdeclaw": {**source, "archive": {**archive, "content_base64": None}}}
+                traces.append(trace)
+            files.append({**file, "traces": traces})
         with self.connect() as db:
             db.execute("DELETE FROM import_previews WHERE julianday(created_at)<julianday('now','-1 day')")
-            db.execute('INSERT INTO import_previews VALUES (?,?,?)', (token, json.dumps(data, ensure_ascii=False), now()))
+            db.execute('INSERT INTO import_previews VALUES (?,?,?)',
+                       (token, json.dumps({"files": files, "archives": archives}, ensure_ascii=False), now()))
         return token
 
     def preview(self, token):
         with self.connect() as db:
             row = db.execute("SELECT data FROM import_previews WHERE id=? AND julianday(created_at)>=julianday('now','-1 day')", (token,)).fetchone()
-            return json.loads(row['data']) if row else None
+            if not row:
+                return None
+            saved = json.loads(row['data'])
+            if isinstance(saved, list):
+                return saved
+            for file in saved["files"]:
+                for trace in file["traces"]:
+                    archive = (trace.get("gdeclaw") or {}).get("archive")
+                    if archive and archive.get("indexed"):
+                        archive["content_base64"] = saved["archives"].get(archive["sha256"])
+            return saved["files"]
 
     @staticmethod
     def _insert_trace(db, trace):
@@ -340,8 +364,16 @@ class TaskStore:
             if len(existing) == 1:
                 # Reuse a trace whose missing outcome was filled in the library.
                 digest = existing.pop()
+        trace_id = uuid.uuid4().hex
+        archive = trace.gdeclaw.archive if trace.gdeclaw else None
+        exclude = {"gdeclaw": {"archive": {"content_base64"}}} if archive and archive.indexed else None
         inserted = db.execute('INSERT OR IGNORE INTO traces VALUES (?,?,?,?,?)',
-                              (uuid.uuid4().hex, digest, trace.title, trace.model_dump_json(), now()))
+                              (trace_id, digest, trace.title, trace.model_dump_json(exclude=exclude), now()))
+        if inserted.rowcount and archive and archive.indexed:
+            if archive.content_base64:
+                db.execute('INSERT OR IGNORE INTO gdeclaw_archives VALUES (?,?)',
+                           (archive.sha256, b64decode(archive.content_base64)))
+            db.execute('INSERT INTO gdeclaw_trace_archives VALUES (?,?)', (trace_id, archive.sha256))
         if not inserted.rowcount and trace.deepagent is not None:
             db.execute("""UPDATE traces SET data=json_set(data,'$.deepagent',json(?),'$.agent_identity',json(?))
                        WHERE hash=? AND json_extract(data,'$.deepagent') IS NULL""",

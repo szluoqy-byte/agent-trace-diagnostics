@@ -69,6 +69,9 @@ def event_failed(record):
         or execution.get("timed_out") is True
         or (type(execution.get("exit_code")) is int and execution["exit_code"] != 0)
         or bool(data.get("error"))
+        or object_value(data.get("response")).get("success") is False
+        or object_value(data.get("response")).get("isError") is True
+        or bool(object_value(data.get("response")).get("error"))
     )
 
 
@@ -89,7 +92,7 @@ def blob_count(value):
     return 0
 
 
-def event_message(record, record_number, step):
+def event_message(record, record_number, step, *, content=None):
     kind = record["type"]
     data = object_value(record.get("data"))
     observed = object_value(data.get("message")) if kind == "message.observed" else {}
@@ -99,8 +102,11 @@ def event_message(record, record_number, step):
     if role not in ("system", "user", "assistant", "tool"):
         role = "assistant" if kind in {"tool.queued", "model.call.completed"} else "tool"
     # Chat/user identifiers are retained in the source export.
-    data_for_diagnosis = {key: value for key, value in record.items() if key not in {"chat_id", "user_id"}}
-    content = json.dumps(payload(data_for_diagnosis), ensure_ascii=False, indent=2)
+    if content is None:
+        data_for_diagnosis = {key: value for key, value in record.items()
+                              if key not in {"chat_id", "user_id", "_source_range", "_has_input", "_has_output",
+                                             "_has_request", "_content_refs"}}
+        content = json.dumps(payload(data_for_diagnosis), ensure_ascii=False, indent=2)
     operation = data.get("tool_name") or data.get("model") or kind
     return Message(step=step, role=role, content=content, name=str(operation),
                    source_step=f"gdeclaw:{record_number}",
@@ -187,7 +193,7 @@ def archive_messages(ordered, resolver, archive, warnings, *, budget=None):
                                                       "analysis_bytes": total_bytes, "events_inlined": True})
 
 
-def convert_session(records, filename, *, multiple, archive=None, resolver=None, budget=None):
+def convert_session(records, filename, *, multiple, archive=None, resolver=None, budget=None, goal_lookup=None):
     header = records[0]
     session = header.get("root_session_id")
     if not isinstance(session, str) or not session.strip():
@@ -200,11 +206,20 @@ def convert_session(records, filename, *, multiple, archive=None, resolver=None,
     warnings = []
     if any(b["seq"] > a["seq"] + 1 for (_, a), (_, b) in zip(ordered, ordered[1:])):
         warnings.append("原始序号存在间隔，已保留文件提供的全部记录。")
-    if archive:
+    if archive and not archive.indexed:
         messages, goal, archive = archive_messages(ordered, resolver, archive, warnings, budget=budget)
     else:
         messages = [event_message(record, index, step) for step, (index, record) in enumerate(ordered)]
-        goal = task_goal(records)
+        goal = next((goal for _, event in ordered if (goal := goal_lookup(event))), "") if goal_lookup else task_goal(records)
+        if archive:
+            refs = [ref for event in records for ref in event.get("_content_refs", [])]
+            members = {ref["member"] for ref in refs if ref["member"]}
+            index_bytes = sum(len(message.content.encode()) for message in messages) + len(
+                json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode()
+            )
+            budget.consume(index_bytes)
+            archive = archive.model_copy(update={"analysis_bytes": index_bytes, "referenced_files": len(members),
+                                                 "unresolved_refs": sum(ref["member"] is None for ref in refs)})
     if not archive and (refs := sum(blob_count(record) for record in records)):
         warnings.append(f"发现 {refs} 处外部正文引用，已保留引用标识。当前文件未内嵌这些正文。")
     agent = header.get("root_agent_id")
@@ -223,7 +238,7 @@ def convert_session(records, filename, *, multiple, archive=None, resolver=None,
     )
 
 
-def convert_gdeclaw(records, filename, *, archive=None, resolver=None, budget=None):
+def convert_gdeclaw(records, filename, *, archive=None, resolver=None, budget=None, goal_lookup=None):
     sessions = []
     for number, record in enumerate(records, 1):
         if (not isinstance(record, dict) or not isinstance(record.get("type"), str) or not record["type"].strip()
@@ -235,6 +250,6 @@ def convert_gdeclaw(records, filename, *, archive=None, resolver=None, budget=No
             raise ValueError("GDEClaw 文件须以 session.header 开始")
         sessions[-1].append(record)
     converted = (convert_session(session, filename, multiple=len(sessions) > 1,
-                                 archive=archive, resolver=resolver, budget=budget)
+                                 archive=archive, resolver=resolver, budget=budget, goal_lookup=goal_lookup)
                  for session in sessions)
     return converted if archive else list(converted)

@@ -10,6 +10,7 @@ import httpx
 from openai import APIError, APIStatusError, AsyncOpenAI
 from pydantic import ConfigDict, Field
 
+from tracelens.diagnosis.gdeclaw_input import analysis_messages
 from tracelens.diagnosis.review_policy import AGREEMENT_STATES
 from tracelens.diagnosis.synthesis import review_target
 from tracelens.model_runtime.request_log import complete_chat
@@ -84,7 +85,7 @@ def collect_case(data, report, review):
     comparison = report.get('comparison')
     if comparison and comparison.get('state') not in AGREEMENT_STATES and decision not in {'confirmed', 'modified'}:
         return 'pending_review', None
-    messages = data['messages']
+    messages = analysis_messages(data, report)
     conclusion = (review if decision in {'confirmed', 'modified'} else
                   review_target(report, step_count=len(messages), outcome=data['outcome'])[0])
     step = conclusion.get('critical_step')

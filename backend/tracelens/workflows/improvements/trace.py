@@ -2,6 +2,7 @@
 
 from time import monotonic
 
+from tracelens.diagnosis.gdeclaw_input import analysis_messages
 from tracelens.diagnosis.review_policy import UNSETTLED_STATES
 from tracelens.diagnosis.synthesis import review_target
 from tracelens.model_runtime.errors import ModelError
@@ -48,7 +49,7 @@ def trace_feedback_context(store, job):
     if decision == 'rejected':
         raise ValueError('诊断结论已驳回，请重新诊断或复核关键步骤后再生成建议。')
     comparison = report.get('comparison') or {}
-    messages = trace['messages']
+    messages = analysis_messages(trace, report)
     if decision in {'confirmed', 'modified'}:
         conclusion, basis = review['data'], 'review'
     else:

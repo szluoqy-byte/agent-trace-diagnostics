@@ -8,6 +8,7 @@ from pydantic import Field
 
 from tracelens.contracts import Contract, Review
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
+from tracelens.diagnosis.gdeclaw_input import trace_for_report
 from tracelens.diagnosis.review_policy import active_reviews, job_review_status, valid_review_step
 from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
@@ -28,6 +29,14 @@ class FeedbackRegeneration(Contract):
     feedback_id: str = Field(min_length=1, max_length=64)
 
 
+def public_report(report):
+    if not report or "input_snapshot" not in report:
+        return report
+    snapshot = report["input_snapshot"]
+    return {**{key: value for key, value in report.items() if key != "input_snapshot"},
+            "input_projection": {key: value for key, value in snapshot.items() if key != "messages"}}
+
+
 def job_detail(store, settings, job_id: str):
     current = require_job(store, job_id)
     eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
@@ -41,7 +50,7 @@ def job_detail(store, settings, job_id: str):
     if result and result.get('comparison'):
         trace = require_trace(store, current['trace_id'])['data']
         result = project_synthesis(result, step_count=len(trace['messages']), outcome=trace['outcome'])
-    return {**current, 'result': result, 'reviews': reviews, 'review_status': job_review_status(current, reviews),
+    return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': job_review_status(current, reviews),
             'feedback': store.latest_feedback(job_id),
             'feedback_eligible': eligible and not read_only, 'feedback_unavailable_reason': '历史分析记录只读' if read_only else reason,
             'read_only': read_only}
@@ -70,7 +79,10 @@ def attach_diagnosis_routes(app, store, settings):
         selected = context['selected']
         if job_id and not selected:
             raise HTTPException(404, '此分析记录已清理或不属于当前轨迹。')
-        return {**context, 'trace': trace_with_source_summary(require_trace(store, trace_id)),
+        trace = require_trace(store, trace_id)
+        if selected:
+            trace = trace_for_report(trace, require_job(store, selected['job_id']).get("result"))
+        return {**context, 'trace': trace_with_source_summary(trace),
                 'job': job(selected['job_id']) if selected else None}
 
     @app.post('/api/jobs/{job_id}/feedback')
@@ -220,11 +232,12 @@ def attach_diagnosis_routes(app, store, settings):
         if job["status"] != "completed":
             raise HTTPException(409, "请等待诊断完成后导出")
         trace = require_trace(store, job["trace_id"])
+        trace = trace_for_report(trace, job["result"])
         review_history = store.reviews(job_id, include_history=True)
         reviews = active_reviews(review_history)
         feedback = store.latest_feedback(job_id)
-        job = {**job, "result": project_synthesis(job["result"], step_count=len(trace["data"]["messages"]),
-                                                  outcome=trace["data"]["outcome"])}
+        job = {**job, "result": public_report(project_synthesis(job["result"], step_count=len(trace["data"]["messages"]),
+                                                                outcome=trace["data"]["outcome"]))}
         payload = {"trace": trace_with_source_summary(trace, include_gdeclaw=True), "job": {**job, "review_status": job_review_status(job, reviews)}, "reviews": reviews,
                    "feedback": feedback, "feedback_history": store.feedback_history(job_id)}
         headers = {"Content-Disposition": f'attachment; filename="tianluo-diagnosis-{job_id[:8]}.{format}"'}

@@ -82,7 +82,8 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
 
 it('shows inlined GDEClaw content in diagnosis steps and complete call packets', async () => {
   const packet = {event:{data:{toolset:[{name:'lookup_order'}],model_config:{temperature:0.1}}}}
-  vi.mocked(api).mockImplementation(path=>Promise.resolve(path.includes('/gdeclaw/events/') ? packet : source))
+  vi.mocked(api).mockImplementation(path=>Promise.resolve(path.includes('/gdeclaw/events/')
+    ? {body:JSON.stringify(packet.event),next_offset:null} : source))
   const content = JSON.stringify(packet.event)
   const data:Trace['data'] = {...trace.data,deepagent:undefined,input_format:'gdeclaw',
     messages:[{...trace.data.messages[0],content}],gdeclaw:{session_id:'session',
@@ -100,5 +101,5 @@ it('shows inlined GDEClaw content in diagnosis steps and complete call packets',
   expect(rendered.textContent).toContain('lookup_order')
   expect(rendered.textContent).toContain('model_config')
   expect(screen.queryByText('原始事件')).toBeNull()
-  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0')
+  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0?offset=0')
 })

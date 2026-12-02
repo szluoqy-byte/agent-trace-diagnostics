@@ -17,6 +17,7 @@ from tracelens.workflows.improvements.feedback import feedback_availability
 from tracelens.evaluation.samples import load_official_samples
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.diagnosis.modes import DEFAULT_MODE, DiagnosisMode
+from tracelens.diagnosis.gdeclaw_input import trace_for_report
 
 
 class TaskCreate(Contract):
@@ -340,7 +341,10 @@ def attach_task_routes(app, store, settings, job_view):
         index = ids.index(trace_id) if trace_id in ids else -1
         previous = next((r['id'] for r in reversed(filtered) if r['position']<row['position']),None)
         following = next((r['id'] for r in filtered if r['position']>row['position']),None)
-        return {'trace':trace_with_source_summary(store.trace(trace_id)), 'job':job_view(row['job_id']) if row.get('job_id') else None,
+        trace = store.trace(trace_id)
+        if row.get('job_id'):
+            trace = trace_for_report(trace, store.job(row['job_id']).get('result'))
+        return {'trace':trace_with_source_summary(trace), 'job':job_view(row['job_id']) if row.get('job_id') else None,
                 'attempts':store.item_attempts(run_id,trace_id) if run else [], 'read_only':read_only,
                 'navigation':{'index':index,'total':len(ids),'previous_id':previous,'next_id':following}}
 
@@ -423,7 +427,10 @@ def attach_task_routes(app, store, settings, job_view):
         for row in rows:
             if trace_id is not None and row['id'] not in trace_id:
                 continue
-            items.append({'trace':trace_with_source_summary(store.trace(row['id']), include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
+            trace = store.trace(row['id'])
+            if row['job_id']:
+                trace = trace_for_report(trace, store.job(row['job_id']).get('result'))
+            items.append({'trace':trace_with_source_summary(trace, include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
                           'attempts':[{'job':job_view(a['id']),'feedback_history':store.feedback_history(a['id'])} for a in store.item_attempts(run_id,row['id'])]})
         payload = {'schema_version':1,'task':require_task(task_id),'analysis':run,'trajectories':items}
         return Response(json.dumps(payload,ensure_ascii=False,indent=2), media_type='application/json',

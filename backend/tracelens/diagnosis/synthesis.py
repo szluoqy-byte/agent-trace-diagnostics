@@ -14,6 +14,7 @@ from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .review_policy import AGREEMENT_STATES
+from .evidence import evidence_field
 
 SUPPORT_LABELS = {"high": "高", "medium": "中", "low": "低"}
 SUPPORT_ALIASES = {**{label: key for key, label in SUPPORT_LABELS.items()}, "insufficient": "low", "证据不足": "low"}
@@ -195,7 +196,8 @@ def collect_candidates(trace, reports, evidence_by_engine):
         ref_id = f"E{len(evidence) + 1}"
         evidence[ref_id] = {"engine": engine, "step": step, "quote": quote, "role": role,
                             "start": offset, "end": offset + len(quote),
-                            "matched": True, "original_matched": True, "source_kind": "original"}
+                            "matched": True, "original_matched": True, "source_kind": "original",
+                            **evidence_field(trace.messages[step], offset, offset + len(quote))}
         return ref_id
 
     for engine, report in reports.items():

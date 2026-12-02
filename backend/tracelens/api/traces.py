@@ -8,7 +8,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import AwareDatetime, Field, ValidationError
 
 from tracelens.contracts import Contract
@@ -18,13 +18,14 @@ from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
 from tracelens.trajectories.execution_view import execution_view
 from tracelens.trajectories.gdeclaw_view import archived_event_packet
+from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
 from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.trajectories.models import trajectory_format
 
-from .records import require_trace, write_or_conflict
+from .records import json_packet, require_trace, write_or_conflict
 
 
 class TraceOutcome(Contract):
@@ -69,6 +70,7 @@ def attach_trace_routes(app, store, settings):
             for call in view["calls"]:
                 call.pop("raw", None)
                 call.pop("resolved_completion", None)
+                call.pop("records", None)
         return view
 
     @app.get('/api/trace-library')
@@ -130,24 +132,27 @@ def attach_trace_routes(app, store, settings):
 
     @app.get("/api/traces/{trace_id}/gdeclaw")
     def gdeclaw_source(trace_id: str, archive: bool = False):
-        data = require_trace(store, trace_id)["data"]
+        data = require_trace(store, trace_id, with_archive=True)["data"]
         if not (source := data.get("gdeclaw")):
             raise HTTPException(404, "该轨迹没有 GDEClaw 原始记录")
         if archive:
             packaged = source.get("archive")
-            if not packaged:
+            if not packaged or not packaged.get("content_base64"):
                 raise HTTPException(404, "该轨迹没有原始 GDEClaw ZIP")
             return Response(b64decode(packaged["content_base64"]), media_type="application/zip",
                             headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.zip"'})
-        jsonl = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in source["records"])
-        return Response(jsonl, media_type="application/x-ndjson; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.jsonl"'})
+        def events():
+            with read_gdeclaw(source) as reader:
+                for number in range(1, len(reader.records) + 1):
+                    yield json.dumps(reader.raw(number), ensure_ascii=False) + "\n"
+        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.jsonl"'})
 
     @app.get("/api/traces/{trace_id}/gdeclaw/blob")
     def gdeclaw_blob(trace_id: str, member: str = Query(min_length=1, max_length=4096)):
-        data = require_trace(store, trace_id)["data"]
+        data = require_trace(store, trace_id, with_archive=True)["data"]
         packaged = (data.get("gdeclaw") or {}).get("archive")
-        if not packaged:
+        if not packaged or not packaged.get("content_base64"):
             raise HTTPException(404, "该轨迹没有原始 GDEClaw ZIP")
         with open_archive(b64decode(packaged["content_base64"])) as bundle:
             try:
@@ -162,14 +167,16 @@ def attach_trace_routes(app, store, settings):
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
 
     @app.get("/api/traces/{trace_id}/gdeclaw/events/{step}")
-    def gdeclaw_event(trace_id: str, step: int):
-        data = require_trace(store, trace_id)["data"]
+    def gdeclaw_event(trace_id: str, step: int, offset: int | None = Query(None, ge=0), download: bool = False):
+        data = require_trace(store, trace_id, with_archive=True)["data"]
         try:
             packet = archived_event_packet(data, step)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         if packet is None:
             raise HTTPException(404, "该轨迹步骤没有已保存的 GDEClaw 归档报文")
+        if offset is not None or download:
+            return json_packet(packet["event"], f"gdeclaw-event-{step}.json", offset=offset or 0, download=download)
         return packet
 
     @app.post("/api/import")

@@ -6,7 +6,9 @@ import json
 
 from tracelens.trajectories.adapters.deepagent import call_scope, decoded, failed_finish, model_choice, obj, payload
 from tracelens.trajectories.adapters.gdeclaw import blob_count
+from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, _attributes
+from tracelens.trajectories.gdeclaw_replay import stream_response
 
 
 AGENT_KINDS = {"AGENT", "INVOKE_AGENT", "AGENT_TASK"}
@@ -145,7 +147,31 @@ def gdeclaw_order(call):
     return call["end_order"] if call["end_order"] is not None else call["start_order"] if call["start_order"] is not None else -1
 
 
-def completed_message(root, messages, scoped, turn):
+def gdeclaw_output(call, reader):
+    if reader is None:
+        return call["output"]
+    fields = {"LLM": {"response", "output"}, "message.observed": {"message"}}[call["kind"]]
+    for number in reversed(call["records"]):
+        if reader.records[number - 1]["type"] in {"message.observed", "model.call.completed"}:
+            try:
+                event, _ = reader.event(number, fields, follow_messages=False)
+            except ArchiveBodyLimit:
+                return {"content": {UNAVAILABLE: "size_limit"}}
+            data = obj(event.get("data"))
+            output = next((data[key] for key in ("response", "output", "message") if data.get(key) is not None), None)
+            if output is None and call["kind"] == "LLM":
+                try:
+                    streamed, _ = reader.event(number, {"stream", "chunks"}, follow_messages=False)
+                except ArchiveBodyLimit:
+                    return {"content": {UNAVAILABLE: "size_limit"}}
+                choice = model_choice(stream_response(obj(streamed.get("data"))) or {})
+                if choice.get("message"):
+                    output = {**choice["message"], "finished_reason": choice.get("finish_reason") or "incomplete"}
+            return output
+    return None
+
+
+def completed_message(root, messages, scoped, turn, reader=None):
     observed = defaultdict(list)
     end = gdeclaw_order(root)
     for call in scoped:
@@ -161,18 +187,20 @@ def completed_message(root, messages, scoped, turn):
         matches = [call for call in prior if gdeclaw_order(call) >= turn]
         if not prior or len(matches) > 1:
             unresolved.append((index, "ambiguous_reference" if matches else "missing_reference"))
-        elif matches and obj(matches[0]["output"]).get("role") == "assistant":
-            responses.append((index, matches[0]))
+        elif matches and obj(matches[0]["output"]).get("role") in {"assistant", None}:
+            output = gdeclaw_output(matches[0], reader)
+            if obj(output).get("role") == "assistant":
+                responses.append((index, matches[0], output))
     chosen = max(responses, key=lambda entry: gdeclaw_order(entry[1]), default=None)
     if unresolved and (chosen is None or unresolved[-1][0] > chosen[0]):
         return Delivery(unresolved[-1][1], root, step=end)
     if chosen:
-        call = chosen[1]
-        return candidate(call, call["output"], "completion_reference", step=gdeclaw_order(call))
+        _, call, output = chosen
+        return candidate(call, output, "completion_reference", step=gdeclaw_order(call))
     return None
 
 
-def gdeclaw_delivery(calls, by_span, scopes):
+def gdeclaw_delivery(calls, by_span, scopes, reader=None):
     root = root_agent(calls, scopes)
     owner = root["span_id"] if root else None
     scoped = [call for call in calls if scopes[call["span_id"]] == owner
@@ -181,15 +209,29 @@ def gdeclaw_delivery(calls, by_span, scopes):
         trace_ids = {record["trace"] for call in scoped for record in call["raw"]["records"] if record.get("trace")}
         if len(trace_ids) > 1:
             return Delivery("ambiguous_scope")
-    turn = max((gdeclaw_order(call) for call in scoped if call["kind"] == "message.observed"
-                and obj(call["output"]).get("role") == "user"), default=-1)
+    roles = {}
+    for call in scoped:
+        if call["kind"] != "message.observed":
+            continue
+        role = obj(call["output"]).get("role")
+        roles[call["span_id"]] = role or obj(gdeclaw_output(call, reader)).get("role")
+    turn = max((gdeclaw_order(call) for call in scoped if roles.get(call["span_id"]) == "user"), default=-1)
     if root and (completion := gdeclaw_record(root)) and gdeclaw_order(root) > turn:
         data = obj(completion.get("data"))
         # Validate native message IDs against the original capture. The normalized
         # completion supplies inline bodies for display and the explicit output.
         original = gdeclaw_record(root, resolved=False)
-        messages = obj(original.get("data")).get("messages")
-        reference = completed_message(root, messages, scoped, turn) if isinstance(messages, list) else None
+        if reader is not None:
+            number = next(number for number in reversed(root["records"])
+                          if reader.records[number - 1]["type"] == "trace.completed")
+            original = reader.raw(number)
+            try:
+                resolved, _ = reader.event(number, {"output", "structured_output", "messages"}, follow_messages=False)
+                data = obj(resolved.get("data"))
+            except ArchiveBodyLimit:
+                data = {"output": {"content": {UNAVAILABLE: "size_limit"}}}
+        messages = obj(original.get("data")).get("messages", data.get("messages"))
+        reference = completed_message(root, messages, scoped, turn, reader) if isinstance(messages, list) else None
         if reference and reference.text:
             return reference
         if data.get("output") is not None or data.get("structured_output") is not None:
@@ -206,7 +248,7 @@ def gdeclaw_delivery(calls, by_span, scopes):
             return reference
 
     activity = [call for call in scoped if gdeclaw_order(call) > turn and (
-        call["kind"] == "LLM" or obj(call["output"]).get("role") == "assistant"
+        call["kind"] == "LLM" or roles.get(call["span_id"]) == "assistant"
     )]
     last = max(activity, key=gdeclaw_order, default=None)
     if last is None:
@@ -215,7 +257,7 @@ def gdeclaw_delivery(calls, by_span, scopes):
     if last["kind"] == "LLM" and last.get("start_order") is not None and last["start_order"] <= turn:
         return Delivery("prior_turn", last, step=order)
     method = "assistant_event" if last["kind"] == "message.observed" else "model_output"
-    result = candidate(last, last["output"], method, step=order)
+    result = candidate(last, gdeclaw_output(last, reader), method, step=order)
     if not result.text:
         return result
     if any(tool_kind(call) and is_descendant(call, owner, by_span) and gdeclaw_order(call) > order
@@ -276,9 +318,9 @@ def span_delivery(trace, calls, by_span, scopes):
     return result
 
 
-def observed_delivery(trace, calls, by_span, scopes):
+def observed_delivery(trace, calls, by_span, scopes, reader=None):
     if trace.gdeclaw is not None:
-        return gdeclaw_delivery(calls, by_span, scopes)
+        return gdeclaw_delivery(calls, by_span, scopes, reader)
     if trace.deepagent is not None or trace.otel is not None:
         return span_delivery(trace, calls, by_span, scopes)
     return Delivery()

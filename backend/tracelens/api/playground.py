@@ -8,14 +8,17 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import Field, ValidationError
 
-from tracelens.trajectories.adapters.deepagent import content_text, decoded, model_choice
+from tracelens.trajectories.adapters.deepagent import content_text, decoded, model_choice, payload as safe_payload
 from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
+from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
 from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.contracts import Contract
 from tracelens.trajectories.adapters.otel_genai import INPUT, SYSTEM, _attributes, _parts
+from .records import json_packet
 
 
 class PlaygroundMessage(Contract):
@@ -171,8 +174,54 @@ def captured_output(call, is_otel):
             "message": message or {"content": value}}
 
 
+def gdeclaw_call(trace, span_id):
+    calls = [(number, call) for number, call in enumerate(build_gdeclaw_view(trace["data"], hydrate=False)["calls"], 1)
+             if call.get("has_request")]
+    selected = next((call for _, call in calls if call["span_id"] == span_id), None) if span_id else (
+        calls[-1][1] if calls else None
+    )
+    if span_id and selected is None:
+        raise HTTPException(404, "此调用没有可直接带入的模型请求。")
+    return calls, selected
+
+
+def prepare_gdeclaw(trace, span_id):
+    calls, selected = gdeclaw_call(trace, span_id)
+    if selected is None:
+        return None
+    request, original, terminal, mode = gdeclaw_replay(trace["data"]["gdeclaw"], selected)
+    parameters = captured_parameters(request)
+    unsupported = sorted(request.keys() - (parameters or {}).keys() - {"model", "stream"})
+    response = terminal.get("response", terminal.get("output"))
+    from_stream = stream_response(terminal) if response is None else None
+    response = from_stream if from_stream is not None else response
+    choice = model_choice(response) if isinstance(response, dict) else {}
+    message = choice.get("message", response.get("message", response)) if isinstance(response, dict) else None
+    output = output_fields(chat_message(message)) or ({"content": response} if response is not None else {})
+    if terminal.get("error"):
+        output["error"] = terminal["error"]
+    rendered = json.dumps(output, ensure_ascii=False)
+    preview = {"content": rendered[:64000]} if len(rendered) > 64000 else output
+    return {
+        "title": trace["title"],
+        "calls": [{"id": call["span_id"], "label": f"#{number} {call['title']}"} for number, call in calls],
+        "selected_span": selected["span_id"], "parameters": parameters or {"messages": []},
+        "capture": {"mode": mode if parameters else "partial", "unsupported": unsupported,
+                    "original_model": request.get("model"), "request_packet": bool(original)},
+        "original_output": {"body": "", "is_json": True, "format": "gdeclaw", "message": preview,
+                            "partial": len(rendered) > 64000, "reconstructed": from_stream is not None,
+                            "finish_reason": choice.get("finish_reason") or (
+                                message.get("finished_reason") if isinstance(message, dict) else None)}
+        if terminal else None,
+    }
+
+
 def trace_request(trace, span_id):
     data = trace["data"]
+    if data.get("gdeclaw"):
+        source = prepare_gdeclaw(trace, span_id)
+        if source:
+            return source
     is_otel = bool(data.get("otel"))
     calls = []
     chosen = None
@@ -209,11 +258,12 @@ async def run_model(connection, parameters, settings):
         payload["max_tokens"] = 2048
     headers = merge_headers({"Authorization": "Bearer " + (connection["api_key"] or "EMPTY")}, connection["headers"])
     url = connection["base_url"].rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
+    effective = {**payload, "model": connection["model"], "stream": False}
     started = monotonic()
     try:
         async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
             ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"])
-            response = await client.post(url, headers=headers, json={**payload, "model": connection["model"], "stream": False})
+            response = await client.post(url, headers=headers, json=effective)
     except httpx.TimeoutException:
         raise HTTPException(504, "模型服务响应超时，请稍后重试。") from None
     except (httpx.RequestError, httpx.InvalidURL, ValueError):
@@ -234,6 +284,7 @@ async def run_model(connection, parameters, settings):
     usage = result.get("usage") or {}
     return {"model": connection["model"], "duration_seconds": round(monotonic() - started, 2),
             "finish_reason": choice.get("finish_reason"), "message": output, "raw_response": response.text,
+            "effective_parameters": safe_payload(effective),
             "usage": {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
                       if isinstance(usage, dict) and type(usage.get(key)) is int}}
 
@@ -243,10 +294,29 @@ def attach_playground_routes(app, store, settings):
 
     @router.get("/traces/{trace_id}")
     def prepare(trace_id: str, span_id: str | None = Query(default=None, max_length=500)):
-        trace = store.trace(trace_id)
+        trace = store.trace(trace_id, with_archive=True)
         if trace is None:
             raise HTTPException(404, "轨迹不存在。")
-        return trace_request(trace, span_id)
+        try:
+            return trace_request(trace, span_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @router.get("/traces/{trace_id}/packet")
+    def packet(trace_id: str, span_id: str, direction: Literal["request", "output"],
+               offset: int = Query(0, ge=0), download: bool = False):
+        trace = store.trace(trace_id, with_archive=True)
+        if not trace or not (source := trace["data"].get("gdeclaw")):
+            raise HTTPException(404, "GDEClaw 原始报文不可用。")
+        try:
+            _, call = gdeclaw_call(trace, span_id)
+            _, request, output, _ = gdeclaw_replay(source, call)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        data = request if direction == "request" else output
+        if not data:
+            raise HTTPException(404, "此调用没有采集对应报文。")
+        return json_packet(data, f"gdeclaw-{direction}.json", offset=offset, download=download)
 
     @router.post("/run")
     async def run(body: PlaygroundRun):

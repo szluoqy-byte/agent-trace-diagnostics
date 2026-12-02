@@ -11,9 +11,12 @@ from tracelens.config import ROOT, Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
+from tracelens.diagnosis.evidence import locate_quote
+from tracelens.diagnosis.gdeclaw_input import project_failure_trace
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
-from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
+from tracelens.trajectories.gdeclaw_view import archived_event_packet
 from tracelens.trajectories.ingest import parse_upload
 
 
@@ -71,22 +74,25 @@ def test_archive_resolves_transitive_payloads_and_keeps_every_original(archive):
     raw, records, entries = archive
     trace, = parse_upload(raw, "fixture.zip", workbench=True)
     source = trace.gdeclaw
-    assert source.records == records and len(trace.messages) == len(records)
+    assert len(trace.messages) == len(records)
     assert source.archive.file_count == len(entries) and source.archive.blob_count == 7
-    assert source.archive.referenced_files == 5 and source.archive.template_refs == 4
-    assert source.archive.unresolved_refs == 1 and source.archive.events_inlined
-    start = json.loads(trace.messages[2].content)
+    assert source.archive.referenced_files == 5 and source.archive.indexed
+    data = trace.model_dump()
+    with read_gdeclaw(data["gdeclaw"]) as reader:
+        assert [reader.raw(i) for i in range(1, len(records) + 1)] == records
+    assert "确认查询权限" not in trace.messages[2].content
+    start = archived_event_packet(data, 2)["event"]
     assert start["data"]["messages"][0] == {
         "role": "system", "content": "确认查询权限。", "message_meta": {"id": "metadata-kept"},
     }
     assert start["data"]["model_config"]["parameters"]["max_tokens"] == 1024
     assert start["data"]["toolset"][0]["function"]["name"] == "lookup"
-    assert "never-to-model" not in trace.messages[2].content
+    assert "never-to-model" not in json.dumps(start)
     assert "unlinked-history" not in "\n".join(m.content for m in trace.messages)
-    ctx = json.loads(trace.messages[6].content)["data"]
+    ctx = archived_event_packet(data, 6)["event"]["data"]
     assert ctx["after_messages"][0]["content"] == "确认查询权限。"
     assert ctx["removed_messages"] == [{"_gdeclaw_unavailable": "missing_event"}]
-    assert json.loads(trace.messages[-1].content)["data"]["messages"] == [
+    assert archived_event_packet(data, 7)["event"]["data"]["messages"] == [
         {"message": {"role": "assistant", "content": "订单 42 已送达"}},
     ]
     history = "\n".join(m.content for m in trace.messages)
@@ -95,15 +101,17 @@ def test_archive_resolves_transitive_payloads_and_keeps_every_original(archive):
         assert locator not in history
 
     trace.outcome = "failed"
-    for projected in (to_unified(trace)["messages"], to_chief(trace)["history"]):
-        assert [row["content"] for row in projected] == [m.content for m in trace.messages]
-    assert [row.get("input", row.get("output")) for row in to_agentdebugx(trace)["events"]] == [
-        m.content for m in trace.messages
+    projected, snapshot = project_failure_trace(trace)
+    assert "确认查询权限。" in projected.messages[2].content
+    assert "订单已送达" in projected.messages[4].content
+    assert "never-to-model" not in projected.messages[2].content
+    assert locate_quote("订单已送达", projected, preferred=4)["field_path"] == "/data/response"
+    assert snapshot["messages"][4]["content"] == projected.messages[4].content
+    for output in (to_unified(projected)["messages"], to_chief(projected)["history"]):
+        assert [row["content"] for row in output] == [m.content for m in projected.messages]
+    assert [row.get("input", row.get("output")) for row in to_agentdebugx(projected)["events"]] == [
+        m.content for m in projected.messages
     ]
-    view = execution_view(trace.model_dump())
-    tool = next(call for call in view["calls"] if call["kind"] == "TOOL")
-    assert tool["output"]["output"][0]["text"] == "订单已送达"
-    assert tool["raw"]["records"][-1] == records[4]
     evidence, refs, stats = build_evidence(trace)
     assert evidence["efficiency_candidates"] == ["T1"]
     assert evidence["final_delivery"]["text"] == "订单 42 已送达"
@@ -139,7 +147,7 @@ def test_workbench_import_preview_and_exact_archive_download(tmp_path, archive):
         "message": {"role": "assistant", "content": "订单 42 已送达"},
     }
     detail = client.get(f"/api/traces/{trace_id}").json()["data"]
-    assert completion["event"] == json.loads(detail["messages"][7]["content"])
+    assert "订单 42 已送达" not in detail["messages"][7]["content"]
     assert client.get(f"{packet_path}/99").status_code == 404
     for name, original in entries.items():
         if "_blobs" in name:
@@ -152,7 +160,7 @@ def test_workbench_import_preview_and_exact_archive_download(tmp_path, archive):
     assert saved.status_code == 200, saved.text
     template = ROOT / "frontend/public/templates/gdeclaw-template.zip"
     example, = parse_upload(template.read_bytes(), template.name, workbench=True)
-    assert example.gdeclaw.archive.resolved_refs == 2
+    assert example.gdeclaw.archive.referenced_files == 2
 
 
 @pytest.mark.parametrize("blobs_inside_folder", [True, False])
@@ -176,7 +184,7 @@ def test_workbench_imports_zip_with_an_explicit_outer_folder(tmp_path, archive, 
     assert detail["gdeclaw"]["archive"]["event_path"] == f"{folder}/events_template.jsonl"
     assert detail["gdeclaw"]["archive"]["referenced_files"] == 5
     assert len(detail["messages"]) == len(records)
-    assert "确认查询权限" in detail["messages"][2]["content"]
+    assert "确认查询权限" in client.get(f"/api/traces/{trace_id}/gdeclaw/events/2").text
     source = client.get(f"/api/traces/{trace_id}/gdeclaw/blob", params={"member": f"{blob_folder}/system_template.json"})
     assert source.content == entries["run/_blobs/system_template.json"]
     assert client.get(f"/api/traces/{trace_id}/gdeclaw?archive=true").content == wrapped
@@ -195,16 +203,15 @@ def test_nested_blob_references_are_resolved_without_overwriting_originals():
         ("_blobs/body.json.gz", compress(encode("nested goal"))),
     ])
     trace, = parse_upload(raw, "nested.zip", workbench=True)
-    assert trace.task_description == "nested goal" and trace.gdeclaw.archive.resolved_refs == 5
-    assert trace.gdeclaw.records[1:] == [row, repeated]
-    result = json.loads(trace.messages[2].content)["data"]
+    assert trace.task_description == "nested goal"
+    with read_gdeclaw(trace.model_dump()["gdeclaw"]) as reader:
+        assert [reader.raw(2), reader.raw(3)] == [row, repeated]
+    result = archived_event_packet(trace.model_dump(), 2)["event"]["data"]
     assert result["after_messages"] == ["nested goal", "nested goal"]
     assert result["preview"] == {"content": "nested goal", "_gdeclaw_captured_fields": {"content": "excerpt"}}
 
 
 def test_import_joins_only_unique_earlier_messages_from_the_same_trace():
-    from tracelens.trajectories.gdeclaw_view import archived_event_packet
-
     rows = [
         {"type": "session.header", "seq": 0, "root_session_id": "fixture"},
         event("message.observed", 4, {"message": {"role": "assistant", "content": "private-later"}}, id="later"),
@@ -222,7 +229,7 @@ def test_import_joins_only_unique_earlier_messages_from_the_same_trace():
         {"message": {"_gdeclaw_unavailable": "missing_event"}},
         {"message": {"role": "assistant", "content": "earlier"}},
     ]
-    assert packet["event"] == json.loads(trace.messages[3].content)
+    assert "earlier" not in trace.messages[3].content
 
 
 def test_non_recoverable_blob_positions_are_marked_without_file_locators():
@@ -236,26 +243,29 @@ def test_non_recoverable_blob_positions_are_marked_without_file_locators():
         ("_blobs/cycle.json", encode({"_trajectory_blob_ref": "cycle.json"})),
     ])
     trace, = parse_upload(raw, "fixture.zip", workbench=True)
-    content = trace.messages[1].content
-    assert json.loads(content)["data"]["response"] == [
+    content = archived_event_packet(trace.model_dump(), 1)["event"]
+    assert content["data"]["response"] == [
         {"_gdeclaw_unavailable": reason} for reason in ("missing", "binary", "invalid_json", "nested_reference")
     ]
-    assert all(name not in content for name in locators)
-    assert trace.gdeclaw.archive.unresolved_refs == 4
-    assert trace.gdeclaw.records[-1] == row
+    assert all(name not in json.dumps(content) for name in locators)
+    with read_gdeclaw(trace.model_dump()["gdeclaw"]) as reader:
+        assert reader.raw(2) == row
 
 
-def test_import_preserves_repeated_messages_when_history_expands_past_40_mib():
+def test_import_indexes_repeated_messages_without_copying_bodies():
     mib = 1024 * 1024
     body = "x" * mib
     header = {"type": "session.header", "seq": 0, "root_session_id": "long-archive"}
     rows = [header, *(event("tool.completed", index, {"response": {"_trajectory_blob_ref": "body.json"}})
-                      for index in range(1, 42))]
+                          for index in range(1, 1001))]
     raw = packed([("events.jsonl", b"\n".join(map(encode, rows))), ("_blobs/body.json", encode(body))])
     trace, = parse_upload(raw, "long.zip", workbench=True)
-    assert len(raw) < mib and trace.gdeclaw.archive.analysis_bytes > 40 * mib
-    assert trace.gdeclaw.archive.resolved_refs == 41
-    assert all(json.loads(message.content)["data"]["response"] == body for message in trace.messages[1:])
+    assert len(raw) < mib and trace.gdeclaw.archive.analysis_bytes < mib
+    assert trace.gdeclaw.archive.referenced_files == 1
+    assert archived_event_packet(trace.model_dump(), 1000)["event"]["data"]["response"] == body
+    projected, snapshot = project_failure_trace(trace)
+    assert len(snapshot["messages"]) == 1001
+    assert sum(len(message.content) for message in projected.messages) < mib
 
 
 def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
@@ -272,6 +282,104 @@ def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
         assert "导入数据超过容量上限" in response.json()["detail"]
     assert client.get("/api/traces").json() == []
     assert client.post("/api/import", files=files[:1]).status_code == 200
+
+
+def test_playground_replays_the_selected_invocation_and_downloads_full_packets(tmp_path):
+    header = {"type": "session.header", "seq": 0, "root_session_id": "replay"}
+    records = [
+        header,
+        event("model.call.started", 1, {"messages": [{"role": "user", "content": "first"}]}, call="reuse"),
+        event("model.call.completed", 2, {"response": {"role": "assistant", "content": "first-output"}}, call="reuse"),
+        event("model.call.started", 3, {"messages": [{"role": "user", "content": "before-retry"}]}, call="reuse"),
+        event("model.call.started", 4, {"messages": [
+            {"role": "system", "content": {"_trajectory_blob_ref": "policy.json"}},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "lookup", "input": {"id": 42}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "result"}]},
+        ], "toolset": [{"type": "function", "function": {"name": "lookup"}}],
+            "model_config": {"parameters": {"max_tokens": 500, "provider_specific": True}}}, call="reuse"),
+        event("model.call.completed", 5, {"stream": {"chunks": [
+            {"choices": [{"index": 0, "delta": {"content": "after-"}}]},
+            {"choices": [{"index": 0, "delta": {"content": "retry"}, "finish_reason": "stop"}]},
+        ]}}, call="reuse"),
+    ]
+    body = "policy\n" * 13000
+    raw = packed([("events.jsonl", b"\n".join(map(encode, records))), ("_blobs/policy.json", encode(body))])
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    trace_id, = client.post("/api/import", files={"files": ("replay.zip", raw)}).json()["trace_ids"]
+    endpoint = f"/api/playground/traces/{trace_id}"
+    selected = client.get(endpoint).json()
+    assert [call["id"] for call in selected["calls"]] == ["gdeclaw-2", "gdeclaw-4"]
+    first = client.get(endpoint, params={"span_id": "gdeclaw-2"}).json()
+    assert first["original_output"]["message"]["content"] == "first-output"
+    assert selected["capture"]["mode"] == "reconstructed"
+    assert "provider_specific" in selected["capture"]["unsupported"]
+    params = selected["parameters"]
+    assert params["messages"][0]["content"] == body
+    assert params["messages"][1]["tool_calls"][0]["function"]["arguments"] == '{"id": 42}'
+    assert params["messages"][2] == {"role": "tool", "tool_call_id": "t1", "content": "result"}
+    assert params["max_tokens"] == 500 and params["tools"][0]["function"]["name"] == "lookup"
+    assert selected["original_output"]["message"]["content"] == "after-retry"
+    assert selected["original_output"]["reconstructed"]
+    request = {"span_id": "gdeclaw-4", "direction": "request"}
+    page = client.get(endpoint + "/packet", params=request).json()
+    next_page = client.get(endpoint + "/packet", params={**request, "offset": page["next_offset"]}).json()
+    original = client.get(endpoint + "/packet", params={**request, "download": True})
+    assert page["body"] + next_page["body"] == original.text
+    assert original.json()["messages"][0]["content"] == body
+
+
+def test_zip_is_shared_by_sessions_and_removed_only_after_last_trace(tmp_path):
+    records = [
+        {"type": "session.header", "seq": 0, "root_session_id": session}
+        if number == 0 else event("trace.started", 1, {"input": [{"role": "user", "content": session}]})
+        for session in ("one", "two") for number in (0, 1)
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, records)))])
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    first, second = client.post("/api/import", files={"files": ("bundle.zip", raw)}).json()["trace_ids"]
+    store = app.state.store
+    with store.connect() as db:
+        assert db.execute("SELECT content FROM gdeclaw_archives").fetchone()[0] == raw
+        assert db.execute("SELECT COUNT(*) FROM gdeclaw_trace_archives").fetchone()[0] == 2
+    assert "content_base64" not in store.trace(first)["data"]["gdeclaw"]["archive"]
+    assert client.delete(f"/api/traces/{first}").status_code == 200
+    assert client.get(f"/api/traces/{second}/gdeclaw?archive=true").content == raw
+    assert client.delete(f"/api/traces/{second}").status_code == 200
+    with store.connect() as db:
+        assert not db.execute("SELECT 1 FROM gdeclaw_archives").fetchone()
+
+
+@pytest.mark.asyncio
+async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archive, monkeypatch):
+    from tracelens.diagnosis import orchestrator
+    from tracelens.workflows.queue import JobQueue
+
+    raw, _, _ = archive
+    settings = Settings(data_dir=tmp_path, base_url="http://127.0.0.1", model="test-model")
+    app = create_app(settings)
+    client = TestClient(app)
+    trace_id, = client.post("/api/import", files={"files": ("bundle.zip", raw)},
+                            data={"outcome": "failed"}).json()["trace_ids"]
+    store = app.state.store
+    job = store.enqueue(trace_id, "live", config={"diagnosis_mode": "fast"})
+
+    async def fake_diagnosis(trace, settings, progress):
+        evidence = locate_quote("订单已送达", trace, preferred=4, exact_step=True)
+        assert evidence["original_matched"]
+        return {"schema_version": 2, "algorithm": "AgentDebugX", "evidence": [evidence],
+                "attribution": {"critical_step": 4, "summary": "fixture"}, "usage": {"requests": 0}}
+
+    monkeypatch.setattr(orchestrator, "diagnose_agentdebugx", fake_diagnosis)
+    assert await JobQueue(store, settings).diagnose_job(job) == "completed"
+    detail = client.get(f"/api/trace-library/{trace_id}/diagnosis", params={"job_id": job["id"]}).json()
+    conclusion = detail["job"]["result"]
+    evidence, = conclusion["evidence"]
+    text = detail["trace"]["data"]["messages"][4]["content"]
+    assert text[evidence["start"]:evidence["end"]] == "订单已送达"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v1"
+    assert "input_snapshot" not in conclusion
+    assert "订单已送达" not in client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
 
 
 @pytest.mark.parametrize("name", ["../events.jsonl", "/events.jsonl", "C:/events.jsonl", "events\\.jsonl"])

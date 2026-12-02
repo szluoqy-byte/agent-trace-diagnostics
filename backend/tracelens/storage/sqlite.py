@@ -4,6 +4,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from base64 import b64encode
 from tracelens.trajectories.agent_identity import AgentOwnership
 from tracelens.diagnosis.review_policy import active_reviews
 from tracelens.trajectories.models import Trajectory
@@ -29,6 +30,15 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS traces (
                 id TEXT PRIMARY KEY, hash TEXT UNIQUE, title TEXT, data TEXT, created_at TEXT);
+            CREATE TABLE IF NOT EXISTS gdeclaw_archives (
+                sha256 TEXT PRIMARY KEY, content BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS gdeclaw_trace_archives (
+                trace_id TEXT PRIMARY KEY REFERENCES traces(id) ON DELETE CASCADE,
+                sha256 TEXT NOT NULL REFERENCES gdeclaw_archives(sha256));
+            CREATE INDEX IF NOT EXISTS gdeclaw_archive_refs ON gdeclaw_trace_archives(sha256);
+            CREATE TRIGGER IF NOT EXISTS collect_gdeclaw_archive AFTER DELETE ON gdeclaw_trace_archives
+            WHEN NOT EXISTS (SELECT 1 FROM gdeclaw_trace_archives WHERE sha256=OLD.sha256)
+            BEGIN DELETE FROM gdeclaw_archives WHERE sha256=OLD.sha256; END;
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, trace_id TEXT REFERENCES traces(id), mode TEXT,
                 status TEXT, stage TEXT, progress INTEGER, attempts INTEGER DEFAULT 0,
@@ -118,9 +128,18 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         with self.connect() as db:
             return [self.row(r) for r in db.execute("SELECT * FROM traces ORDER BY created_at DESC")]
 
-    def trace(self, trace_id):
+    def trace(self, trace_id, *, with_archive=False):
         with self.connect() as db:
-            return self.row(db.execute("SELECT * FROM traces WHERE id=?", (trace_id,)).fetchone())
+            db.execute("BEGIN")
+            trace = self.row(db.execute("SELECT * FROM traces WHERE id=?", (trace_id,)).fetchone())
+            archive = ((trace["data"].get("gdeclaw") or {}).get("archive") if trace else None)
+            if with_archive and archive and archive.get("indexed"):
+                row = db.execute("""SELECT a.content FROM gdeclaw_trace_archives x
+                                 JOIN gdeclaw_archives a ON a.sha256=x.sha256 WHERE x.trace_id=?""",
+                                 (trace_id,)).fetchone()
+                if row:
+                    archive["content_base64"] = b64encode(row["content"]).decode("ascii")
+            return trace
 
     def enqueue(self, trace_id, mode, *, config=None, retry_of=None):
         with self.connect() as db:

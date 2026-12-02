@@ -37,6 +37,10 @@ def invalid_constant(_value):
 JSON_OPTIONS = {"object_pairs_hook": unique_object, "parse_constant": invalid_constant}
 
 
+class ArchiveBodyLimit(ValueError):
+    pass
+
+
 def reference_name(value):
     if isinstance(value, dict):
         value = next((value[key] for key in ("path", "filename", "key", "ref", "sha256")
@@ -117,6 +121,38 @@ class BlobResolver:
                 return self.members[alias], "template"
         return None, "missing"
 
+    def is_blob_reference(self, reference):
+        name = reference_name(reference) or ""
+        return bool(name.endswith((".json", ".json.gz", TRUNCATED))
+                    or "_blobs" in PurePosixPath(name).parts or self.find(name)[0])
+
+    def index(self, record):
+        """Locate archive members without decompressing any referenced body."""
+        refs = []
+
+        def append(value, path):
+            member, status = self.find(reference_name(value))
+            refs.append({"path": path, "member": member, "status": status})
+
+        def walk(value, path):
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    location = path + [key]
+                    if key == BODY or key in FIELDS:
+                        append(child, location)
+                    elif key in MESSAGE_LISTS and isinstance(child, list):
+                        for index, reference in enumerate(child):
+                            if self.is_blob_reference(reference):
+                                append(reference, location + [index])
+                    else:
+                        walk(child, location)
+            elif isinstance(value, list):
+                for index, child in enumerate(value):
+                    walk(child, path + [index])
+
+        walk(record, [])
+        return refs
+
     def read(self, member):
         if member in self.cache:
             return self.cache[member]
@@ -133,7 +169,7 @@ class BlobResolver:
                 self.cache[member] = (None, "invalid_gzip")
                 return self.cache[member]
             if len(raw) > limit:
-                raise ValueError("GDEClaw 压缩 blob 展开后超过大小上限")
+                raise ArchiveBodyLimit("GDEClaw 压缩 blob 展开后超过大小上限")
             self.inflated += len(raw)
         self.sizes[member] = len(raw)
         try:
@@ -157,7 +193,7 @@ class BlobResolver:
             link = {"status": match}
             links.append(link)
             if len(links) > 20000:
-                raise ValueError("GDEClaw 单条事件展开后的引用数量超过上限")
+                raise ArchiveBodyLimit("GDEClaw 单条事件展开后的引用数量超过上限")
             if member is None:
                 return False, {UNAVAILABLE: match}
             link.update(member=member, match=match)
@@ -178,7 +214,7 @@ class BlobResolver:
                 self.view_remaining -= size
             expanded_bytes += size
             if expanded_bytes > MAX_BLOB_TOTAL:
-                raise ValueError("GDEClaw 单条事件展开后的引用数量或大小超过上限")
+                raise ArchiveBodyLimit("GDEClaw 单条事件展开后的引用数量或大小超过上限")
             nested = walk(blob, (*stack, member))
             return True, nested
 
@@ -201,9 +237,7 @@ class BlobResolver:
                     continue
                 values = output.pop(key)
                 for index, reference in enumerate(item[key]):
-                    name = reference_name(reference) or ""
-                    if (name.endswith((".json", ".json.gz", TRUNCATED))
-                            or "_blobs" in PurePosixPath(name).parts or self.find(name)[0]):
+                    if self.is_blob_reference(reference):
                         _, values[index] = resolve(reference, stack)
                     elif message_lookup is not None and isinstance(reference, str) and reference:
                         values[index] = message_body(reference)

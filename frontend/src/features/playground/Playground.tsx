@@ -13,7 +13,9 @@ interface TraceInput {
   calls:{id:string; label:string}[]
   selected_span:string | null
   parameters:{messages:unknown[]} & Record<string,unknown>
-  original_output:({format:'deepagent'|'otel_genai'; message:Record<string,unknown>} & PacketBody) | null
+  capture?:{mode:'captured'|'reconstructed'|'partial'; unsupported:string[]; original_model?:string; request_packet:boolean}
+  original_output:({format:'deepagent'|'otel_genai'|'gdeclaw'; message:Record<string,unknown>; partial?:boolean;
+    reconstructed?:boolean; finish_reason?:string} & PacketBody) | null
 }
 interface ModelResult {
   model:string
@@ -22,6 +24,7 @@ interface ModelResult {
   usage:{prompt_tokens?:number; completion_tokens?:number; total_tokens?:number}
   message:Record<string,unknown>
   raw_response:string
+  effective_parameters?:Record<string,unknown>
 }
 
 interface PacketBody {body:string; is_json:boolean}
@@ -81,6 +84,23 @@ function PacketPreview({packet, onClose}: {packet:Packet; onClose:()=>void}) {
   </Dialog>
 }
 
+function CapturedPacket({path, title, onClose}: {path:string; title:string; onClose:()=>void}) {
+  const [offset, setOffset] = useState(0)
+  const {data, loading, error} = useResource<PacketBody & {next_offset:number|null}>(path + '&offset=' + offset)
+  return <Dialog title={title} className="playground-packet" onClose={onClose}>
+    {loading ? <p role="status">正在读取报文…</p> : null}
+    {error ? <p role="alert">{error}</p> : null}
+    <pre tabIndex={0} aria-label="报文内容">{data?.body}</pre>
+    <footer>
+      <button type="button" className="secondary" disabled={loading || offset === 0}
+        onClick={()=>setOffset(Math.max(0,offset-64000))}>上一段</button>
+      <button type="button" className="secondary" disabled={loading || data?.next_offset == null}
+        onClick={()=>setOffset(data?.next_offset ?? offset)}>下一段</button>
+      <a className="primary" href={'/api' + path + '&download=true'} download><Download size={15} aria-hidden="true"/>下载完整报文</a>
+    </footer>
+  </Dialog>
+}
+
 export default function Playground({traceId, initialSpan}: {traceId:string|null; initialSpan:string|null}) {
   const {version, openSettings, refresh} = useWorkspace()
   const {data:models, loading:loadingModels, error:modelError} = useResource<{items:PlaygroundModel[]}>(
@@ -97,6 +117,7 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
   const [result, setResult] = useState<(ModelResult & {input:string}) | null>(null)
   const [view, setView] = useState('result')
   const [packet, setPacket] = useState<Packet | null>(null)
+  const [capturedPacket, setCapturedPacket] = useState<'request'|'output'|null>(null)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
 
@@ -106,6 +127,8 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
   const draft = useDeferredValue(input)
   const selectedSpan = source?.selected_span ?? spanId
   const originalOutput = source?.original_output
+  const capture = source?.capture
+  const originalRequest = capture?.original_model ? display({...source!.parameters, model:capture.original_model}) : capturedInput
   const active = !running && !loadingSource && !!selectedModel && !modelError
 
   function switchSpan(id:string) {
@@ -147,6 +170,10 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
 
   function showOriginalPacket() {
     if (!originalOutput) return
+    if (originalOutput.format === 'gdeclaw') {
+      setCapturedPacket('output')
+      return
+    }
     setPacket({
       ...originalOutput, title:'原始输出报文', filename:'playground-original-output',
       description:originalOutput.format === 'otel_genai'
@@ -193,6 +220,13 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
             <button type="button" className="text-button" disabled={running || loadingSource || !edit}
               onClick={() => {setEdit(null); setError('')}}>{traceId ? '恢复带入内容' : '恢复初始请求'}</button>
           </div>
+          {capture ? <p className="playground-panel-note">
+            {capture.mode === 'partial' ? '采集不完整，运行前请核对并补齐所需参数。' :
+              capture.mode === 'reconstructed' ? '请求由此调用采集的消息、工具和配置重建。' : '已带入此调用采集的请求。'}
+            {capture.request_packet ? <button type="button" className="text-button"
+              onClick={()=>setCapturedPacket('request')}>查看原始请求报文</button> : null}
+            {capture.unsupported.length ? <small>未带入调试请求的参数 {capture.unsupported.join('、')}</small> : null}
+          </p> : null}
           {sourceError ? <p className="playground-panel-note error-inline" role="alert">{sourceError}
             {spanId ? <button className="text-button" onClick={() => switchSpan('')}>改用默认调用</button> : null}</p>
             : traceId && source && !source.selected_span ? <p className="playground-panel-note muted">
@@ -226,7 +260,7 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
               {!source?.parameters.messages.length ? <p className="muted">{loadingSource ? '正在读取原始请求…' : '此轨迹没有可供对比的请求内容。'}</p>
                 : <>
                   {result && input !== result.input ? <p className="playground-comparison-note">编辑区有尚未运行的修改。下方显示上次运行的请求。</p> : null}
-                  <PlaygroundDiff before={capturedInput} after={result?.input ?? draft}
+                  <PlaygroundDiff before={originalRequest} after={result?.effective_parameters ? display(result.effective_parameters) : result?.input ?? draft}
                     originalLabel={source?.selected_span ? '原始请求' : '带入的输入'} updatedLabel={result ? '本次运行' : '当前编辑'}/>
                 </>}
             </div> : view === 'output' ? <div className="playground-response" tabIndex={0}>
@@ -235,6 +269,9 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
                 <div className="playground-output-body">
                   {originalOutput ? <ModelOutput message={originalOutput.message}/>
                     : <p className="muted">{loadingSource ? '正在读取原始输出…' : '此调用未采集可供对比的原始输出。'}</p>}
+                  {originalOutput?.finish_reason ? <p className="muted">结束原因 {originalOutput.finish_reason}</p> : null}
+                  {originalOutput?.reconstructed ? <p className="muted">原始输出由已采集的流式分片重建。</p> : null}
+                  {originalOutput?.partial ? <button type="button" className="text-button" onClick={showOriginalPacket}>查看完整原始输出</button> : null}
                 </div>
               </section>
               <section className="playground-output-card" aria-labelledby="playground-current-output">
@@ -261,5 +298,9 @@ export default function Playground({traceId, initialSpan}: {traceId:string|null;
       </div>
     </div>
     {packet ? <PacketPreview packet={packet} onClose={() => setPacket(null)}/> : null}
+    {capturedPacket && traceId && selectedSpan ? <CapturedPacket
+      path={'/playground/traces/' + encodeURIComponent(traceId) + '/packet?' + new URLSearchParams({span_id:selectedSpan, direction:capturedPacket})}
+      title={capturedPacket === 'request' ? '原始请求报文' : '原始输出报文'}
+      onClose={()=>setCapturedPacket(null)}/> : null}
   </div>
 }

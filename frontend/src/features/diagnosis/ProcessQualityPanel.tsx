@@ -54,6 +54,7 @@ function EfficiencyEvidence({efficiency}: {efficiency:ProcessQuality['efficiency
     {coverage.missing_result ? <li>{coverage.missing_result} 次缺少返回值。</li> : null}
     {coverage.partial_payload ? <li>{coverage.partial_payload} 次报文超出评估长度或含未展开的外部引用。</li> : null}
     {coverage.outside_budget ? <li>{coverage.outside_budget} 次证据完整的调用因评估条数上限未纳入。</li> : null}
+    {coverage.unexpanded_payload ? <li>{coverage.unexpanded_payload} 次调用因评估条数上限未读取正文。</li> : null}
   </ul>
 }
 

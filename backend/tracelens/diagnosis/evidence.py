@@ -35,6 +35,15 @@ def detector_tier(trace, pool, step, focus):
     return next((tier for tier in order if views.get(tier)), None)
 
 
+def evidence_field(message, start, end):
+    for field in message.evidence_fields:
+        if field["start"] <= start and end <= field["end"]:
+            offset = field["source_start"] + start - field["start"]
+            return {"field_path": field["field"], "field_start": offset, "field_end": offset + end - start,
+                    "field_view": "normalized"}
+    return {}
+
+
 def locate_quote(quote, trace, *, preferred=None, through=None, exact_step=False, pool=None, focus=None):
     if isinstance(quote, dict):
         preferred = quote.get("step", preferred)
@@ -51,7 +60,8 @@ def locate_quote(quote, trace, *, preferred=None, through=None, exact_step=False
         start = trace.messages[step].content.find(quote)
         if start >= 0:
             return {**evidence, "step": step, "start": start, "end": start + len(quote),
-                    "matched": True, "original_matched": True, "source_kind": "original"}
+                    "matched": True, "original_matched": True, "source_kind": "original",
+                    **evidence_field(trace.messages[step], start, start + len(quote))}
     if not exact_step:
         for source in trace.runtime_inputs:
             if source.available_from <= limit and quote in source.content:
