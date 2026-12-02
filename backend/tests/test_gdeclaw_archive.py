@@ -245,20 +245,33 @@ def test_non_recoverable_blob_positions_are_marked_without_file_locators():
     assert trace.gdeclaw.records[-1] == row
 
 
-def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive, monkeypatch):
-    from tracelens.api import tasks, traces
+def test_import_preserves_repeated_messages_when_history_expands_past_40_mib():
+    mib = 1024 * 1024
+    body = "x" * mib
+    header = {"type": "session.header", "seq": 0, "root_session_id": "long-archive"}
+    rows = [header, *(event("tool.completed", index, {"response": {"_trajectory_blob_ref": "body.json"}})
+                      for index in range(1, 42))]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, rows))), ("_blobs/body.json", encode(body))])
+    trace, = parse_upload(raw, "long.zip", workbench=True)
+    assert len(raw) < mib and trace.gdeclaw.archive.analysis_bytes > 40 * mib
+    assert trace.gdeclaw.archive.resolved_refs == 41
+    assert all(json.loads(message.content)["data"]["response"] == body for message in trace.messages[1:])
+
+
+def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
     from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 
     raw, _, _ = archive
     entries = parse_upload(raw, "one.zip", workbench=True)
     limit = archive_import_bytes(entries) + 1
-    monkeypatch.setattr(tasks, "MAX_EXPANDED_ARCHIVES_BYTES", limit)
-    monkeypatch.setattr(traces, "MAX_EXPANDED_ARCHIVES_BYTES", limit)
-    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    client = TestClient(create_app(Settings(data_dir=tmp_path, gdeclaw_import_max_bytes=limit)))
     files = [("files", ("one.zip", raw)), ("files", ("two.zip", raw))]
-    assert client.post("/api/import", files=files).status_code == 413
-    assert client.post("/api/import/preview", files=files).status_code == 413
+    for endpoint in ("/api/import", "/api/import/preview"):
+        response = client.post(endpoint, files=files)
+        assert response.status_code == 413
+        assert "导入数据超过容量上限" in response.json()["detail"]
     assert client.get("/api/traces").json() == []
+    assert client.post("/api/import", files=files[:1]).status_code == 200
 
 
 @pytest.mark.parametrize("name", ["../events.jsonl", "/events.jsonl", "C:/events.jsonl", "events\\.jsonl"])

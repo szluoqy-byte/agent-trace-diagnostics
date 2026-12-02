@@ -9,7 +9,8 @@ from tracelens.trajectories.models import Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.ingest import WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
-from tracelens.trajectories.adapters.gdeclaw_archive import MAX_EXPANDED_ARCHIVES_BYTES, archive_import_bytes
+from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
+from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.observability import log_event
 from tracelens.model_runtime.execution import selected_execution, snapshot, job_settings, run_settings
 from tracelens.workflows.improvements.feedback import feedback_availability
@@ -152,6 +153,7 @@ def attach_task_routes(app, store, settings, job_view):
         if len(files)>50:
             raise HTTPException(413, '每次最多上传 50 个文件')
         total, count, expanded, results = 0, 0, 0, []
+        expanded_limit = settings.gdeclaw_import_max_bytes
         for index,file in enumerate(files):
             content = await file.read(10*1024*1024+1)
             total += len(content)
@@ -159,14 +161,16 @@ def attach_task_routes(app, store, settings, job_view):
                 raise HTTPException(413, '单文件最多 10MB，每次最多 20MB')
             parsed, errors = [], []
             try:
-                parsed = parse_upload(content, file.filename or 'trajectory.json', workbench=True)
+                parsed = parse_upload(content, file.filename or 'trajectory.json', workbench=True,
+                                      expanded_archive_limit=expanded_limit - expanded)
                 if not parsed:
                     errors.append('文件中没有可用轨迹')
+            except GDEClawExpansionLimit as exc:
+                log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(exc).__name__)
+                raise HTTPException(413, str(GDEClawExpansionLimit(expanded_limit))) from exc
             except (ValueError, UnicodeDecodeError) as exc:
                 errors.append(str(exc))
             expanded += archive_import_bytes(parsed)
-            if expanded > MAX_EXPANDED_ARCHIVES_BYTES:
-                raise HTTPException(413, "本批 GDEClaw ZIP 展开后的数据超过 80 MiB")
             count += len(parsed)
             if count>500:
                 raise HTTPException(413, '每个任务最多 500 条轨迹')

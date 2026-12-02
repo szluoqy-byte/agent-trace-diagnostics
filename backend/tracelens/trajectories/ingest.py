@@ -1,6 +1,7 @@
 import hashlib
 import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
+from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.adapters.deepagent import convert_deepagent, is_deepagent
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw, is_gdeclaw
 from tracelens.trajectories.adapters.gdeclaw_archive import parse_gdeclaw_archive
@@ -91,9 +92,10 @@ def parse_upload_item(data, filename: str, *, workbench=False) -> list[Trajector
     return [normalize(data, filename)]
 
 
-def parse_upload(content: bytes, filename: str, *, workbench=False) -> list[Trajectory]:
+def parse_upload(content: bytes, filename: str, *, workbench=False,
+                 expanded_archive_limit=GDECLAW_IMPORT_MAX_BYTES) -> list[Trajectory]:
     if filename.lower().endswith(".zip") or content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
-        return parse_gdeclaw_archive(content, filename)
+        return parse_gdeclaw_archive(content, filename, expanded_limit=expanded_archive_limit)
     encoding = "utf-16" if content.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
     try:
         text = content.decode(encoding)

@@ -8,15 +8,15 @@ import stat
 from zipfile import BadZipFile, LargeZipFile
 from zlib import error as CompressionError
 
+from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.models import GDEClawArchive
 
-from .gdeclaw import convert_gdeclaw, is_gdeclaw
+from .gdeclaw import ArchiveExpansionBudget, convert_gdeclaw, is_gdeclaw
 from .gdeclaw_blobs import BlobResolver, JSON_OPTIONS, open_archive
 
 
 MAX_ARCHIVE_MEMBERS = 2000
 MAX_UNPACKED_BYTES = 40 * 1024 * 1024
-MAX_EXPANDED_ARCHIVES_BYTES = 80 * 1024 * 1024
 
 
 def archive_import_bytes(trajectories):
@@ -42,7 +42,7 @@ def validate_members(archive):
     return [item for item in entries if not item.is_dir()]
 
 
-def parse_gdeclaw_archive(content, filename):
+def parse_gdeclaw_archive(content, filename, *, expanded_limit=GDECLAW_IMPORT_MAX_BYTES):
     try:
         with open_archive(content) as archive:
             files = validate_members(archive)
@@ -51,7 +51,7 @@ def parse_gdeclaw_archive(content, filename):
             original = base64.b64encode(content).decode("ascii")
             digest = hashlib.sha256(content).hexdigest()
             trajectories = []
-            expanded_size = 0
+            budget = ArchiveExpansionBudget(expanded_limit)
             for member in files:
                 path = PurePosixPath(member.filename)
                 if path.suffix.lower() != ".jsonl" or "_blobs" in path.parts:
@@ -81,12 +81,9 @@ def parse_gdeclaw_archive(content, filename):
                     content_base64=original, sha256=digest, event_path=member.filename,
                     file_count=len(files), blob_count=len(resolver.members), event_bytes=member.file_size,
                 )
-                for trace in convert_gdeclaw(records, filename, archive=provenance, resolver=resolver):
+                for trace in convert_gdeclaw(records, filename, archive=provenance, resolver=resolver, budget=budget):
                     if len(trajectories) >= 50:
                         raise ValueError("单个 GDEClaw ZIP 最多包含 50 条轨迹")
-                    expanded_size += archive_import_bytes([trace])
-                    if expanded_size > MAX_EXPANDED_ARCHIVES_BYTES:
-                        raise ValueError("GDEClaw ZIP 转换后的轨迹与原始归档超过大小上限")
                     trajectories.append(trace)
             if not trajectories:
                 raise ValueError("GDEClaw ZIP 中没有找到带 session.header 的事件 JSONL")

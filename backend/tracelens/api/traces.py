@@ -19,8 +19,9 @@ from tracelens.trajectories.sources import source_bundle, trace_with_source_summ
 from tracelens.trajectories.execution_view import execution_view
 from tracelens.trajectories.gdeclaw_view import archived_event_packet
 from tracelens.trajectories.ingest import parse_upload
+from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
-from tracelens.trajectories.adapters.gdeclaw_archive import MAX_EXPANDED_ARCHIVES_BYTES, archive_import_bytes
+from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.trajectories.models import trajectory_format
 
 from .records import require_trace, write_or_conflict
@@ -178,19 +179,22 @@ def attach_trace_routes(app, store, settings):
         if len(files) > 50:
             raise HTTPException(413, "每批最多导入 50 个文件")
         parsed, total, expanded = [], 0, 0
+        expanded_limit = settings.gdeclaw_import_max_bytes
         try:
             for file in files:
                 content = await file.read(10 * 1024 * 1024 + 1)
                 total += len(content)
                 if total > 20 * 1024 * 1024 or len(content) > 10 * 1024 * 1024:
                     raise HTTPException(413, "单文件最多 10MB，每批最多 20MB")
-                trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True)
+                trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True,
+                                            expanded_archive_limit=expanded_limit - expanded)
                 expanded += archive_import_bytes(trajectories)
-                if expanded > MAX_EXPANDED_ARCHIVES_BYTES:
-                    raise HTTPException(413, "本批 GDEClaw ZIP 展开后的数据超过 80 MiB")
                 parsed.extend(trajectories)
                 if len(parsed) > 50:
                     raise HTTPException(413, "每批最多导入 50 条轨迹")
+        except GDEClawExpansionLimit as e:
+            log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
+            raise HTTPException(413, str(GDEClawExpansionLimit(expanded_limit))) from e
         except (ValueError, UnicodeDecodeError, ValidationError) as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
             raise HTTPException(422, str(e)) from e
