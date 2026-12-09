@@ -263,7 +263,8 @@ async def run_model(connection, parameters, settings):
     started = monotonic()
     try:
         async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
-            ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"])
+            ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"],
+                                                          wait_on_rate_limit=False)
             response = await client.post(url, headers=headers, json=effective)
     except httpx.TimeoutException:
         raise HTTPException(504, "模型服务响应超时，请稍后重试。") from None

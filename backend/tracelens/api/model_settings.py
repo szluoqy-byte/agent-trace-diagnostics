@@ -97,7 +97,8 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
         url += '/chat/completions'
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
-            ModelSlots.for_settings(settings).attach_async(client, operation="model_connection_test", model=model)
+            ModelSlots.for_settings(settings).attach_async(client, operation="model_connection_test", model=model,
+                                                          wait_on_rate_limit=False)
             request_headers = merge_headers({'Authorization': 'Bearer ' + (api_key or 'EMPTY'),
                                              'Content-Type': 'application/json'}, headers)
             response = await client.post(url, headers=request_headers, json={

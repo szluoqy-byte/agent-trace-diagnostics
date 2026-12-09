@@ -71,7 +71,7 @@ def response_metrics(response):
 
 
 @contextmanager
-def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=None):
+def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=None, rate_limit_retry=0):
     if CURRENT.get() is None:
         yield lambda response: None
         return
@@ -83,6 +83,8 @@ def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=N
     if isinstance(model, str) and any(model in value for value in excluded):
         model = None
     metadata = {"request_bytes": size, "retry_index": integer(request.headers.get("x-stainless-retry-count"))}
+    if rate_limit_retry:
+        metadata["rate_limit_retry"] = rate_limit_retry
     if queue_wait_ms is not None:
         metadata["queue_wait_ms"] = queue_wait_ms
     started = monotonic()

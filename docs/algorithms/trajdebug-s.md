@@ -29,4 +29,5 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 ## 运行、结果与验证
 
 - 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。历史 TrajDebug 单路报告可使用上游独立的反馈模块。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与缓存](shared.md#3-引擎运行) · [反馈流程](../feedback.md)
+- **改造 · 模型超时边界。** 工作台的 Phase 1–3 由 HTTP 客户端控制请求超时，公共层的并发排队和临时限流等候可以跨过原先的阶段计时器，随后继续同一次模型调用。 [阶段执行](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [跨引擎限流回归](../../backend/tests/test_model_rate_limit.py)
 - 无效关键步回指在 200 条 RSI 精简版记录中改善了训练集和开发集命中，留出集、跨域集命中持平。GDEClaw 输入压缩与去重有本地回归记录，尚无对应的真实模型准确率复测结果。离线试验和未采用项见维护日志。 [优化与回滚记录](../algorithm-optimization-log.md) · [RSI 评分口径](../rsi-evaluation.md) · [阶段回归](../../backend/tests/test_trajdebug.py) · [归档回归](../../backend/tests/test_gdeclaw_archive.py)

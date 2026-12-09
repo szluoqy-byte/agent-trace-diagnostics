@@ -9,7 +9,7 @@ import threading
 import time
 from tracelens.diagnosis.engines.trajdebug.report import STAGES, VENDOR, verify_upstream
 from tracelens.model_runtime.headers import apply_headers, parse_headers
-from tracelens.model_runtime.concurrency import ModelSlots
+from tracelens.model_runtime.concurrency import ModelSlots, WORKSPACE_ENV
 from tracelens.model_runtime.prompt_language import localize_model
 from tracelens.model_runtime.request_log import model_call
 from tracelens.observability import log_event, log_exception, worker_logging
@@ -102,6 +102,11 @@ async def run(directory):
             stage_config = {"base_url": config["base_url"], "model": config["model"], "api_key": os.environ["OPENAI_API_KEY"],
                             "cache_url": str(cache / (cache_name + ".pkl")), "max_tokens": config["max_tokens"],
                             "llm_concurrency": config["llm_concurrency"], "llm_timeout_seconds": config["timeout"]}
+            if os.getenv(WORKSPACE_ENV):
+                # Upstream wall-clock timers include time spent waiting for an
+                # admission slot or RPM reset. Attach the timeout to HTTP I/O instead.
+                stage_config.update(request_timeout=float("inf"), llm_call_timeout=float("inf"),
+                                    llm_timeout_seconds=float("inf"))
             if key == "phase1":
                 # Upstream exposes this switch. Its clustering prompt has no
                 # 'json' keyword, which some compatible JSON-mode APIs require.

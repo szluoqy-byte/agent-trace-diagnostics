@@ -159,7 +159,8 @@ async def test_sdk_retries_share_call_id_and_hide_reflected_credentials(tmp_path
 
     with log_scope(service=service):
         transport = httpx.AsyncClient(transport=httpx.MockTransport(answer))
-        ModelSlots.for_settings(settings).attach_async(transport, operation="fixture", model="fixture")
+        ModelSlots.for_settings(settings).attach_async(transport, operation="fixture", model="fixture",
+                                                       wait_on_rate_limit=False)
         async with AsyncOpenAI(base_url="https://local-fixture.invalid", api_key="private-key",
                                max_retries=1, http_client=transport) as client:
             await complete_chat(client, model="fixture", messages=[{"role": "user", "content": "private-input"}])

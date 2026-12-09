@@ -143,6 +143,18 @@ def provider():
             if observe := state.get("observe_request"):
                 observe()
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if respond := state.get("http_override"):
+                if override := respond(request):
+                    status, headers, value = override
+                    body = json.dumps(value).encode()
+                    self.send_response(status)
+                    for name, field in headers.items():
+                        self.send_header(name, field)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
             messages = request["messages"]
             system = messages[0]["content"]
             user = messages[-1]["content"]

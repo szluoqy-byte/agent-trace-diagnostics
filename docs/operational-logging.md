@@ -30,6 +30,8 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 各引擎、综合分析、单条与任务级建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
 
+后台遇到临时限流时，`model.rate_limited` 记录状态码和 `retry_after_seconds`。限流后的 HTTP 尝试使用同一个 `model_call_id`，通过 `rate_limit_retry` 查看为同一请求安排的重发次数。请求发出前的排队和限流等待计入 `queue_wait_ms`。限流日志仅保存运行元数据。 [公共限流策略](algorithms/shared.md#3-引擎运行)
+
 CHIEF-S 阶段编号依次对应任务分解、子任务因果关系、Agent 与步骤数据流、Agent 因果关系、候选失败步骤和关键失败归因。看到 HTTP 413 时，可结合 `stage`、`request_bytes`、`response_type` 和 `provider_request_id` 定位网关或模型服务的拒绝记录。
 
 ## 查询示例

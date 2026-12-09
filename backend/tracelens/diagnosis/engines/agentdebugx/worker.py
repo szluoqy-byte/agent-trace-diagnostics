@@ -5,7 +5,6 @@ from dataclasses import asdict
 import json
 import os
 import sys
-from time import monotonic
 
 import httpx
 
@@ -28,13 +27,19 @@ from agentdebug.schema import AgentTrajectory, DiagnosticReport
 
 
 class InstrumentedHTTPX:
-    """Observe the vendored client's POSTs while it retains its retry logic."""
+    """Gate each POST in the vendored client's retry loop."""
+
+    def __init__(self, slots):
+        self.slots = slots
 
     def __getattr__(self, name):
         return getattr(httpx, name)
 
     def post(self, url, *, headers, json, timeout):
         with httpx.Client(timeout=timeout) as client:
+            if self.slots:
+                self.slots.attach(client, operation="agentdebugx", model=json.get("model"))
+                return client.post(url, headers=headers, json=json)
             request = client.build_request("POST", url, headers=headers, json=json)
             with model_attempt(request, operation="agentdebugx", model=json.get("model")) as complete:
                 response = client.send(request)
@@ -54,7 +59,6 @@ class WorkbenchModel(OpenAICompatClient):
         )
         self.configured_headers = parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS"))
         self.request_parameters = settings.get("request_parameters", {})
-        self.slots = ModelSlots.from_environment()
         self.language = normalize_prompt_language(settings["prompt_language"])
         self.max_tokens = settings["max_tokens"]
         self.calls = 0
@@ -98,10 +102,7 @@ class WorkbenchModel(OpenAICompatClient):
 
     def _post(self, url, headers, body, timeout):
         headers = merge_headers(headers, self.configured_headers)
-        started = monotonic()
-        with self.slots.request() if self.slots else contextlib.nullcontext():
-            with log_scope(queue_wait_ms=round((monotonic() - started) * 1000, 2)):
-                return super()._post(url, headers, {**body, **self.request_parameters}, timeout)
+        return super()._post(url, headers, {**body, **self.request_parameters}, timeout)
 
 
 def run(payload):
@@ -133,8 +134,9 @@ def run(payload):
 
 if __name__ == "__main__":
     with worker_logging(), log_scope(engine="agentdebugx"):
-        if CURRENT.get() is not None:
-            upstream_llm.httpx = InstrumentedHTTPX()
+        slots = ModelSlots.from_environment()
+        if slots or CURRENT.get() is not None:
+            upstream_llm.httpx = InstrumentedHTTPX(slots)
         with contextlib.redirect_stdout(sys.stderr):
             result = run(json.load(sys.stdin))
         print(json.dumps(result, ensure_ascii=False))

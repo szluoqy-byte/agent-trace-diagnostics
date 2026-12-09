@@ -10,13 +10,24 @@ import time
 from filelock import FileLock, Timeout
 
 from tracelens.model_runtime.connections import DATABASE_NAME
+from tracelens.model_runtime.rate_limit import rate_limit_delay, request_cooldown
 from tracelens.model_runtime.request_log import model_attempt
+from tracelens.observability import log_event, log_scope
 
 
 MAX_MODEL_CONCURRENCY = 16
 POLL_INTERVAL = 0.05
 WORKSPACE_ENV = "TRACELENS_MODEL_SLOT_WORKSPACE"
 LIMIT_ENV = "TRACELENS_MODEL_SLOT_LIMIT"
+
+
+def postpone_if_throttled(cooldown, response, *, operation, stage=None):
+    if cooldown is None or (delay := rate_limit_delay(response)) is None:
+        return False
+    cooldown.postpone(delay)
+    with log_scope(operation=operation, stage=stage):
+        log_event("model.rate_limited", level="WARNING", http_status=response.status_code, retry_after_seconds=delay)
+    return True
 
 
 def model_slot_environment(settings):
@@ -125,26 +136,52 @@ class ModelSlots:
         send = client.send
 
         def limited_send(request, *args, **kwargs):
+            cooldown = request_cooldown(self.directory, request, enabled=True, stream=kwargs.get("stream"))
             started = time.monotonic()
-            with self.request():
-                wait = round((time.monotonic() - started) * 1000, 2)
-                with model_attempt(request, operation=operation, model=model, stage=stage, queue_wait_ms=wait) as complete:
-                    response = send(request, *args, **kwargs)
-                    complete(response)
-                    return response
+            rate_retry = 0
+            while True:
+                if cooldown and (remaining := cooldown.remaining()) > 0:
+                    time.sleep(min(remaining, 60))
+                    continue
+                with self.request():
+                    if cooldown and cooldown.remaining() > 0:
+                        continue
+                    wait = round((time.monotonic() - started) * 1000, 2)
+                    with model_attempt(request, operation=operation, model=model, stage=stage, queue_wait_ms=wait,
+                                       rate_limit_retry=rate_retry) as complete:
+                        response = send(request, *args, **kwargs)
+                        complete(response)
+                    if not postpone_if_throttled(cooldown, response, operation=operation, stage=stage):
+                        return response
+                    response.close()
+                rate_retry += 1
+                started = time.monotonic()
 
         client.send = limited_send
 
-    def attach_async(self, client, *, operation="inference", model=None):
+    def attach_async(self, client, *, operation="inference", model=None, wait_on_rate_limit=True):
         send = client.send
 
         async def limited_send(request, *args, **kwargs):
+            cooldown = request_cooldown(self.directory, request, enabled=wait_on_rate_limit, stream=kwargs.get("stream"))
             started = time.monotonic()
-            async with self.async_request():
-                wait = round((time.monotonic() - started) * 1000, 2)
-                with model_attempt(request, operation=operation, model=model, queue_wait_ms=wait) as complete:
-                    response = await send(request, *args, **kwargs)
-                    complete(response)
-                    return response
+            rate_retry = 0
+            while True:
+                if cooldown and (remaining := cooldown.remaining()) > 0:
+                    await asyncio.sleep(min(remaining, 60))
+                    continue
+                async with self.async_request():
+                    if cooldown and cooldown.remaining() > 0:
+                        continue
+                    wait = round((time.monotonic() - started) * 1000, 2)
+                    with model_attempt(request, operation=operation, model=model, queue_wait_ms=wait,
+                                       rate_limit_retry=rate_retry) as complete:
+                        response = await send(request, *args, **kwargs)
+                        complete(response)
+                    if not postpone_if_throttled(cooldown, response, operation=operation):
+                        return response
+                    await response.aclose()
+                rate_retry += 1
+                started = time.monotonic()
 
         client.send = limited_send
