@@ -165,6 +165,7 @@ async def diagnose_agentdebugx(trace, settings, progress):
     request = to_agentdebugx(trace)
     payload = {
         "trajectory": request, "outcome": trace.outcome,
+        "outcome_deviation": trace.outcome_deviation,
         "settings": {key: getattr(settings, key) for key in
                      ("model", "base_url", "prompt_language", "timeout", "max_retries", "max_tokens", "request_parameters")},
     }

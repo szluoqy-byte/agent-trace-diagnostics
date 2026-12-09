@@ -47,6 +47,8 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"诊断引擎：{label}", ""]
         if algorithm == "CHIEF" and (agent := result.get("root_cause_agent")):
             lines += [f"根因 Agent：{agent}", ""]
+    if deviation := result.get("outcome_deviation"):
+        lines += ["## 事后验收说明", "", *("> " + line for line in deviation.splitlines()), ""]
     synthesis = result.get("synthesis") or {}
     if "critical_step" in synthesis:
         lines += ["## 综合分析", "", synthesis["summary"], ""]

@@ -16,7 +16,7 @@ import Inspector from '../diagnosis/Inspector'
 import ProcessQualityPanel from '../diagnosis/ProcessQualityPanel'
 import TraceAnalysisHistory from './TraceAnalysisHistory'
 import TraceDetailLayout from './TraceDetailLayout'
-import {TraceContextPanel} from './TraceInfoPanel'
+import {TraceAcceptancePanel,TraceContextPanel} from './TraceInfoPanel'
 
 export function TraceDiagnosisHeading({trace, status, context, actions}: {
   trace:Trace; status:string; context?:ReactNode; actions:ReactNode
@@ -83,6 +83,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     <div className="trace-detail-tools">
       <div className="trace-detail-disclosures">
         <TraceContextPanel description={trace.data.task_description}/>
+        <TraceAcceptancePanel current={trace.data.outcome_deviation}
+          analyzed={job?.status === 'completed' && report ? report.outcome_deviation ?? '' : undefined} historical={historical}/>
         {report ? <DiagnosisUsage report={report}/> : null}
         <TraceAnalysisHistory traceId={trace.id} params={historyParams} selectedId={job?.id}/>
         {disclosures}

@@ -13,6 +13,9 @@ from tracelens.config import Settings
 from tracelens.diagnosis.engines.chief.runner import (
     diagnose_chief, present_chief, run_pipeline, to_chief, valid_partition,
 )
+from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
+from tracelens.diagnosis.input import to_unified
+from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.model_runtime.errors import ModelError
 from tracelens.main import create_app
 from tracelens.model_runtime.concurrency import ModelSlots
@@ -39,6 +42,47 @@ def chief_answer(system, user, *, step=1, quote="issue_refund()"):
     if "Data_Transfer:" in user:
         return "[]"
     return f"The Subtask Name: {name}\nStep Range: 0-3\nThe Oracle: Check approval\nEvidence: Request and result"
+
+
+@pytest.mark.parametrize("language, label", [
+    ("zh", "事后验收上下文（执行结束后填写）"),
+    ("en", "Post-run acceptance context (recorded after execution)"),
+])
+async def test_deep_uses_acceptance_context_without_changing_execution_inputs(tmp_path, provider, language, label):
+    endpoint, requests, state = provider
+    state.update(extra_request_reply=chief_answer, critical_step=1)
+    settings = Settings(data_dir=tmp_path, base_url=endpoint, model="fixture", prompt_language=language, max_retries=0)
+    trace = pipeline_trace()
+    original_inputs = (to_unified(trace), to_chief(trace), to_agentdebugx(trace))
+    trace.outcome_deviation = "验收发现：退款无审批依据。" + ("补充说明" * 60) + " END_OF_REVIEW"
+    assert original_inputs == (to_unified(trace), to_chief(trace), to_agentdebugx(trace))
+
+    async def progress(*_):
+        pass
+
+    first = await diagnose_trace(trace, settings, progress, mode="deep")
+    assert first["outcome_deviation"] == trace.outcome_deviation
+    assert {name: run["status"] for name, run in first["engine_runs"].items()} == {
+        "agentdebugx": "completed", "chief": "completed", "trajdebug": "completed",
+    }
+    forwarded = []
+    for call in requests:
+        messages = call["request"]["messages"]
+        system, user = messages[0]["content"], messages[-1]["content"]
+        if "END_OF_REVIEW" in user:
+            assert label in user and trace.outcome_deviation in user
+            assert call["stage"] not in {"compression", "clustering", "state"}
+            forwarded.append((call["stage"], system, user))
+    assert {"detection", "attribution"} <= {stage for stage, *_ in forwarded}
+    assert sum(system.startswith(("Analyze the supplied run", "分析提供的执行轨迹")) for _, system, _ in forwarded) == 6
+    assert any("mode=post_run_acceptance" in user for _, _, user in forwarded)
+
+    requests.clear()
+    trace.outcome_deviation = "更新了退款验收记录。"
+    second = await diagnose_trace(trace, settings, progress, mode="deep")
+    assert second["outcome_deviation"] == trace.outcome_deviation
+    assert len(requests) >= len(forwarded)
+    assert any(trace.outcome_deviation in msg["content"] for call in requests for msg in call["request"]["messages"])
 
 
 def test_chief_accepts_equivalent_step_ranges_without_shifting_optional_fields():

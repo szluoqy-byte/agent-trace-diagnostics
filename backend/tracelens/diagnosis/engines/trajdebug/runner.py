@@ -34,6 +34,8 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
     headers = config.pop("headers", {})
     if not config["request_parameters"]:
         config.pop("request_parameters")
+    if trace.outcome_deviation:
+        config["outcome_deviation"] = trace.outcome_deviation
     cache_config = {key: value for key, value in config.items() if key != "cluster_json_mode"}
     cache_config["headers"] = headers
     cache_key = [unified, cache_config, UPSTREAM_COMMIT]

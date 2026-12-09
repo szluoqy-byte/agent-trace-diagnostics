@@ -3,9 +3,9 @@ from collections import Counter
 from typing import Literal
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import Field
+from pydantic import Field, model_validator
 from tracelens.contracts import Contract
-from tracelens.trajectories.models import Trajectory, trajectory_format
+from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.ingest import WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
@@ -33,9 +33,16 @@ class TaskCreate(Contract):
     trace_ids: list[str] | None = Field(default=None, min_length=1, max_length=500)
     excluded_files: list[str] = Field(default_factory=list, max_length=50)
     unknown_outcome: Literal['', 'failed', 'succeeded'] = ''
+    unknown_outcome_deviation: OutcomeDeviation = ''
     start: bool = False
     reject_active: bool = False
     auto_feedback: bool = False
+
+    @model_validator(mode="after")
+    def check_deviation(self):
+        if self.unknown_outcome_deviation and (not self.preview_id or self.unknown_outcome != 'failed'):
+            raise ValueError('仅支持为本次上传中标为业务失败的未知轨迹填写偏差分析')
+        return self
 
 
 class RunCreate(Contract):
@@ -249,7 +256,7 @@ def attach_task_routes(app, store, settings, job_view):
                 raise HTTPException(409, '上传校验已过期，请重新选择文件')
             if not set(body.excluded_files)<={f['id'] for f in preview}:
                 raise HTTPException(422, '排除的文件不存在')
-            seen = set()
+            by_digest = {}
             for file in preview:
                 if file['id'] in body.excluded_files:
                     continue
@@ -261,10 +268,12 @@ def attach_task_routes(app, store, settings, job_view):
                     t = Trajectory.model_validate(value)
                     if t.outcome=='unknown' and body.unknown_outcome:
                         t.outcome = body.unknown_outcome
+                        t.outcome_deviation = body.unknown_outcome_deviation
                     digest = fingerprint(t)
-                    if digest not in seen:
-                        seen.add(digest)
-                        traces.append(t)
+                    existing = by_digest.get(digest)
+                    if existing is None or (t.outcome_deviation and not existing.outcome_deviation):
+                        by_digest[digest] = t
+            traces = list(by_digest.values())
         else:
             if body.source_task_id:
                 require_task(body.source_task_id)

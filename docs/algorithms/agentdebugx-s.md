@@ -16,6 +16,10 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 | Attribute · 最终解释 | 围绕已选事件生成摘要、引文和建议，校验事件引用，必要时从该事件提供回退引文。 | **改造提示词。** 中文覆盖根因解释、证据线索和回退文案。 [中英文模板](../../backend/tracelens/diagnosis/engines/agentdebugx/prompts.py) |
 | Recover 与 Rerun | Recover 提供方案，Rerun 从检查点分支执行并评估修复。 | **接入范围。** 调用 `DeepDebugRecovery.suggest` 保存只读方案。业务 Agent 的分支执行与修复验收由业务侧处理。 [恢复建议入口](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) |
 
+## 新增的事后验收线索
+
+启发式检测结束后，有偏差说明的失败轨迹通过 DeepDebug 原生 `prior_findings` 增加一条无步骤的线索。在渲染先验提示时，工作台追加完整的独立验收上下文，避免原生证据字段截断说明。模型按轨迹复核线索，原生检测发现和事件流仍保持原样。复用已有归因请求。 [工作台运行边界](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) · [公共输入](shared.md#2-任务分流与分析输入)
+
 ## 新增的结果校验
 
 两个检查都复用当前运行的数据，无额外模型调用。

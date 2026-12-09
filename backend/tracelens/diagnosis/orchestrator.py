@@ -53,6 +53,8 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
         report = await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
     else:
         report = await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
+    if trace.outcome_deviation:
+        report = {**report, "outcome_deviation": trace.outcome_deviation}
     return {**report, "input_snapshot": snapshot} if snapshot else report
 
 

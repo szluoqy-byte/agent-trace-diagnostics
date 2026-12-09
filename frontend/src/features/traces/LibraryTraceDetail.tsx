@@ -60,12 +60,18 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     actions={jobId ? null : needsOutcome ? <button type="button" className="primary small" disabled={busy}
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>补充业务结果
-    </button> : <button type="button" className="primary small" disabled={busy || running}
+    </button> : <>
+    {trace.data.outcome === 'failed' ? <button type="button" className="secondary small" disabled={busy || running}
+      onClick={() => setEditingOutcome(true)}>
+      <SquarePen size={14} aria-hidden="true"/>{trace.data.outcome_deviation ? '编辑偏差分析' : '补充偏差分析'}
+    </button> : null}
+    <button type="button" className="primary small" disabled={busy || running}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:trace.data.input_format ?? undefined, diagnosis:latest?.status}])}>
       <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '重新分析' : '启动分析'}
-    </button>}/>
-    {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome}]}
+    </button></>}/>
+    {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,
+      outcome_deviation:trace.data.outcome_deviation}]}
       onClose={() => setEditingOutcome(false)}/> : null}
   </>
 }

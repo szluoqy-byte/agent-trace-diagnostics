@@ -16,6 +16,10 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 
 **改造 · 中文运行时提示。** 五个阶段共用模型入口。英语使用上游提示词，中文在调用处加语言指令，保留原来的字段、枚举和分类术语。 [语言入口](../../backend/tracelens/model_runtime/prompt_language.py) · [阶段执行](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py)
 
+## 新增的事后验收上下文
+
+失败轨迹填写偏差说明后，运行器在 Stage B 触发检测与 C Phase 3 关键归因的已有模型请求中附加独立验收段落。说明用于确定需要解释的偏差，触发和归因仍依赖原有步骤及原文。压缩、聚类和生命周期阶段继续消费上游输入和产物。说明随正式报告保存并参与阶段缓存区分。 [TrajDebug 工作进程](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [公共输入](shared.md#2-任务分流与分析输入)
+
 ## 新增的报告后处理
 
 下列步骤均使用现有产物完成，无额外模型调用。

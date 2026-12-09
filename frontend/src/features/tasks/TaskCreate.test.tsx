@@ -67,6 +67,31 @@ it('identifies an unsupported file and lets the user exclude it before saving', 
   expect(save.disabled).toBe(false)
 })
 
+it('makes the acceptance note optional and sends it only for newly failed traces', async () => {
+  vi.mocked(api).mockResolvedValue({id:'preview', files:[
+    {id:'0', name:'trace.json', formats:['deepagent'], count:1, errors:[]},
+  ], rows:[{id:'unknown', file_id:'0', outcome:'unknown', fingerprints:{failed:'failed',succeeded:'succeeded'}}]})
+  vi.mocked(post).mockResolvedValue({task_id:'task', run_id:null})
+  renderUpload()
+  fireEvent.change(screen.getByLabelText('选择轨迹文件'), {target:{files:[new File(['{}'], 'trace.json')]}})
+  const result = await screen.findByRole('combobox', {name:'补充缺失的业务结果'})
+  const field = {name:/业务结果偏差分析/}
+  expect(screen.queryByRole('textbox',field)).toBeNull()
+  fireEvent.change(result,{target:{value:'failed'}})
+  const save = screen.getByRole<HTMLButtonElement>('button',{name:'保存草稿'})
+  expect(save.disabled).toBe(false)
+  fireEvent.change(screen.getByRole('textbox',field),{target:{value:'  第 5 页缺少图表来源  '}})
+  fireEvent.click(save)
+  await waitFor(()=>expect(post).toHaveBeenLastCalledWith('/tasks',expect.objectContaining({
+    unknown_outcome:'failed', unknown_outcome_deviation:'第 5 页缺少图表来源',
+  })))
+  fireEvent.change(result,{target:{value:'succeeded'}})
+  expect(screen.queryByRole('textbox',field)).toBeNull()
+  fireEvent.click(save)
+  expect(post).toHaveBeenLastCalledWith('/tasks',expect.objectContaining({unknown_outcome:'succeeded'}))
+  expect(vi.mocked(post).mock.lastCall?.[1]).not.toHaveProperty('unknown_outcome_deviation')
+})
+
 it('preselects Standard, describes when to use each level, and saves Deep', async () => {
   vi.mocked(api).mockResolvedValue({id:'preview', files:[
     {id:'0', name:'deepagent.json', formats:['deepagent'], count:1, errors:[]},

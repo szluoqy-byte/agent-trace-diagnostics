@@ -28,3 +28,19 @@ export function TraceContextPanel({description}: {description?:string|null}) {
     </p>
   </TraceInfoPanel>
 }
+
+export function TraceAcceptancePanel({current='', analyzed, historical}: {
+  current?:string; analyzed?:string; historical:boolean
+}) {
+  if (!analyzed && (historical || !current)) return null
+  return <TraceInfoPanel title="业务结果偏差分析" icon={FileText}>
+    {analyzed !== undefined ? <section className="trace-acceptance-section">
+      <h3>本次分析使用的事后验收说明</h3>
+      <p className="trace-context-description">{analyzed || '本次分析未使用偏差说明。'}</p>
+    </section> : null}
+    {!historical && current !== analyzed ? <section className="trace-acceptance-section">
+      <h3>{analyzed !== undefined ? '当前事后验收说明' : '事后验收说明'}</h3>
+      <p className="trace-context-description">{current || '当前未填写偏差说明。'}</p>
+    </section> : null}
+  </TraceInfoPanel>
+}

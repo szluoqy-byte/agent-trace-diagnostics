@@ -310,6 +310,47 @@ def test_library_batch_outcome_only_changes_pending_records(tmp_path):
     assert client.patch(path, json={'ids':pending,'outcome':'unknown'}).status_code == 422
 
 
+def test_acceptance_deviation_edits_preserve_trace_identity_and_completed_report(tmp_path):
+    app, client, known = setup(tmp_path, 1)
+    store = app.state.store
+    unknown = demo_trace().model_copy(update={'task_id':'unlabeled', 'outcome':'unknown'})
+    trace_id = store.add_trace(unknown)['id']
+    endpoint = f'/api/trace-library/{trace_id}/outcome'
+    value = 'PPT 第 5 页缺少来源'
+    assert client.patch(endpoint, json={'outcome':'succeeded', 'outcome_deviation':value}).status_code == 422
+    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':'a'*2001}).status_code == 422
+    assert client.patch('/api/trace-library/outcomes', json={
+        'ids':[trace_id, known[0]], 'outcome':'failed', 'outcome_deviation':'  ' + value + '  ',
+    }).json()['updated_ids'] == [trace_id]
+    assert store.trace(known[0])['data'].get('outcome_deviation', '') == ''
+    assert store.trace(trace_id)['data']['outcome_deviation'] == value
+    assert store.add_trace(unknown)['id'] == trace_id
+
+    task = create(client, [trace_id], start=True)
+    job_id = store.run_rows(task['run_id'])[0]['job_id']
+    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':''}).status_code == 409
+    store.update(job_id, status='completed', progress=100, result={**demo_report(), 'outcome_deviation':value})
+    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':''}).status_code == 200
+    assert store.trace(trace_id)['data']['outcome_deviation'] == ''
+    assert store.job(job_id)['result']['outcome_deviation'] == value
+    assert value in client.get(f'/api/jobs/{job_id}/export?format=md').text
+
+
+def test_upload_applies_acceptance_deviation_to_newly_labeled_trajectories(tmp_path, deepagent_template):
+    app, client, _ = setup(tmp_path, 0)
+    files = {'files':('trace.json', json.dumps(deepagent_template), 'application/json')}
+    preview = client.post('/api/import/preview', files=files).json()
+    body = {'name':'验收', 'preview_id':preview['id'], 'unknown_outcome_deviation':'交付件不符合验收要求'}
+    assert client.post('/api/tasks', json={**body, 'unknown_outcome':'succeeded'}).status_code == 422
+    labelled = {**body, 'unknown_outcome':'failed'}
+    result = client.post('/api/tasks', json=labelled)
+    assert result.status_code == 200, result.text
+    trace, = app.state.store.task_inputs(result.json()['task_id'])
+    assert trace['data']['outcome_deviation'] == body['unknown_outcome_deviation']
+    assert client.post('/api/tasks', json=labelled).status_code == 200
+    assert client.post('/api/tasks', json={**labelled, 'unknown_outcome_deviation':'不同的说明'}).status_code == 409
+
+
 def test_library_import_time_filters_pages_and_cross_page_selection(tmp_path):
     app,client,ids = setup(tmp_path, 14)
     dates = ['2026-11-22T15:59:59.999999+00:00','2026-11-22T16:00:00+00:00']

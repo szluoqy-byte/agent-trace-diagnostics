@@ -10,6 +10,7 @@ import time
 from tracelens.diagnosis.engines.trajdebug.report import STAGES, VENDOR, verify_upstream
 from tracelens.model_runtime.headers import apply_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots, WORKSPACE_ENV
+from tracelens.diagnosis.acceptance import acceptance_context, attach_acceptance_context
 from tracelens.model_runtime.prompt_language import localize_model
 from tracelens.model_runtime.request_log import model_call
 from tracelens.observability import log_event, log_exception, worker_logging
@@ -78,6 +79,7 @@ async def run(directory):
     from stage_c_phase2_state import Phase2Annotator
     from stage_c_phase3_assemble import Phase3Assembler
     config = json.loads((directory / "settings.json").read_text(encoding="utf-8"))
+    acceptance = acceptance_context(config.get("outcome_deviation"), config.get("prompt_language", "en"))
     cache = Path(config["cache_dir"])
     cache.mkdir(parents=True, exist_ok=True)
     usage = Usage()
@@ -117,6 +119,8 @@ async def run(directory):
                 model = getattr(stage, "compress_model", None) or stage.model
                 apply_headers(model, parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS")))
                 localize_model(model, config.get("prompt_language", "en"))
+                if acceptance and key in {"stage_b", "final"}:
+                    attach_acceptance_context(model, acceptance)
                 usage.attach(model, config, stage=key)
                 try:
                     if key == "stage_a":

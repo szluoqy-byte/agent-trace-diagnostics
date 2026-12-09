@@ -219,18 +219,18 @@ class TaskStore:
             return {'latest':diagnoses.get(row['latest_id']), 'selected':diagnoses.get(selected_id),
                     'current_job_id':row['result_id'] or row['latest_id'], 'task_count':row['task_count']}
 
-    def fill_trace_outcome(self, trace_id, outcome):
+    def fill_trace_outcome(self, trace_id, outcome, outcome_deviation=None):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            self._fill_trace_outcome(db, trace_id, outcome)
+            self._fill_trace_outcome(db, trace_id, outcome, outcome_deviation, edit_existing=True)
 
-    def fill_trace_outcomes(self, trace_ids, outcome):
+    def fill_trace_outcomes(self, trace_ids, outcome, outcome_deviation=None):
         updated, skipped = [], []
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             for trace_id in dict.fromkeys(trace_ids):
                 try:
-                    changed = self._fill_trace_outcome(db, trace_id, outcome)
+                    changed = self._fill_trace_outcome(db, trace_id, outcome, outcome_deviation)
                 except (LookupError, ValueError) as exc:
                     skipped.append({'id':trace_id, 'reason':str(exc)})
                 else:
@@ -241,12 +241,14 @@ class TaskStore:
         return {'updated_ids':updated, 'skipped':skipped}
 
     @staticmethod
-    def _fill_trace_outcome(db, trace_id, outcome):
+    def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False):
         row = db.execute('SELECT data FROM traces WHERE id=?', (trace_id,)).fetchone()
         if row is None:
             raise LookupError('轨迹不存在')
         trace = Trajectory.model_validate_json(row['data'])
         if trace.outcome == outcome:
+            if edit_existing and outcome == 'failed' and outcome_deviation is not None:
+                return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, outcome_deviation)
             return False
         if trace.outcome != 'unknown':
             raise ValueError('此轨迹已填写业务结果，请刷新后查看。')
@@ -255,8 +257,18 @@ class TaskStore:
         digest = fingerprint(trace.model_copy(update={'outcome':outcome}))
         if db.execute('SELECT 1 FROM traces WHERE hash=? AND id!=?', (digest, trace_id)).fetchone():
             raise ValueError('该轨迹已按所选业务结果入库，请使用已有的轨迹。')
-        db.execute("UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?) WHERE id=?",
-                   (digest, outcome, trace_id))
+        db.execute("UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?) WHERE id=?",
+                   (digest, outcome, outcome_deviation or '', trace_id))
+        return True
+
+    @staticmethod
+    def _update_outcome_deviation(db, trace_id, previous, value):
+        if previous == value:
+            return False
+        if db.execute("SELECT 1 FROM jobs WHERE trace_id=? AND status IN ('queued','running') LIMIT 1",
+                      (trace_id,)).fetchone():
+            raise ValueError('该轨迹正在分析，请在分析结束后修改业务结果偏差分析。')
+        db.execute("UPDATE traces SET data=json_set(data,'$.outcome_deviation',?) WHERE id=?", (value, trace_id))
         return True
 
     def trace_library_history(self, trace_id, *, latest_only=False):
@@ -384,7 +396,20 @@ class TaskStore:
         from tracelens.storage.sqlite import now
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            ids = list(dict.fromkeys(trace_ids if trace_ids is not None else [self._insert_trace(db, t) for t in traces]))
+            if trace_ids is None:
+                trace_ids_to_use = []
+                for trace in traces:
+                    trace_id = self._insert_trace(db, trace)
+                    if trace.outcome_deviation:
+                        existing = db.execute("SELECT json_extract(data,'$.outcome_deviation') FROM traces WHERE id=?",
+                                              (trace_id,)).fetchone()[0] or ''
+                        if existing and existing != trace.outcome_deviation:
+                            raise ValueError('有重复轨迹已填写不同的业务结果偏差分析，请在轨迹库中核对后重试。')
+                        self._update_outcome_deviation(db, trace_id, existing, trace.outcome_deviation)
+                    trace_ids_to_use.append(trace_id)
+            else:
+                trace_ids_to_use = trace_ids
+            ids = list(dict.fromkeys(trace_ids_to_use))
             if trace_ids is not None and len(ids) != db.execute(
                 'SELECT COUNT(*) FROM traces WHERE id IN (SELECT value FROM json_each(?))', (json.dumps(ids),)
             ).fetchone()[0]:

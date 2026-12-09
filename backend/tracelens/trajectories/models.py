@@ -1,10 +1,13 @@
 """Canonical trajectory and evidence-source contracts shared across engines."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from tracelens.contracts import Contract
+
+
+OutcomeDeviation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
 class OTelSource(Contract):
@@ -86,6 +89,7 @@ class Trajectory(Contract):
     dataset: str = "custom"
     task_description: str = ""
     outcome: Literal["failed", "succeeded", "unknown"] = "unknown"
+    outcome_deviation: OutcomeDeviation = ""
     messages: list[Message] = Field(min_length=1, max_length=20000)
     context: str = ""
     source: str = ""
@@ -101,6 +105,8 @@ class Trajectory(Contract):
 
     @model_validator(mode="after")
     def indices(self):
+        if self.outcome_deviation and self.outcome != "failed":
+            raise ValueError("仅业务失败的轨迹支持填写业务结果偏差分析")
         if any(m.step != i for i, m in enumerate(self.messages)):
             raise ValueError("step 必须是从 0 开始的连续消息索引")
         if len({s.source_id for s in self.runtime_inputs}) != len(self.runtime_inputs):
@@ -111,7 +117,8 @@ class Trajectory(Contract):
 
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.
-        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity"}
+        # Outcome deviation is post-run metadata with its own report snapshot.
+        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "outcome_deviation"}
         if self.gdeclaw is None or not fingerprint:
             excluded.add("gdeclaw")
         if fingerprint:

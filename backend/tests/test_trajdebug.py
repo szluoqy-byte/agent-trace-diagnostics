@@ -10,6 +10,7 @@ from tracelens.config import Settings
 from tracelens.evaluation.demo import demo_trace, demo_report
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose
 from tracelens.model_runtime.errors import ModelError
+from tracelens.model_runtime.prompt_language import ZH_PROMPT_INSTRUCTION
 from tracelens.trajectories.models import Message, Trajectory, RuntimeInput
 from tracelens.trajectories.ingest import normalize, parse_upload
 from tracelens.diagnosis.engines.trajdebug.report import present_report, verify_upstream
@@ -162,6 +163,7 @@ def provider():
             extra = state.get("extra_reply")
             request_reply = state.get("extra_request_reply")
             additional = request_reply(system, user) if request_reply else extra(system) if extra else None
+            system = system.removeprefix(ZH_PROMPT_INSTRUCTION + "\n\n")
             if additional is not None and (status := state.get("agentdebugx_error_status")):
                 self.send_error(status, "private gateway detail")
                 return

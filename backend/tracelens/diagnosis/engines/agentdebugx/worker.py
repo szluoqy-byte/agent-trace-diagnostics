@@ -8,6 +8,7 @@ import sys
 
 import httpx
 
+from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.model_runtime.headers import merge_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.request_log import model_attempt, model_call
@@ -23,7 +24,7 @@ from agentdebug.diagnose.profiles.deepdebug import DeepDebugAnalyzer
 from agentdebug.diagnose.recover import DeepDebugRecovery
 from agentdebug.runtime import OpenAICompatClient, extract_json_block
 from agentdebug.runtime import llm as upstream_llm
-from agentdebug.schema import AgentTrajectory, DiagnosticReport
+from agentdebug.schema import AgentTrajectory, DiagnosticReport, FailureFinding, FailureMode
 
 
 class InstrumentedHTTPX:
@@ -50,7 +51,7 @@ class InstrumentedHTTPX:
 class WorkbenchModel(OpenAICompatClient):
     """Apply connection settings and language at the upstream client boundary."""
 
-    def __init__(self, settings):
+    def __init__(self, settings, *, outcome_deviation=""):
         base_url = settings["base_url"].strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
         super().__init__(
             base_url=base_url, api_key=os.environ["OPENAI_API_KEY"], model=settings["model"],
@@ -60,6 +61,7 @@ class WorkbenchModel(OpenAICompatClient):
         self.configured_headers = parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS"))
         self.request_parameters = settings.get("request_parameters", {})
         self.language = normalize_prompt_language(settings["prompt_language"])
+        self.acceptance = acceptance_context(outcome_deviation, self.language)
         self.max_tokens = settings["max_tokens"]
         self.calls = 0
         self.valid_responses = 0
@@ -98,7 +100,8 @@ class WorkbenchModel(OpenAICompatClient):
 
     def format_diagnostic_prompt(self, key, default, values):
         self.stage = key
-        return render_diagnostic_prompt(self.language, key, default, values)
+        prompt = render_diagnostic_prompt(self.language, key, default, values)
+        return prompt + self.acceptance if key == "refine.prior_signals" else prompt
 
     def _post(self, url, headers, body, timeout):
         headers = merge_headers(headers, self.configured_headers)
@@ -107,7 +110,7 @@ class WorkbenchModel(OpenAICompatClient):
 
 def run(payload):
     trajectory = AgentTrajectory.model_validate(payload["trajectory"])
-    model = WorkbenchModel(payload["settings"])
+    model = WorkbenchModel(payload["settings"], outcome_deviation=payload.get("outcome_deviation", ""))
     detection = HeuristicAnalyzer().analyze(trajectory)
     links = []
     if payload["outcome"] == "succeeded":
@@ -115,7 +118,16 @@ def run(payload):
         report = DiagnosticReport(trace_id=trajectory.trace_id, task_id=trajectory.task_id, summary=summary,
                                   metadata={"task_success": True})
     else:
-        analysis = DeepDebugAnalyzer(llm=model, prior_findings=detection.findings).analyze(trajectory)
+        prior_findings = detection.findings
+        if model.acceptance:
+            # A step-less lead enables the native prior-signals hook. The full
+            # observation is rendered separately from the 200-character evidence field.
+            acceptance_lead = FailureFinding(failure_mode=FailureMode(
+                mode_id="post_run_acceptance", name="Post-run acceptance",
+                family="external_context", description="Business deviation reported after execution.",
+            ))
+            prior_findings = [acceptance_lead, *prior_findings]
+        analysis = DeepDebugAnalyzer(llm=model, prior_findings=prior_findings).analyze(trajectory)
         if not model.valid_responses:
             # Upstream may catch model exceptions and fall back to heuristics.
             return {"failure": model.failure}

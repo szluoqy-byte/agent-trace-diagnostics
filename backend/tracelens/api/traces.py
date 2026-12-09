@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError, model_validator
 
 from tracelens.contracts import Contract
 from tracelens.evaluation.samples import load_official_samples
@@ -23,13 +23,20 @@ from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
 from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
-from tracelens.trajectories.models import trajectory_format
+from tracelens.trajectories.models import OutcomeDeviation, trajectory_format
 
 from .records import json_packet, require_trace, write_or_conflict
 
 
 class TraceOutcome(Contract):
     outcome: Literal['failed','succeeded']
+    outcome_deviation: OutcomeDeviation | None = None
+
+    @model_validator(mode="after")
+    def check_deviation(self):
+        if self.outcome_deviation and self.outcome != 'failed':
+            raise ValueError('仅业务失败的轨迹支持填写业务结果偏差分析')
+        return self
 
 
 class TraceOutcomeBatch(TraceOutcome):
@@ -101,14 +108,14 @@ def attach_trace_routes(app, store, settings):
     @app.patch('/api/trace-library/{trace_id}/outcome')
     def fill_trace_outcome(trace_id: str, body: TraceOutcome):
         try:
-            write_or_conflict(lambda: store.fill_trace_outcome(trace_id, body.outcome))
+            write_or_conflict(lambda: store.fill_trace_outcome(trace_id, body.outcome, body.outcome_deviation))
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         return {'outcome':body.outcome}
 
     @app.patch('/api/trace-library/outcomes')
     def fill_trace_outcomes(body: TraceOutcomeBatch):
-        result = store.fill_trace_outcomes(body.ids, body.outcome)
+        result = store.fill_trace_outcomes(body.ids, body.outcome, body.outcome_deviation)
         log_event("trace.batch_outcome_set", outcome=body.outcome, trace_count=len(body.ids))
         return result
 

@@ -17,6 +17,7 @@ from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event, log_scope
+from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.diagnosis.input import to_unified
 from tracelens.diagnosis.engines.upstream import VENDOR_ROOT, verify_source_tree
 from tracelens.diagnosis.engines.chief import CHIEF_COMMIT, CHIEF_URL, CHIEF_VERSION
@@ -157,6 +158,7 @@ async def diagnose_chief(trace, settings, progress):
         output = {"final": {"mistake_step": None, "mistake_agent": None, "reason": message, "quote": ""}}
     else:
         base = settings.base_url.strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
+        acceptance = acceptance_context(trace.outcome_deviation, language)
         headers = merge_headers({"Authorization": f"Bearer {settings.api_key or 'EMPTY'}"}, settings.headers)
         trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -178,7 +180,7 @@ async def diagnose_chief(trace, settings, progress):
                             client, model=settings.model, max_tokens=settings.max_tokens, temperature=0.0,
                             extra_body=settings.request_parameters or None,
                             messages=[{"role": "system", "content": chief_prompts.SYSTEM_PROMPTS[language]},
-                                      {"role": "user", "content": prompt}],
+                                      {"role": "user", "content": prompt + acceptance}],
                         )
                     if response.usage:
                         for field in ("prompt_tokens", "completion_tokens"):
