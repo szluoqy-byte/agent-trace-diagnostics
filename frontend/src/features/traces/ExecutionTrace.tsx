@@ -6,6 +6,7 @@ import CallTimeline, {durationLabel} from './CallTimeline'
 import Tabs from '../../components/Tabs'
 import TraceViewer from './TraceViewer'
 import GDEClawPacket from './GDEClawPacket'
+import {revealTraceItem} from './revealTraceItem'
 
 interface Call {
   span_id: string
@@ -66,8 +67,9 @@ function CallRecord({call, traceId, parentTitle, steps, critical, focused, selec
     if (!focused || !element) return
     element.open = true
     setOpen(true)
-    element.querySelector('summary')?.focus({preventScroll:true})
-    element.scrollIntoView?.({block:'nearest'})
+    const viewport = element.closest<HTMLElement>('.execution-calls')
+    const summary = element.querySelector('summary')
+    if (viewport && summary) return revealTraceItem(viewport, summary, summary)
   }, [focused, selection])
   const hasModelInput = gdeclaw ? !!call.has_request : call.input != null
     && ['LLM', 'chat', 'text_completion', 'generate_content'].includes(String(call.kind))

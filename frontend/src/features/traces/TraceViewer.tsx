@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, ChevronDown } from 'lucide-react'
 import type { Evidence, Message, OTelProvenance, OTelSpan } from '../../types'
 import GDEClawPacket from './GDEClawPacket'
+import { revealTraceItem } from './revealTraceItem'
 
 function MessageSources({message, spans}: {message:Message; spans:Map<string,OTelSpan>}) {
   const [open, setOpen] = useState(false)
@@ -26,19 +27,23 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
   const [role, setRole] = useState('all')
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const viewport = useRef<HTMLDivElement>(null)
+  const revealed = useRef<Evidence | null>(null)
   const spans = useMemo(() => new Map(otel?.spans.map(record => [record.span.spanId.toLowerCase(), record])), [otel])
   useEffect(() => {
     if (!selection || selection.step == null) return
     const step = selection.step
-    setQuery(''); setRole('all'); setExpanded(old => new Set([...old, step]))
-    const timer = setTimeout(() => {
-      const message = viewport.current?.querySelector<HTMLElement>(`[data-step="${step}"]`)
-      if(!message)return
-      message.focus({preventScroll:true})
-      message.scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'})
-    },50)
-    return () => clearTimeout(timer)
+    setQuery('')
+    setRole('all')
+    setExpanded(old => old.has(step) ? old : new Set([...old, step]))
   }, [selection])
+  useEffect(() => {
+    if (selection?.step == null || revealed.current === selection || query || role !== 'all' || !expanded.has(selection.step)) return
+    const container = viewport.current
+    const message = container?.querySelector<HTMLElement>(`[data-step="${selection.step}"]`)
+    if (!container || !message) return
+    revealed.current = selection
+    return revealTraceItem(container, message, message.querySelector('mark') ?? message)
+  }, [selection, query, role, expanded])
   const visible = messages.filter(m => (role === 'all' || role === m.role) && m.content.toLowerCase().includes(query.toLowerCase()))
   function renderContent(message: Message) {
     let content = message.content

@@ -51,6 +51,7 @@
 }
 .execution-messages{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
 .execution-messages .panel-heading h3{font-size:13px;margin:0}
+.execution-messages .message.focused{content-visibility:visible}
 .execution-notice{flex-shrink:0;margin:0;padding:8px 17px;color:#64738c;font-size:12px}
 .execution-notice summary{cursor:pointer}
 .execution-notice ul{margin:6px 0;padding-inline-start:20px}

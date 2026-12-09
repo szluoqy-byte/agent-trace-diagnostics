@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, expect, it, vi} from 'vitest'
-import {cleanup, fireEvent, render, screen, within} from '@testing-library/react'
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {api} from '../../api'
 import type {Trace} from '../../types'
 import ExecutionTrace from './ExecutionTrace'
@@ -44,6 +44,33 @@ it('opens the diagnosis quote first and follows the source to the captured call'
   expect(within(record).getByText('content-filter')).toBeTruthy()
   fireEvent.click(within(record).getByRole('button', {name:'诊断步骤 #0'}))
   expect(screen.getByRole('tabpanel', {name:'诊断步骤'}).querySelector('mark')?.textContent).toBe('Blocked request')
+})
+
+it('clears filters and aligns the expanded quote in the step viewport on the first selection', async () => {
+  vi.mocked(api).mockResolvedValue(source)
+  const messages = Array.from({length:150}, (_, step) => ({...trace.data.messages[0], step,
+    content:step === 120 ? '报文前文\n'.repeat(240) + '实际证据' : '普通消息'}))
+  const longTrace = {...trace, data:{...trace.data, messages}}
+  const {rerender} = render(<ExecutionTrace trace={longTrace} criticalStep={120} selection={null}/>)
+  fireEvent.click(await screen.findByRole('tab', {name:'诊断步骤'}))
+  const steps = screen.getByRole('tabpanel', {name:'诊断步骤'})
+  fireEvent.change(within(steps).getByRole('searchbox'), {target:{value:'找不到的字词'}})
+  fireEvent.click(within(steps).getByRole('button', {name:'tool'}))
+  const viewport = steps.querySelector<HTMLDivElement>('.messages')!
+  Object.defineProperty(viewport, 'clientHeight', {value:240})
+  viewport.scrollTo = vi.fn()
+
+  rerender(<ExecutionTrace trace={longTrace} criticalStep={120} selection={{step:120, quote:'实际证据'}}/>)
+  const message = viewport.querySelector<HTMLElement>('[data-step="120"]')!
+  const mark = within(message).getByText('实际证据')
+  mark.getBoundingClientRect = () => new DOMRect(0, 128, 20, 12)
+  expect(within(message).getByRole('button', {name:'收起内容'}).getAttribute('aria-expanded')).toBe('true')
+  expect(within(steps).getByRole('button', {name:'全部角色'}).getAttribute('aria-pressed')).toBe('true')
+  expect((within(steps).getByRole('searchbox') as HTMLInputElement).value).toBe('')
+  await waitFor(() => {
+    expect(document.activeElement).toBe(message)
+    expect(viewport.scrollTo).toHaveBeenCalledWith({top:116, behavior:'instant'})
+  })
 })
 
 it.each(['deepagent', 'otel_genai'])('uses the same timeline and call list for %s', async format => {
