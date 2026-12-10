@@ -216,7 +216,7 @@ def quality_markdown(trace, report):
         elif coverage.get("inspected_calls") is not None:
             lines.append(f"尝试读取正文 {coverage['inspected_calls']} 次")
         if "truncated_payload" in coverage and "unavailable_payload" in coverage:
-            lines.append(f"超出评估预览长度 {coverage['truncated_payload']} 次 · "
+            lines.append(f"超出评估长度预算 {coverage['truncated_payload']} 次 · "
                          f"归档正文或引用未能完整读取 {coverage['unavailable_payload']} 次")
         elif coverage["partial_payload"]:
             lines.append(f"报文超限或引用未展开 {coverage['partial_payload']} 次")

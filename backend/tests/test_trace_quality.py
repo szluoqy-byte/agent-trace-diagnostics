@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
 from tracelens.diagnosis.caching import cacheable
-from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_EVIDENCE_BYTES, MAX_SUBJECTS, validate_answer
-from tracelens.diagnosis.engines.trace.evidence import build_evidence
+from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_SUBJECTS, assessment_batches, validate_answer
+from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence, evidence_bytes, tool_call_budget
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.main import create_app
@@ -20,6 +20,12 @@ from test_trajdebug import pipeline_trace, provider
 
 
 TEMPLATES = Path("frontend/public/templates")
+
+
+@pytest.mark.parametrize("total, budget", [(0, 32), (52, 32), (63, 32), (64, 64), (114, 64),
+                                         (128, 128), (255, 128), (256, 256), (1021, 512)])
+def test_tool_call_budget_rounds_up_to_the_first_tier_above_half(total, budget):
+    assert tool_call_budget(total) == budget
 
 
 def deepagent_pass():
@@ -119,6 +125,21 @@ def test_long_trace_uses_complete_calls_after_the_first_32_and_finds_late_errors
     }
 
 
+def test_full_long_payloads_get_separate_batches_instead_of_becoming_excerpts():
+    trace = long_deepagent_trace(errors=set(), tool_count=2)
+    for span in trace.deepagent.spans[2:]:
+        span["span_input"] = {"sku": "a" * 1700}
+        span["span_output"] = {"result": "b" * 11000 + "完整正文末尾"}
+    evidence, _, _ = build_evidence(trace)
+    batches = list(assessment_batches(evidence))
+    assert [batch["efficiency_candidates"] for batch in batches] == [["T1"], ["T2"]]
+    for batch in batches:
+        key, = batch["efficiency_candidates"]
+        row = batch["tool_calls"][key]
+        assert not row["content_truncated"] and "完整正文末尾" in row["result"]
+        assert evidence_bytes(batch) <= MAX_EVIDENCE_BYTES
+
+
 async def test_missing_final_delivery_explains_zero_efficiency_despite_available_tool_evidence(tmp_path):
     trace = long_deepagent_trace(errors=set(), include_delivery=False)
 
@@ -141,7 +162,7 @@ async def test_file_delivery_makes_19_complete_calls_eligible(tmp_path, provider
     for index, span in enumerate(trace.deepagent.spans[2:]):
         span["span_input"] = {"sku": "A"}
         if index < 33:
-            span["span_output"] = {"payload": "x" * 1100}
+            span["span_output"] = {"payload": "x" * MAX_EVIDENCE_BYTES}
 
     async def progress(*_):
         pass
@@ -235,7 +256,7 @@ async def test_long_trace_repairs_only_bad_subjects_and_reports_verified_results
     assert (recovery["status"], recovery["assessed_errors"], recovery["score"], recovery["model_unassessed"]) == ("partial", 23, None, 1)
     unassessed, = [row for row in recovery["assessments"] if row["verdict"] == "not_assessed"]
     assert unassessed["evidence"][0]["span_id"] == "tool1"
-    assert report["process_quality"]["efficiency"]["assessed_calls"] == 32
+    assert report["process_quality"]["efficiency"]["assessed_calls"] == 512
     assert report["usage"]["requests"] == len(calls) and not cacheable(report, "trace", trace)
 
 
@@ -358,7 +379,7 @@ def test_mixed_task_runs_trace_only_for_pass_and_exports_grounded_result(tmp_pat
         job = client.get(job_path).json()
         assert job["review_status"] == "not_applicable" and job["feedback"] is None
         report = job["result"]
-        assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v2"
+        assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v3"
         assert "attribution" not in report
         assert report["usage"] == {"requests": 2, "prompt_tokens": 20, "completion_tokens": 10}
         quality = report["process_quality"]

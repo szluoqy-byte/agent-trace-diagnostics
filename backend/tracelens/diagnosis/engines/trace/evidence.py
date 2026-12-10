@@ -14,8 +14,25 @@ from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, payload_fiel
 from .delivery import AGENT_KINDS, observed_delivery, tool_kind
 
 
-MAX_TOOL_CALLS = 32
-GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v2"
+MIN_TOOL_CALL_BUDGET = 32
+MAX_EVIDENCE_BYTES = 16 * 1024
+GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v3"
+TOOL_PAYLOAD_FIELDS = {"input", "arguments", "response", "output", "result"}
+
+
+def tool_call_budget(total):
+    budget = MIN_TOOL_CALL_BUDGET
+    while budget * 2 <= total:
+        budget *= 2
+    return budget
+
+
+def evidence_json(evidence):
+    return json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
+
+
+def evidence_bytes(evidence):
+    return len(evidence_json(evidence).encode("utf-8"))
 
 
 def tool_attributes(call, *, otel):
@@ -43,11 +60,38 @@ def after(previous, following):
     return end is not None and start is not None and start > end
 
 
-def preview(value, limit):
-    if value is None:
-        return None, False
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    return (text[:limit], len(text) > limit) if text.strip() else (None, False)
+def payload_text(value):
+    text = value if isinstance(value, str) else evidence_json(value) if value is not None else ""
+    return text if text.strip() else None
+
+
+def preview_row(row):
+    arguments, result = row["arguments"], row["result"]
+    if (arguments is None or len(arguments) <= 650) and (result is None or len(result) <= 950):
+        return row
+    return {**row, "arguments": arguments[:650] if arguments is not None else None,
+            "result": result[:950] if result is not None else None, "content_truncated": True}
+
+
+def assessment_input(goal, delivery, calls, *, efficiency=(), recovery=None):
+    return {"goal": goal, "final_delivery": delivery, "tool_calls": calls,
+            "efficiency_candidates": list(efficiency), "recovery_candidates": recovery or {}}
+
+
+def tool_row(key, call, name, args, result_evidence, failed, *, context, gdeclaw):
+    arguments, result = (payload_text(payload(value)) for value in (args, result_evidence))
+    unavailable = bool(gdeclaw and (blob_count(args) or blob_count(result_evidence)))
+    row = {"tool": str(name)[:160], "arguments": arguments, "result": result, "error_recorded": failed,
+           "duration_ms": round(call["duration_us"] / 1000, 2) if call["duration_us"] is not None else None,
+           "content_truncated": unavailable}
+    if arguments is not None and result is not None and not unavailable:
+        goal, delivery = context
+        if len(arguments) + len(result) <= MAX_EVIDENCE_BYTES and evidence_bytes(
+            assessment_input(goal, delivery, {key: row}, efficiency=[key])
+        ) <= MAX_EVIDENCE_BYTES:
+            return row, True, False
+        row["content_truncated"] = True
+    return preview_row(row), False, unavailable
 
 
 def build_evidence(trace):
@@ -58,28 +102,37 @@ def build_evidence(trace):
     return build_from_calls(trace, execution_view(data))
 
 
-def gdeclaw_tool_selection(calls, scopes):
-    tools = [call for call in calls if tool_kind(call)]
+def gdeclaw_tool_selection(tools, scopes, budget):
     failures = [call for call in tools if tool_failed(call, {}, call["output"])]
-    ordered = {call["span_id"]: None for call in failures[:MAX_TOOL_CALLS]}
-    for failed in failures[:MAX_TOOL_CALLS]:
+    ordered = {call["span_id"]: None for call in failures[:budget]}
+    for failed in failures[:budget]:
+        if len(ordered) >= budget:
+            break
         later = [call for call in tools if after(failed, call)
                  and scopes[failed["span_id"]] == scopes[call["span_id"]]
                  and (call["has_output"] or tool_failed(call, {}, call["output"]))]
-        if later and len(ordered) < MAX_TOOL_CALLS:
+        if later:
             followup = next((call for call in later if call["title"] == failed["title"]), later[0])
             ordered[followup["span_id"]] = None
     for call in sorted(tools, key=lambda call: not (call["has_input"] and call["has_output"])):
-        if len(ordered) >= MAX_TOOL_CALLS:
+        if len(ordered) >= budget:
             break
         ordered[call["span_id"]] = None
     return ordered
 
 
 def tool_payload(call, reader):
-    fields = {"input", "arguments", "response", "output", "result", "tool_name", "state"}
+    fields = TOOL_PAYLOAD_FIELDS | {"tool_name", "state"}
+    captured = []
     try:
-        captured = [reader.event(number, fields, follow_messages=False)[0] for number in call["records"]]
+        for number in call["records"]:
+            record = reader.raw(number)
+            data = obj(record.get("data")).copy()
+            for key in TOOL_PAYLOAD_FIELDS & data.keys():
+                value = decoded(data[key])
+                if isinstance(value, (dict, list)):
+                    data[key] = value
+            captured.append(reader.event(number, fields, record={**record, "data": data})[0])
     except ArchiveBodyLimit:
         missing = {UNAVAILABLE: "size_limit"}
         output = missing if call["has_output"] else None
@@ -115,11 +168,16 @@ def build_from_calls(trace, view, reader=None):
         parent_call = by_span.get(parent)
         scopes[span_id] = (parent if parent_call and str(parent_call["kind"]).upper() in AGENT_KINDS
                            else scopes.get(parent))
-    selection = gdeclaw_tool_selection(calls, scopes) if reader is not None else None
+    tools = [call for call in calls if tool_kind(call)]
+    budget = tool_call_budget(len(tools))
+    selection = gdeclaw_tool_selection(tools, scopes, budget) if reader is not None else None
     identified = observed_delivery(trace, calls, by_span, scopes, reader)
-    answer, answer_partial = preview(identified.text, 2000)
+    delivery_text = payload_text(identified.text) or ""
+    answer, answer_partial = delivery_text[:2000], len(delivery_text) > 2000
     delivery = identified.source if answer else None
     answer_id = "delivery" if delivery else None
+    goal = trace.task_description[:1500]
+    final_delivery = {"id": answer_id, "text": answer, "truncated": answer_partial} if delivery else None
     rows, records = {}, {}
     complete, failures = [], []
     coverage = {"missing_arguments": 0, "missing_result": 0, "partial_payload": 0,
@@ -127,9 +185,7 @@ def build_from_calls(trace, view, reader=None):
                 "delivery": "partial" if answer_partial else "available" if delivery else "missing"}
     if selection is not None:
         coverage["unexpanded_payload"] = 0
-    for call in calls:
-        if not tool_kind(call):
-            continue
+    for call in tools:
         key = f"T{len(rows) + 1}"
         attrs = tool_attributes(call, otel=trace.otel is not None)
         name = attrs.get("gen_ai.tool.name") or attrs.get("tool.name") or call["title"]
@@ -150,24 +206,20 @@ def build_from_calls(trace, view, reader=None):
             args, output = map(decoded, (call["input"], call["output"]))
             result_evidence = tool_evidence_result(output) if trace.gdeclaw else output
         failed = tool_failed(call, attrs, output)
-        arguments, input_partial = preview(payload(args), 650)
-        result, output_partial = preview(payload(result_evidence), 950)
-        unavailable = bool(trace.gdeclaw and (blob_count(args) or blob_count(result_evidence)))
-        truncated = input_partial or output_partial
-        partial = unavailable or truncated
-        coverage["missing_arguments"] += arguments is None
-        coverage["missing_result"] += result is None
+        row, is_complete, unavailable = tool_row(key, call, name, args, result_evidence, failed,
+                                                 context=(goal, final_delivery), gdeclaw=trace.gdeclaw is not None)
+        partial = row["content_truncated"]
+        coverage["missing_arguments"] += row["arguments"] is None
+        coverage["missing_result"] += row["result"] is None
         coverage["partial_payload"] += partial
         coverage["unavailable_payload"] += unavailable
-        coverage["truncated_payload"] += truncated and not unavailable
-        if arguments is not None and result is not None and not partial:
+        coverage["truncated_payload"] += partial and not unavailable
+        if is_complete:
             complete.append(key)
         if failed:
             failures.append(key)
         records[key] = call
-        rows[key] = {"tool": str(name)[:160], "arguments": arguments, "result": result, "error_recorded": failed,
-                     "duration_ms": round(call["duration_us"] / 1000, 2) if call["duration_us"] is not None else None,
-                     "content_truncated": partial}
+        rows[key] = row
     if delivery:
         records[answer_id] = delivery
 
@@ -185,20 +237,20 @@ def build_from_calls(trace, view, reader=None):
     # Protect anomalies across the full trace, then their follow-ups. Fill the
     # remaining budget with complete calls before incomplete payloads.
     if selection is None:
-        selected = dict.fromkeys(failures[:MAX_TOOL_CALLS])
+        selected = dict.fromkeys(failures[:budget])
     else:
         selected = {key: None for key, call in records.items() if call["span_id"] in selection and key != answer_id}
-    selected_failures = tuple(selected)
+    selected_failures = [key for key in failures if key in selected]
     followups = {key: [candidate for candidate in records if candidate != key and relevant(key, candidate)]
                  for key in selected_failures}
     for key, candidates in followups.items() if selection is None else ():
         later_tools = [candidate for candidate in candidates if candidate != answer_id]
-        if later_tools and len(selected) < MAX_TOOL_CALLS:
+        if later_tools and len(selected) < budget:
             closest = next((candidate for candidate in later_tools
                             if rows[candidate]["tool"] == rows[key]["tool"]), later_tools[0])
             selected[closest] = None
     for key in (*complete, *rows) if selection is None else ():
-        if len(selected) >= MAX_TOOL_CALLS:
+        if len(selected) >= budget:
             break
         selected[key] = None
 
@@ -223,13 +275,9 @@ def build_from_calls(trace, view, reader=None):
     eligible = [key for key in complete if key in selected]
     coverage.update(inspected_calls=len(rows) - coverage.get("unexpanded_payload", 0),
                     complete_calls=len(complete), outside_budget=len(complete) - len(eligible))
-    return {
-        "goal": trace.task_description[:1500],
-        "final_delivery": {"id": answer_id, "text": answer, "truncated": answer_partial} if delivery else None,
-        "tool_calls": {key: row for key, row in rows.items() if key in selected},
-        "efficiency_candidates": eligible,
-        "recovery_candidates": later,
-    }, references, {
+    evidence = assessment_input(goal, final_delivery, {key: row for key, row in rows.items() if key in selected},
+                                efficiency=eligible, recovery=later)
+    return evidence, references, {
         "tools": len(rows), "observable": len(rows) - coverage["missing_result"], "errors": len(failures),
         "efficiency_coverage": coverage, "skipped_recoveries": skipped,
         "delivery": {"reason": identified.reason, "evidence": source},

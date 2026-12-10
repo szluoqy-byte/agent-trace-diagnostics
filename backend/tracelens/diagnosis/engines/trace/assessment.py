@@ -18,11 +18,11 @@ from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.request_log import complete_chat
 from tracelens.observability import log_event, log_scope
 
+from .evidence import MAX_EVIDENCE_BYTES, assessment_input, evidence_bytes, evidence_json, preview_row
 from .prompts import system_prompt
 
 
 MAX_SUBJECTS = 6
-MAX_EVIDENCE_BYTES = 16 * 1024
 MAX_RECOVERY_REFERENCES = 4
 JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.IGNORECASE | re.DOTALL)
 
@@ -56,23 +56,16 @@ class Assessment:
         self.invalid_json.update(result.invalid_json)
 
 
-def evidence_json(evidence):
-    return json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))
-
-
-def evidence_bytes(evidence):
-    return len(evidence_json(evidence).encode("utf-8"))
-
-
 def project_batch(source, efficiency, recovery):
     calls = source["tool_calls"]
     chosen = set(efficiency) | recovery.keys() | {ref for refs in recovery.values() for ref in refs}
     delivery = source["final_delivery"]
     if delivery and not efficiency and delivery["id"] not in chosen:
         delivery = None
-    batch = {"goal": source["goal"], "final_delivery": delivery,
-             "tool_calls": {key: row for key, row in calls.items() if key in chosen},
-             "efficiency_candidates": efficiency, "recovery_candidates": recovery}
+    batch = assessment_input(source["goal"], delivery,
+                             {key: row if key in efficiency else preview_row(row)
+                              for key, row in calls.items() if key in chosen},
+                             efficiency=efficiency, recovery=recovery)
     if efficiency:
         # Include earlier comparable calls from the full sample, including across batch boundaries.
         for subject in efficiency:
@@ -88,8 +81,10 @@ def project_batch(source, efficiency, recovery):
                     continue
                 batch["tool_calls"][key] = calls[key]
                 if evidence_bytes(batch) > MAX_EVIDENCE_BYTES:
-                    del batch["tool_calls"][key]
-        batch["tool_calls"] = {key: calls[key] for key in calls if key in batch["tool_calls"]}
+                    batch["tool_calls"][key] = preview_row(calls[key])
+                    if evidence_bytes(batch) > MAX_EVIDENCE_BYTES:
+                        del batch["tool_calls"][key]
+        batch["tool_calls"] = {key: batch["tool_calls"][key] for key in calls if key in batch["tool_calls"]}
     return batch
 
 

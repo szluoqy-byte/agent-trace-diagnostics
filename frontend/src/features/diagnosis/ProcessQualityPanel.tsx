@@ -56,7 +56,7 @@ function EfficiencyEvidence({efficiency}: {efficiency:ProcessQuality['efficiency
     <li>{coverage.complete_calls} 次调用具备完整的入参与返回值。</li>
     {coverage.missing_arguments ? <li>{coverage.missing_arguments} 次缺少入参。</li> : null}
     {coverage.missing_result ? <li>{coverage.missing_result} 次缺少返回值。</li> : null}
-    {coverage.truncated_payload ? <li>{coverage.truncated_payload} 次调用的报文超出评估预览长度。</li> : null}
+    {coverage.truncated_payload ? <li>{coverage.truncated_payload} 次调用的正文超出评估长度预算。</li> : null}
     {coverage.unavailable_payload ? <li>{coverage.unavailable_payload} 次调用的归档正文或引用未能完整读取。</li> : null}
     {!hasPayloadBreakdown && coverage.partial_payload ? <li>{coverage.partial_payload} 次报文超出评估长度或含未展开的外部引用。</li> : null}
     {coverage.outside_budget ? <li>{coverage.outside_budget} 次证据完整的调用因评估条数上限未纳入。</li> : null}

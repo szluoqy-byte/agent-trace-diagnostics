@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from tracelens.config import ROOT, Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
-from tracelens.diagnosis.engines.trace.evidence import build_evidence
+from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.diagnosis.gdeclaw_input import project_failure_trace
@@ -326,26 +326,40 @@ async def test_trace_efficiency_separates_archive_budget_from_json_failures(tmp_
     rows = [
         {"type": "session.header", "seq": 0, "root_session_id": "coverage"},
         event("trace.started", 1, {"input": [{"role": "user", "content": "查询订单"}]}),
+        event("message.observed", 2, {"message": {"role": "tool", "content": "较早事件中的工具证据"}}),
     ]
     for number in range(1, 115):
         tool = {"tool_call_id": str(number), "tool_name": "lookup"}
+        arguments = {"order": number}
         response = {"order": number}
         if 19 <= number <= 26:
-            response["details"] = "x" * 1200
-        elif 27 <= number <= 32:
+            arguments["context"] = "y" * 800 + "长入参尾部"
+            response["details"] = "x" * 1200 + "长返回尾部"
+        elif number == 27:
+            response = json.dumps({"details": {"_trajectory_blob_ref": "complete.json"}})
+        elif number == 28:
+            response["details"] = {"message_event_id": "event-2"}
+        elif 29 <= number <= 31:
             response["details"] = {"_trajectory_blob_ref": "unavailable.json"}
+        elif number == 32:
+            response["details"] = "超长" * MAX_EVIDENCE_BYTES
         rows.extend([
-            event("tool.started", number * 2, {**tool, "input": {"order": number}}),
-            event("tool.completed", number * 2 + 1, {**tool, "state": "completed", "response": response}),
+            event("tool.started", number * 2 + 1, {**tool, "input": arguments}),
+            event("tool.completed", number * 2 + 2, {**tool, "state": "completed", "response": response}),
         ])
-    rows.append(event("trace.completed", 230, {"output": "订单查询已完成", "status": "completed"}))
-    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows)))]), "coverage.zip", workbench=True)
+    rows.append(event("trace.completed", 231, {"output": "订单查询已完成", "status": "completed"}))
+    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows))),
+                                 ("_blobs/complete.json", encode("归档中的完整工具证据"))]), "coverage.zip", workbench=True)
     trace.outcome = "succeeded"
     requested = []
+    assessed_payloads = {}
 
     def reply(_system, user):
-        candidates = json.loads(user)["efficiency_candidates"]
+        batch = json.loads(user)
+        assert len(user.encode()) <= MAX_EVIDENCE_BYTES
+        candidates = batch["efficiency_candidates"]
         requested.append(candidates)
+        assessed_payloads.update({key: batch["tool_calls"][key] for key in candidates})
         if candidates[0] == "T7" and len(candidates) == 6:
             return '{"efficiency":['
         if candidates[0] == "T10":
@@ -359,15 +373,21 @@ async def test_trace_efficiency_separates_archive_budget_from_json_failures(tmp_
     settings = Settings(data_dir=tmp_path, base_url=url, model="fixture")
     report = await assess_process_quality(trace, settings, progress)
     efficiency = report["process_quality"]["efficiency"]
-    assert (efficiency["tool_calls"], efficiency["candidate_calls"], efficiency["assessed_calls"]) == (114, 18, 15)
+    assert (efficiency["tool_calls"], efficiency["candidate_calls"], efficiency["assessed_calls"]) == (114, 60, 57)
     assert efficiency["model_invalid_json"] == efficiency["model_unassessed"] == 3
     assert efficiency["score"] is None
     coverage = efficiency["coverage"]
     assert [coverage[key] for key in ("inspected_calls", "unexpanded_payload", "complete_calls", "partial_payload",
-                                      "truncated_payload", "unavailable_payload")] == [32, 82, 18, 14, 8, 6]
-    assert requested == [[f"T{number}" for number in group] for group in
-                         (range(1, 7), range(7, 13), range(7, 10), range(10, 13), range(13, 19))]
-    assert report["usage"]["requests"] == len(calls) == 5
+                                      "truncated_payload", "unavailable_payload")] == [64, 50, 60, 4, 1, 3]
+    assert requested[:4] == [[f"T{number}" for number in group] for group in
+                             (range(1, 7), range(7, 13), range(7, 10), range(10, 13))]
+    assert len(assessed_payloads) == 60 and "T32" not in assessed_payloads
+    for number in range(19, 27):
+        row = assessed_payloads[f"T{number}"]
+        assert "长入参尾部" in row["arguments"] and "长返回尾部" in row["result"] and not row["content_truncated"]
+    assert "归档中的完整工具证据" in assessed_payloads["T27"]["result"]
+    assert "较早事件中的工具证据" in assessed_payloads["T28"]["result"]
+    assert report["usage"]["requests"] == len(calls)
 
 
 def test_tool_evidence_removes_only_verified_wrapper_duplicates():

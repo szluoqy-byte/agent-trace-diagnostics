@@ -10,7 +10,7 @@ from .assessment import Assessment, assess
 from .evidence import build_evidence
 
 
-ENGINE_VERSION = "trace-s-v5"
+ENGINE_VERSION = "trace-s-v6"
 REFERENCE = "https://arxiv.org/abs/2510.02837"
 
 
@@ -34,7 +34,7 @@ async def assess_process_quality(trace, settings, progress):
         "schema_version": 2, "analysis_kind": ANALYSIS_KIND, "algorithm": ALGORITHM,
         "engine_version": ENGINE_VERSION, "task_outcome": trace.outcome, "mode": "live", "model": settings.model,
         "triggers": [], "instances": [], "usage": usage,
-        "provenance": {"repository": REFERENCE, "implementation": "paper_adaptation", "prompt_profile": f"trace-s-{language}-v2"},
+        "provenance": {"repository": REFERENCE, "implementation": "paper_adaptation", "prompt_profile": f"trace-s-{language}-v3"},
     }
     await progress("整理过程证据", 15, report)
     evidence, references, stats = build_evidence(trace)
