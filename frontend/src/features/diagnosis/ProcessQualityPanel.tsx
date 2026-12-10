@@ -135,10 +135,10 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
           <p className="muted">全轨迹覆盖 {efficiency.assessed_calls} / {efficiency.tool_calls} 次调用
             {efficiency.score != null ? ` · 调用效率 ${Math.round(efficiency.score * 100)}%` : ''}</p>
           {candidates != null && candidates > 0 ? <p className="muted">本轮候选完成 {efficiency.assessed_calls} / {candidates} 次</p> : null}
-          <DeliveryEvidence efficiency={efficiency} onJump={onJump}/>
-          <EfficiencyEvidence efficiency={efficiency}/>
           {efficiency.model_unassessed ? <p className="muted">{efficiency.model_unassessed} 次调用未获得可核验的模型评估。
             {efficiency.model_invalid_json ? `其中 ${efficiency.model_invalid_json} 次因模型响应无法解析为 JSON。` : ''}</p> : null}
+          <DeliveryEvidence efficiency={efficiency} onJump={onJump}/>
+          <EfficiencyEvidence efficiency={efficiency}/>
           {efficiency.findings.map(item => <Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
           {!efficiency.findings.length && (efficiency.status === 'completed' || efficiency.status === 'partial')
             ? <p>本次评估范围内未发现明确可避免的调用。</p> : null}

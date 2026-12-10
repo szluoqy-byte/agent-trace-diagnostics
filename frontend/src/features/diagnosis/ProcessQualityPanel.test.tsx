@@ -74,13 +74,14 @@ it('shows candidate completion and archive coverage as separate counts', () => {
     recovery:{status:'not_applicable', error_calls:0, assessed_errors:0, score:null, assessments:[]}}
   render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
   const region = within(screen.getByRole('region',{name:'执行效率'}))
-  expect(region.getByText('全轨迹覆盖 12 / 114 次调用')).toBeTruthy()
-  expect(region.getByText('本轮候选完成 12 / 18 次')).toBeTruthy()
+  const coverage = region.getByText('全轨迹覆盖 12 / 114 次调用')
+  const candidates = region.getByText('本轮候选完成 12 / 18 次')
+  expect(coverage.nextElementSibling).toBe(candidates)
+  expect(candidates.nextElementSibling).toBe(region.getByText(/其中 6 次因模型响应无法解析为 JSON/))
   expect(region.getByText('本轮尝试读取 32 次调用的正文。')).toBeTruthy()
   expect(region.getByText('82 次调用因评估条数上限未读取正文。')).toBeTruthy()
   expect(region.getByText('8 次调用的正文超出评估长度预算。')).toBeTruthy()
   expect(region.getByText('6 次调用的归档正文或引用未能完整读取。')).toBeTruthy()
-  expect(region.getByText(/其中 6 次因模型响应无法解析为 JSON/)).toBeTruthy()
 })
 
 it.each([
