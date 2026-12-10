@@ -345,6 +345,34 @@ def test_legacy_report_backfills_business_input_before_editing(tmp_path):
     assert Store(tmp_path).job(job['id'])['business_input']['outcome'] == 'failed'
 
 
+def test_run_business_input_migration_keeps_existing_job_verdict(tmp_path):
+    app, client, ids = setup(tmp_path, 1)
+    trace_id, = ids
+    store = app.state.store
+    store.fill_trace_outcome(trace_id, 'failed', '原任务的验收说明')
+    task = create(client, ids, start=True)
+    job_id = store.run_rows(task['run_id'])[0]['job_id']
+    store.update(job_id, status='completed', result={})
+    store.fill_trace_outcome(trace_id, 'succeeded')
+    pending = store.add_trace(demo_trace().model_copy(update={'task_id':'unlabeled', 'outcome':'unknown'}))['id']
+    with store.connect() as db:
+        db.execute('ALTER TABLE run_items DROP COLUMN business_input')
+        db.execute('INSERT INTO task_traces VALUES (?,?,1)', (task['task_id'], pending))
+        db.execute('INSERT INTO run_items VALUES (?,?,1)', (task['run_id'], pending))
+
+    migrated = Store(tmp_path)
+    original = migrated.job(job_id)['business_input']
+    assert migrated.run_business_input(task['run_id'], trace_id)['business_input'] == original
+    assert original['outcome'] == 'failed' and original['outcome_deviation'] == '原任务的验收说明'
+    assert migrated.task_inputs(task['task_id'], frozen=True)[0]['data']['outcome'] == 'failed'
+    assert migrated.task_inputs(task['task_id'])[0]['data']['outcome'] == 'succeeded'
+    assert migrated.run_rows(task['run_id'])[1]['outcome'] == 'unknown'
+    migrated.fill_trace_outcome(pending, 'failed')
+    assert migrated.run_rows(task['run_id'])[1]['outcome'] == 'failed'
+    pending_job, = migrated.enqueue_items(task['run_id'], [pending], 'pending')
+    assert migrated.run_business_input(task['run_id'], pending)['business_input'] == migrated.job(pending_job)['business_input']
+
+
 def test_acceptance_deviation_edits_preserve_trace_identity_and_completed_report(tmp_path):
     app, client, known = setup(tmp_path, 1)
     store = app.state.store

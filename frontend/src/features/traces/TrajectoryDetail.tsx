@@ -1,5 +1,4 @@
-import {useState} from 'react'
-import {ArrowLeft,ChevronLeft,ChevronRight,Play,RotateCcw,SquarePen} from 'lucide-react'
+import {ArrowLeft,ChevronLeft,ChevronRight,Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
 import type {Evidence} from '../../types'
@@ -10,13 +9,11 @@ import TraceDiagnosisDetail, {TraceDiagnosisHeading} from './TraceDiagnosisDetai
 import {diagnosisStatus,filterQuery,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
 import type {ActionResult,AnalysisTask,TraceDetail} from '../../workspace'
 import {isAnalyzing} from './libraryState'
-import TraceOutcomeDialog from './TraceOutcomeDialog'
 
 const pollDetail = (data:TraceDetail) => isAnalyzing(data.job?.status) ? 1800 : 0
 
 export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:string;params:URLSearchParams}) {
   const {version,busy,action,go,refresh} = useWorkspace()
-  const [editingTrace,setEditingTrace] = useState('')
   const {data:task,error:taskError} = useResource<AnalysisTask>(`/tasks/${id}`, version, 2500)
   const patternTask = params.get('pattern_task'), patternRun = params.get('pattern_run')
   const evidenceRun = patternTask && patternRun ? params.get('run') : null
@@ -61,18 +58,14 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
       {action:'diagnose', trace_ids:[traceId]}), '本条轨迹已加入诊断队列')
   }
 
-  const outdated = !!job?.business_outdated && job.status === 'completed'
-  const canRun = !readOnly && (!job || job.status === 'failed' || outdated)
-  const canEdit = !patternTask && (!readOnly || draft)
-  const running = isAnalyzing(job?.status)
-  const needsOutcome = trace.data.outcome === 'unknown'
+  const canRun = !readOnly && trace.data.outcome !== 'unknown' && (!job || job.status === 'failed')
   const header = (jump:(evidence:Evidence)=>void) => <>
     <div className="ws-breadcrumb">
       <a href="#/tasks">分析任务</a><span>/</span>
       <a href={'#' + taskPath(id,query)} onClick={event => {event.preventDefault();back()}}>{task.name}</a>
       <span>/</span><span>{trace.data.title}</span>
     </div>
-    <TraceDiagnosisHeading trace={trace} status={outdated ? 'outdated' : job?.status ?? 'pending'}
+    <TraceDiagnosisHeading trace={trace} status={job?.status ?? 'pending'}
       context={draft ? '任务草稿' : readOnly ? '引用的分析结果' : '当前分析'}
       actions={<div className="ws-detail-nav">
         <button className="secondary" onClick={back}><ArrowLeft size={15}/>返回任务</button>
@@ -91,17 +84,11 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
     </div> : null}
   </>
 
-  return <><TraceDiagnosisDetail key={JSON.stringify([runId,traceId,job?.id,evidenceStep,patternTask,patternRun,params.get('pattern_id')])} trace={trace} job={job}
+  return <TraceDiagnosisDetail key={JSON.stringify([runId,traceId,job?.id,evidenceStep,patternTask,patternRun,params.get('pattern_id')])} trace={trace} job={job}
     header={header} readOnly={readOnly} draft={draft} initialSelection={initialSelection}
-    actions={<>
-      {canEdit ? <button type="button" className={needsOutcome ? 'primary small' : 'secondary small'} disabled={busy || running}
-        title={running ? '分析结束后可修改业务结果' : undefined} onClick={() => setEditingTrace(traceId)}>
-        <SquarePen size={14} aria-hidden="true"/>{needsOutcome ? '补充业务结果' : '编辑业务结果'}
-      </button> : null}
-      {canRun && !needsOutcome ? <button type="button" className="primary small" disabled={busy} onClick={() => void diagnose()}>
-        {job ? <RotateCcw size={14}/> : <Play size={14}/>} {outdated ? '重新分析此轨迹' : job ? '重试诊断' : '诊断轨迹'}
-      </button> : null}
-    </>}
+    actions={canRun ? <button type="button" className="primary small" disabled={busy} onClick={() => void diagnose()}>
+      {job ? <RotateCcw size={14}/> : <Play size={14}/>} {job ? '重试诊断' : '诊断轨迹'}
+    </button> : null}
     disclosures={data.attempts.length > 1 ? <details className="ws-attempts">
       <summary>诊断请求记录 · {data.attempts.length} 次尝试</summary>
       <div className="trace-disclosure-body">{data.attempts.map(attempt => <div key={attempt.id}>
@@ -109,9 +96,4 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
         {attempt.error ? <small>{uiText(attempt.error)}</small> : null}
       </div>)}</div>
     </details> : null}/>
-  {editingTrace === traceId ? <TraceOutcomeDialog key={traceId}
-    targets={[{id:traceId,title:trace.data.title,outcome:trace.data.outcome,outcome_deviation:trace.data.outcome_deviation,
-      business_revision:trace.data.business_revision ?? 0,has_result:job?.status === 'completed'}]}
-    onClose={() => setEditingTrace('')}/> : null}
-  </>
 }

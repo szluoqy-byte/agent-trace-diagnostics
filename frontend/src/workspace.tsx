@@ -13,7 +13,7 @@ export interface ImportPreview {id:string; duplicates:number; files:{id:string;n
 export interface ActionResult {enqueued:number; skipped:{trace_id:string;reason:string}[]}
 
 export const taskStatus:Record<string,string>={draft:'草稿',pending:'待分析',running:'分析中',completed:'已完成',partial:'部分完成',failed:'分析失败'}
-export const diagnosisStatus:Record<string,string>={pending:'待诊断',outdated:'待重新分析',queued:'排队中',running:'诊断中',completed:'已诊断',failed:'诊断失败'}
+export const diagnosisStatus:Record<string,string>={pending:'待诊断',queued:'排队中',running:'诊断中',completed:'已诊断',failed:'诊断失败'}
 export const reviewStatus:Record<string,string>={confirmed:'已确认',modified:'已修改',rejected:'已驳回',waived:'免复核',not_applicable:'不适用'}
 export const formatLabel=(format:string)=>({deepagent:'DeepAgent JSON',otel_genai:'OTel GenAI',gdeclaw:'GDEClaw'} as Record<string,string>)[format] ?? '标准轨迹 JSON'
 export function Badge({value,children}:{value:string;children?:React.ReactNode}) {return <span className={'ws-badge '+value}>{children??taskStatus[value]??value}</span>}

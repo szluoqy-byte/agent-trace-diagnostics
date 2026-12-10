@@ -75,7 +75,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
       {analyzedOutcome && analyzedOutcome !== trace.data.outcome
         ? <>本报告依据旧业务结果（{businessOutcomes[analyzedOutcome]}）生成。</>
         : '本报告依据之前的验收说明生成。'}
-      重新分析后会按当前业务结果更新报告。
+      可按当前业务结果新建分析任务。
     </div> : null}
     {blocked ? <p className="ws-warning">该轨迹缺少业务结果，补齐后可启动分析。</p> : null}
     {running ? <progress className="diagnosis-progress" max={100} value={state?.progress ?? 0} aria-label="诊断进度"/> : null}

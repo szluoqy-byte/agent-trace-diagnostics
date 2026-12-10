@@ -105,6 +105,7 @@ it('returns from system settings with the unsaved task form intact', async () =>
 it('switching task trajectories repeatedly keeps one matching log and inspector',async()=>{
   window.history.replaceState(null,'','#/tasks/one/traces/first?run=r1')
   const {container}=render(<App/>);await screen.findByText('first 的原始消息 0')
+  expect(screen.queryByRole('button',{name:/编辑业务结果|补充业务结果/})).toBeNull()
   for(const id of ['second','third','first','third','second','first']){
     act(()=>{window.location.hash=`/tasks/one/traces/${id}?run=r1`;window.dispatchEvent(new Event('hashchange'))})
     await screen.findByText(`${id} 的原始消息 0`)

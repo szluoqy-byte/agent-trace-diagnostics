@@ -33,7 +33,7 @@ def public_report(report):
             "input_projection": {key: value for key, value in snapshot.items() if key != "messages"}}
 
 
-def job_detail(store, job_id: str):
+def job_detail(store, job_id: str, *, library_view=False):
     current = require_job(store, job_id)
     try:
         store.assert_job_writable(job_id)
@@ -47,7 +47,7 @@ def job_detail(store, job_id: str):
         result = project_synthesis(result, step_count=len(trace['messages']), outcome=trace['outcome'])
     return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': job_review_status(current, reviews),
             'feedback': store.completed_feedback(job_id),
-            'read_only': read_only, 'business_outdated': store.job_business_outdated(job_id)}
+            'read_only': read_only, 'business_outdated': library_view and store.job_business_outdated(job_id)}
 
 
 def attach_diagnosis_routes(app, store, settings):
@@ -77,7 +77,7 @@ def attach_diagnosis_routes(app, store, settings):
         if selected:
             trace = trace_for_report(trace, require_job(store, selected['job_id']).get("result"))
         return {**context, 'trace': trace_with_source_summary(trace),
-                'job': job(selected['job_id']) if selected else None}
+                'job': job_detail(store, selected['job_id'], library_view=True) if selected else None}
 
     @app.post('/api/jobs/{job_id}/feedback', include_in_schema=False)
     @app.post('/api/jobs/{job_id}/feedback/regenerate', include_in_schema=False)
@@ -146,7 +146,7 @@ def attach_diagnosis_routes(app, store, settings):
     @app.post('/api/jobs/{job_id}/regenerate')
     def regenerate(job_id: str):
         current = require_job(store, job_id)
-        trace = require_trace(store, current['trace_id'])['data']
+        trace = with_analysis_business(require_trace(store, current['trace_id']), current)['data']
         if trace['outcome'] == 'unknown':
             raise HTTPException(422, '轨迹缺少业务结果，请先补齐结果')
         if not job_settings(store, settings, job_id).ready:
@@ -159,8 +159,6 @@ def attach_diagnosis_routes(app, store, settings):
     def review(job_id: str, body: Review):
         job = require_job(store, job_id)
         write_or_conflict(lambda:store.assert_job_writable(job_id))
-        if store.job_business_outdated(job_id):
-            raise HTTPException(409, '业务结果或偏差说明已更新，请重新分析后复核。')
         if job["status"] != "completed":
             raise HTTPException(409, "请等待诊断完成后复核")
         if (job["result"] or {}).get("analysis_kind") == PROCESS_QUALITY:

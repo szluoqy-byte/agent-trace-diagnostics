@@ -70,7 +70,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     <button type="button" className="primary small" disabled={busy || running}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:trace.data.input_format ?? undefined, diagnosis:latest?.status}])}>
-      <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '重新分析' : '启动分析'}
+      <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '新建分析任务' : '启动分析'}
     </button></>}/>
     {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,
       outcome_deviation:trace.data.outcome_deviation,business_revision:trace.data.business_revision ?? 0,

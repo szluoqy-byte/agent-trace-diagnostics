@@ -67,7 +67,7 @@ def test_span_ownership_and_agent_backfill_keep_diagnosis_identity(tmp_path):
     assert store.trace_library(1, 10, 'dispatcher', 'all', 'all', 'all')['items'][0]['agent_name'] == 'dispatcher'
 
 
-def test_reclassifying_business_results_keeps_reports_and_requires_current_evidence(tmp_path):
+def test_library_outcome_edits_keep_task_diagnosis_and_suggestion_inputs(tmp_path):
     app = create_app(Settings(data_dir=tmp_path, base_url='http://127.0.0.1:9/v1', model='fixture'))
     client = TestClient(app)
     store = app.state.store
@@ -100,33 +100,46 @@ def test_reclassifying_business_results_keeps_reports_and_requires_current_evide
     library = client.get('/api/trace-library', params={'diagnosis': 'outdated'}).json()
     assert [item['id'] for item in library['items']] == [trace_id]
     assert library['items'][0]['critical_step'] is None
-    assert client.get(base + '/improvements').json()['report']['business_outdated'] is True
-    selected = client.get(base + '/traces').json()['items'][0]
-    assert selected['diagnosis'] == 'outdated' and selected['critical_step'] is None
+    saved = client.get(base + '/improvements').json()['report']
+    assert saved['id'] == report['id'] and saved['snapshot']['included'] == 1
+    assert store.task_improvement_snapshot(run_id, '') == saved['snapshot']
+    listing = client.get(base + '/traces').json()
+    selected = listing['items'][0]
+    assert selected['diagnosis'] == 'completed' and selected['critical_step'] == 0 and selected['outcome'] == 'failed'
+    assert listing['status'] == 'completed' and listing['counts']['business_failed'] == 1
+    task_detail = client.get(base + '/traces/' + trace_id).json()
+    assert task_detail['trace']['data']['outcome'] == 'failed'
+    assert task_detail['trace']['data']['outcome_deviation'] == trace.outcome_deviation
+    assert task_detail['job']['business_outdated'] is False
+    assert client.get(base + '/export').json()['trajectories'][0]['trace']['data']['outcome'] == 'failed'
     review = {'decision': 'rejected', 'critical_step': None, 'summary': '驳回', 'category': ''}
-    assert client.post(f'/api/jobs/{old_job}/reviews', json=review).status_code == 409
-    reviewed = client.post(base + '/reviews', json={'decision': 'rejected', 'trace_ids': [trace_id]}).json()
-    assert reviewed['updated'] == 0 and '重新分析' in reviewed['skipped'][0]['reason']
+    assert client.post(f'/api/jobs/{old_job}/reviews', json=review).status_code == 200
+    assert store.task_improvement_snapshot(run_id, '')['exclusions'] == {'rejected': 1}
+    reviewed = client.post(base + '/reviews', json={'decision': 'confirmed', 'trace_ids': [trace_id]}).json()
+    assert reviewed['updated'] == 1
+    confirmed = store.task_improvement_snapshot(run_id, '')['agents'][0]['samples'][0]
+    assert confirmed['review_id'] and confirmed['step'] == 0
 
     launched = client.post(base + '/actions', json={'action': 'diagnose', 'trace_ids': [trace_id]})
-    new_job, = launched.json()['job_ids']
-    assert store.job(new_job)['business_input']['outcome'] == 'succeeded'
-    assert client.patch(outcome, json={'outcome': 'failed'}).status_code == 409
-    store.update(new_job, status='completed', result={'analysis_kind': 'process_quality', 'task_outcome': 'succeeded'})
-    assert client.patch(outcome, json={'outcome': 'failed', 'outcome_deviation': '第二次验收发现',
-                                       'expected_revision': 1}).status_code == 200
-    snapshot = store.task_improvement_snapshot(run_id, '')
-    assert snapshot['failed'] == 1 and snapshot['included'] == 0
-    assert snapshot['exclusions'] == {'business_outdated': 1}
-    launched = client.post(base + '/actions', json={'action': 'diagnose', 'trace_ids': [trace_id]})
-    final_job, = launched.json()['job_ids']
-    assert store.job(final_job)['business_input'] == {
-        'outcome': 'failed', 'outcome_deviation': '第二次验收发现', 'business_revision': 2,
+    assert launched.json()['enqueued'] == 0
+    regenerated = client.post(f'/api/jobs/{old_job}/regenerate').json()
+    assert regenerated['business_input'] == store.job(old_job)['business_input']
+    store.update(regenerated['id'], status='failed')
+    retried, = client.post(base + '/actions', json={'action':'retry_failed'}).json()['job_ids']
+    assert store.job(retried)['business_input'] == regenerated['business_input']
+    store.update(retried, status='completed', result=original)
+
+    rerun = client.post(f"/api/tasks/{created['task_id']}/runs", json={}).json()['run_id']
+    rerun_job = store.run_rows(rerun)[0]['job_id']
+    assert store.job(rerun_job)['business_input'] == regenerated['business_input']
+    assert client.get(base + '/export').json()['trajectories'][0]['trace']['data']['outcome'] == 'failed'
+
+    new_task = client.post('/api/tasks', json={'name':'复验', 'trace_ids':[trace_id], 'start':True}).json()
+    assert new_task['task_id'] != created['task_id']
+    new_job = store.run_rows(new_task['run_id'])[0]['job_id']
+    assert store.job(new_job)['business_input'] == {
+        'outcome': 'succeeded', 'outcome_deviation': '', 'business_revision': 1,
     }
-    store.update(final_job, status='completed', result=original)
-    assert store.task_improvement_snapshot(run_id, '')['included'] == 1
-    exported = client.get(base + '/export').json()['trajectories'][0]
-    assert exported['attempts'][-1]['job']['business_input']['outcome_deviation'] == trace.outcome_deviation
 
 
 def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent(tmp_path, provider):
@@ -158,6 +171,11 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
             }}
             report['synthesis'] = {'status': 'completed', 'summary': '综合结论',
                                    'evidence': report.pop('evidence')}
+        if index == 2:
+            report['comparison']['engines'] = ['agentdebugx', 'chief']
+            report['engine_runs'] = {'chief': {'status': 'completed', 'report': {
+                'attribution': {'critical_step': 0, 'summary': '另一个候选步骤'},
+            }}}
         store.update(row['job_id'], status='completed', result=report)
 
     allow_refund = False
@@ -176,12 +194,16 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
         submitted = client.post(route)
         assert submitted.status_code == 200, submitted.text
         report = wait_for_report(client, route, 'partial')
-        assert report['snapshot']['included'] == 2 and report['snapshot']['exclusions'] == {'pending_review': 1}
+        assert report['snapshot']['included'] == 3 and not report['snapshot']['exclusions']
         assert {group['agent']['name'] for group in report['snapshot']['agents']} == {'dispatcher', 'refund-assistant'}
         refund = next(group for group in report['snapshot']['agents'] if group['agent']['name'] == 'refund-assistant')
+        unreviewed = next(sample for sample in refund['samples'] if sample['trace_id'] == trace_ids[2])
+        assert unreviewed['review_id'] is None and unreviewed['step'] == 1
         assert '引用了未提供的证据' in report['results'][refund['key']]['error']
         assert len(requests) == 3
-        assert '上次包含无效引用' in requests[-1]['request']['messages'][0]['content']
+        refund_requests = [call['request']['messages'] for call in requests
+                           if json.loads(call['request']['messages'][1]['content'])['agent'] == 'refund-assistant']
+        assert len(refund_requests) == 2 and '上次包含无效引用' in refund_requests[-1][0]['content']
         allow_refund = True
         assert client.post(route).status_code == 200
         regenerated = wait_for_report(client, route, 'completed')
@@ -191,6 +213,15 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
         assert all(result['suggestions'][0]['trace_count'] == 1 for result in regenerated['results'].values())
         assert regenerated['id'] != report['id'] and regenerated['snapshot'] == report['snapshot']
         assert client.get(route, params={'report_id': report['id']}).json()['report']['status'] == 'partial'
+        job_id = store.run_rows(run_id)[2]['job_id']
+        edited = client.post(f'/api/jobs/{job_id}/reviews', json={'decision':'modified', 'critical_step':0,
+                             'summary':'人工核对后修正结论', 'category':'验收偏差'})
+        assert edited.status_code == 200, edited.text
+        snapshot = store.task_improvement_snapshot(run_id, '')
+        corrected = next(sample for group in snapshot['agents'] for sample in group['samples']
+                         if sample['trace_id'] == trace_ids[2])
+        assert corrected['step'] == 0 and corrected['summary'] == '人工核对后修正结论'
+        assert corrected['review_id'] and corrected['quote'] == pending.messages[0].content.strip()[:600]
         assert client.delete('/api/tasks/' + task_id).status_code == 200
 
 

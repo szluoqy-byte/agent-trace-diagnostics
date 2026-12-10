@@ -58,6 +58,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             """)
         self.migrate_business_inputs()
         self.migrate_tasks()
+        self.migrate_run_business_inputs()
         self.migrate_task_improvements()
         self.migrate_patterns()
         self.migrate_attribution()
@@ -224,8 +225,6 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             self.assert_job_writable(job_id, db)
-            if self.job_business_outdated(job_id, db):
-                raise ValueError('业务结果或偏差说明已更新，请重新分析后复核。')
             self._insert_review(db, job_id, data)
 
     @staticmethod

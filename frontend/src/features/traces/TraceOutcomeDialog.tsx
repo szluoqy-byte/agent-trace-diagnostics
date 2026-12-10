@@ -49,7 +49,7 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
       setResult(saved)
     } else {
       notify(batch ? '已设置 ' + saved.updated_ids.length + ' 条轨迹的业务结果'
-        : previousReport ? '业务结果已保存，重新分析后更新报告' : editing ? '业务结果已更新' : '已补充业务结果')
+        : editing ? '业务结果已更新' : '已补充业务结果')
       onClose()
     }
   }
@@ -67,7 +67,7 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
         </> : <>
           <p className="muted">{batch ? `将为所选轨迹中 ${pending.length} 条结果未知的记录设置业务结果。` : targets[0]?.title}</p>
           {batch && pending.length < targets.length ? <p className="muted">已填写结果的 {targets.length-pending.length} 条轨迹将保留原结果。</p> : null}
-          {previousReport ? <p className="muted">已有报告和复核保留当时的判定。保存后可按当前业务结果重新分析。</p> : null}
+          {previousReport ? <p className="muted">已有任务保留当时的业务结果。可按更新后的结果新建分析任务。</p> : null}
           <label>业务结果<select autoFocus value={outcome} disabled={busy} onChange={event=>setOutcome(event.target.value as KnownOutcome)}>
             <option value="" disabled>请选择业务结果</option>
             <option value="failed">{businessOutcomes.failed}</option><option value="succeeded">{businessOutcomes.succeeded}</option>

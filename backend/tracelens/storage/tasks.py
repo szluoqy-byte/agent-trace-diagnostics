@@ -10,7 +10,7 @@ from tracelens.diagnosis.synthesis import participating_attributions, resolve_sy
 from tracelens.contracts import Review
 from tracelens.trajectories.models import Trajectory
 from tracelens.trajectories.ingest import fingerprint
-from tracelens.storage.business_results import business_snapshot_sql, outdated_business_sql
+from tracelens.storage.business_results import business_snapshot_sql, outdated_business_sql, with_analysis_business
 
 
 SCHEMA = """
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
  id TEXT PRIMARY KEY, task_id TEXT REFERENCES analysis_tasks(id), number INTEGER,
  config TEXT, auto_feedback INTEGER, created_at TEXT, UNIQUE(task_id,number));
 CREATE TABLE IF NOT EXISTS run_items (
- run_id TEXT REFERENCES analysis_runs(id), trace_id TEXT REFERENCES traces(id), position INTEGER,
+ run_id TEXT REFERENCES analysis_runs(id), trace_id TEXT REFERENCES traces(id), position INTEGER, business_input TEXT,
  PRIMARY KEY(run_id,trace_id));
 CREATE TABLE IF NOT EXISTS run_attempts (
  run_id TEXT, trace_id TEXT, job_id TEXT UNIQUE REFERENCES jobs(id), attempt INTEGER,
@@ -92,13 +92,24 @@ class TaskStore:
                     db.execute('INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)',
                                (run_id, task_id, index+1, json.dumps(config, ensure_ascii=False), 0, min(j['created_at'] for j in attached)))
                     for i, trace in enumerate(traces):
-                        db.execute('INSERT INTO run_items VALUES (?,?,?)', (run_id, trace['id'], i))
+                        db.execute('INSERT INTO run_items (run_id,trace_id,position) VALUES (?,?,?)', (run_id, trace['id'], i))
                         group = groups[trace['id']]
                         offset = index-(count-len(group))
                         if offset >= 0:
                             db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt) VALUES (?,?,?,1)',
                                        (run_id, trace['id'], group[offset]['id']))
             db.execute("INSERT INTO workspace_meta VALUES ('task_migration_v1', '1')")
+
+    def migrate_run_business_inputs(self):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not any(row['name'] == 'business_input' for row in db.execute('PRAGMA table_info(run_items)')):
+                db.execute('ALTER TABLE run_items ADD COLUMN business_input TEXT')
+            db.execute(f'''UPDATE run_items AS x SET business_input=COALESCE(
+                (SELECT j.business_input FROM run_attempts a JOIN jobs j ON j.id=a.job_id
+                 WHERE a.run_id=x.run_id AND a.trace_id=x.trace_id ORDER BY a.attempt DESC LIMIT 1),
+                CASE WHEN json_extract(t.data,'$.outcome')!='unknown' THEN {business_snapshot_sql('t.data')} END)
+                FROM traces t WHERE t.id=x.trace_id AND x.business_input IS NULL''')
 
     def task(self, task_id):
         with self.connect() as db:
@@ -132,9 +143,22 @@ class TaskStore:
             row['improvement_active'] = bool(row['improvement_active'])
         return result
 
-    def task_inputs(self, task_id):
+    def task_inputs(self, task_id, *, frozen=False):
         with self.connect() as db:
-            return [self.row(row) for row in db.execute('SELECT t.* FROM traces t JOIN task_traces x ON x.trace_id=t.id WHERE x.task_id=? ORDER BY x.position', (task_id,))]
+            rows = [self.row(row) for row in db.execute('''SELECT t.*,i.business_input FROM task_traces x
+                JOIN traces t ON t.id=x.trace_id LEFT JOIN run_items i ON i.trace_id=x.trace_id
+                AND i.run_id=(SELECT id FROM analysis_runs WHERE task_id=x.task_id ORDER BY number DESC LIMIT 1)
+                AND ? WHERE x.task_id=? ORDER BY x.position''', (frozen, task_id))]
+        inputs = []
+        for row in rows:
+            business_input = row.pop('business_input')
+            inputs.append(with_analysis_business(row, {'business_input': business_input}))
+        return inputs
+
+    def run_business_input(self, run_id, trace_id):
+        with self.connect() as db:
+            return self.row(db.execute('SELECT business_input FROM run_items WHERE run_id=? AND trace_id=?',
+                                       (run_id, trace_id)).fetchone())
 
     def trace_library(self, page, page_size, search, diagnosis, business, input_format, *,
                       created_from=None, created_before=None, selection=False):
@@ -478,23 +502,28 @@ class TaskStore:
           WHERE r.task_id=? AND i.status IN ('queued','running') LIMIT 1""", (task_id, task_id)).fetchone()
         if active:
             raise ValueError('当前任务仍在处理，请完成后再重新分析')
-        number = db.execute('SELECT COALESCE(MAX(number),0)+1 FROM analysis_runs WHERE task_id=?', (task_id,)).fetchone()[0]
+        previous = db.execute('SELECT id,number FROM analysis_runs WHERE task_id=? ORDER BY number DESC LIMIT 1',
+                              (task_id,)).fetchone()
+        number = previous['number'] + 1 if previous else 1
         run_id = uuid.uuid4().hex
         config = {**config, 'latest_only': True}
         if 'diagnosis_mode' in config:
             db.execute('UPDATE analysis_tasks SET diagnosis_mode=? WHERE id=?', (config['diagnosis_mode'], task_id))
         db.execute('INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)', (run_id, task_id, number, json.dumps(config, ensure_ascii=False), 0, now()))
-        for row in db.execute('SELECT * FROM task_traces WHERE task_id=? ORDER BY position', (task_id,)).fetchall():
-            db.execute('INSERT INTO run_items VALUES (?,?,?)', (run_id, row['trace_id'], row['position']))
+        db.execute(f'''INSERT INTO run_items (run_id,trace_id,position,business_input)
+            SELECT ?,x.trace_id,x.position,COALESCE(i.business_input,{business_snapshot_sql('t.data')})
+            FROM task_traces x JOIN traces t ON t.id=x.trace_id
+            LEFT JOIN run_items i ON i.run_id=? AND i.trace_id=x.trace_id WHERE x.task_id=?''',
+                   (run_id, previous['id'] if previous else None, task_id))
+        for row in db.execute('SELECT trace_id FROM run_items WHERE run_id=? ORDER BY position', (run_id,)).fetchall():
             self._enqueue_item(db, run_id, row['trace_id'])
         return run_id
 
     @staticmethod
-    def _insert_job(db, job_id, trace_id, mode, stamp):
-        business_input = business_snapshot_sql('data')
+    def _insert_job(db, job_id, trace_id, mode, stamp, *, business_input=None):
         db.execute(f"""INSERT INTO jobs(id,trace_id,mode,status,stage,progress,attempts,created_at,updated_at,business_input)
-            SELECT ?,id,?,'queued','等待调度',0,0,?,?,{business_input} FROM traces WHERE id=?""",
-                   (job_id, mode, stamp, stamp, trace_id))
+            SELECT ?,id,?,'queued','等待调度',0,0,?,?,COALESCE(?,{business_snapshot_sql('data')}) FROM traces WHERE id=?""",
+                   (job_id, mode, stamp, stamp, business_input, trace_id))
 
     @staticmethod
     def _enqueue_item(db, run_id, trace_id, *, regenerate=False):
@@ -503,8 +532,14 @@ class TaskStore:
         if latest and latest['status'] != ('completed' if regenerate else 'failed'):
             return None
         job_id, stamp = uuid.uuid4().hex, now()
-        kind = json.loads(db.execute('SELECT data FROM traces WHERE id=?', (trace_id,)).fetchone()['data'])['kind']
-        TaskStore._insert_job(db, job_id, trace_id, 'demo' if kind=='demo' else 'live', stamp)
+        item = db.execute("""SELECT json_extract(t.data,'$.kind') AS kind,x.business_input FROM run_items x
+            JOIN traces t ON t.id=x.trace_id WHERE x.run_id=? AND x.trace_id=?""", (run_id, trace_id)).fetchone()
+        TaskStore._insert_job(db, job_id, trace_id, 'demo' if item['kind']=='demo' else 'live', stamp,
+                              business_input=item['business_input'])
+        if item['business_input'] is None:
+            # A pending item from a legacy run may only have been labeled after migration.
+            db.execute('''UPDATE run_items SET business_input=(SELECT business_input FROM jobs WHERE id=?)
+                WHERE run_id=? AND trace_id=?''', (job_id, run_id, trace_id))
         db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt,fresh_cache) VALUES (?,?,?,?,?)',
                    (run_id, trace_id, job_id, latest['attempt']+1 if latest else 1,
                     int(regenerate or bool(latest and latest['fresh_cache']))))
@@ -534,15 +569,13 @@ class TaskStore:
             if not set(trace_ids) <= members:
                 raise ValueError('所选轨迹不属于当前分析记录')
             for trace_id in dict.fromkeys(trace_ids):
-                latest = db.execute(f"""SELECT j.status, {outdated_business_sql('j.business_input', 't.data')} AS outdated
-                    FROM run_attempts a JOIN jobs j ON j.id=a.job_id JOIN traces t ON t.id=a.trace_id
+                latest = db.execute("""SELECT j.status FROM run_attempts a JOIN jobs j ON j.id=a.job_id
                     WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1""", (run_id, trace_id)).fetchone()
                 if action=='retry_failed' and (not latest or latest['status']!='failed'):
                     continue
                 if action=='pending' and latest:
                     continue
-                regenerate = bool(action == 'diagnose' and latest and latest['status'] == 'completed' and latest['outdated'])
-                job_id = self._enqueue_item(db, run_id, trace_id, regenerate=regenerate)
+                job_id = self._enqueue_item(db, run_id, trace_id)
                 if job_id:
                     created.append(job_id)
         return created
@@ -555,8 +588,8 @@ class TaskStore:
             members = {row['trace_id'] for row in db.execute('SELECT trace_id FROM run_items WHERE run_id=?', (run_id,))}
             if not set(trace_ids) <= members:
                 raise LookupError('所选轨迹不属于当前分析记录')
-            rows = db.execute(f"""SELECT x.trace_id, t.title, t.data, j.id AS job_id, j.status, j.result, v.data AS previous_review,
-                    {outdated_business_sql('j.business_input', 't.data')} AS business_outdated
+            rows = db.execute("""SELECT x.trace_id, t.title, t.data, j.id AS job_id, j.status, j.result, v.data AS previous_review,
+                    json_extract(COALESCE(j.business_input,x.business_input),'$.outcome') AS outcome
                 FROM run_items x JOIN traces t ON t.id=x.trace_id
                 LEFT JOIN jobs j ON j.id=(SELECT job_id FROM run_attempts WHERE run_id=x.run_id AND trace_id=x.trace_id
                     ORDER BY attempt DESC LIMIT 1)
@@ -576,8 +609,6 @@ class TaskStore:
 
     @staticmethod
     def _batch_review_record(row, decision, notes, previous):
-        if row['business_outdated']:
-            return '业务结果或偏差说明已更新，请重新分析后复核', None
         if row['status'] != 'completed':
             return '尚未完成诊断', None
         report = json.loads(row['result'] or '{}')
@@ -596,7 +627,7 @@ class TaskStore:
         if decision == 'confirmed':
             trace = json.loads(row['data'])
             messages = trace['messages']
-            conclusion, algorithm = review_target(report, step_count=len(messages), outcome=trace['outcome'])
+            conclusion, algorithm = review_target(report, step_count=len(messages), outcome=row['outcome'])
             if not valid_review_step(conclusion.get('critical_step'), messages, algorithm):
                 return '关键步骤需要逐条核对', None
         else:
@@ -616,10 +647,11 @@ class TaskStore:
 
     def run_rows(self, run_id):
         with self.connect() as db:
-            rows = [dict(r) for r in db.execute(f"""
+            rows = [dict(r) for r in db.execute("""
             SELECT t.id,t.title,t.created_at,x.position,
              json_extract(t.data,'$.dataset') dataset,json_extract(t.data,'$.task_id') task_id,
-             json_extract(t.data,'$.source') source,json_extract(t.data,'$.outcome') outcome,
+             json_extract(t.data,'$.source') source,
+             json_extract(COALESCE(j.business_input,x.business_input,t.data),'$.outcome') outcome,
              json_extract(t.data,'$.agent_identity.name') agent_name,
              json_extract(t.data,'$.kind') kind,json_array_length(t.data,'$.messages') steps,
              COALESCE(json_extract(t.data,'$.input_format'),
@@ -628,7 +660,6 @@ class TaskStore:
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,
              json_extract(j.result,'$.analysis_kind') analysis_kind,
-             {outdated_business_sql('j.business_input', 't.data')} AS business_outdated,
              json_extract(j.result,'$.attribution.critical_step') critical_step,
              json_extract(j.result,'$.attribution.category') category,
              json_extract(j.result,'$.attribution.summary') summary,
@@ -660,9 +691,6 @@ class TaskStore:
             recommendation = row.pop('model_recommendation')
             alternatives = row.pop('candidate_attributions')
             review = row.pop('review_data')
-            if row['diagnosis'] == 'completed' and row['business_outdated']:
-                row['diagnosis'] = 'outdated'
-                row.update(critical_step=None, category=None, summary=None, review_status=None)
             if row['diagnosis'] == 'completed':
                 row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
                                         else review_status(comparison_state, row['review_status']))

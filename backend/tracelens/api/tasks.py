@@ -298,7 +298,7 @@ def attach_task_routes(app, store, settings, job_view):
         task = require_task(task_id)
         preferred_model = body.model_connection_id or task['model_connection_id']
         execution, connection_id = checked(lambda: selected_execution(store, settings, preferred_model))
-        traces = [Trajectory.model_validate(t['data']) for t in store.task_inputs(task_id)]
+        traces = [Trajectory.model_validate(t['data']) for t in store.task_inputs(task_id, frozen=True)]
         validate_inputs(traces, start=True, execution=execution)
         mode = body.diagnosis_mode or task['diagnosis_mode']
         config = snapshot(execution, connection_id, task['prompt_language'], mode)
@@ -317,6 +317,15 @@ def attach_task_routes(app, store, settings, job_view):
         if not runs:
             raise HTTPException(404, '分析任务不存在')
         return run, store.run_rows(run_id), runs[0]['id'] != run_id
+
+    def trace_in_scope(trace_id, run_id, job_id):
+        trace = store.trace(trace_id)
+        if job_id:
+            job = store.job(job_id)
+            return trace_for_report(with_analysis_business(trace, job), job.get('result'))
+        if run_id != 'draft':
+            return with_analysis_business(trace, store.run_business_input(run_id, trace_id) or {})
+        return trace
 
     @router.get('/tasks/{task_id}/runs/{run_id}/traces')
     def list_traces(task_id: str, run_id: str, page: int=Query(1,ge=1), page_size: int=Query(10,ge=1,le=50),
@@ -344,9 +353,7 @@ def attach_task_routes(app, store, settings, job_view):
         index = ids.index(trace_id) if trace_id in ids else -1
         previous = next((r['id'] for r in reversed(filtered) if r['position']<row['position']),None)
         following = next((r['id'] for r in filtered if r['position']>row['position']),None)
-        trace = store.trace(trace_id)
-        if row.get('job_id'):
-            trace = trace_for_report(trace, store.job(row['job_id']).get('result'))
+        trace = trace_in_scope(trace_id, run_id, row.get('job_id'))
         return {'trace':trace_with_source_summary(trace), 'job':job_view(row['job_id']) if row.get('job_id') else None,
                 'attempts':store.item_attempts(run_id,trace_id) if run else [], 'read_only':read_only,
                 'navigation':{'index':index,'total':len(ids),'previous_id':previous,'next_id':following}}
@@ -360,7 +367,7 @@ def attach_task_routes(app, store, settings, job_view):
         selected = body.trace_ids if body.trace_ids is not None else [r['id'] for r in rows]
         if not set(selected)<={r['id'] for r in rows}:
             raise HTTPException(422, '所选轨迹不属于当前分析记录')
-        statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed', 'outdated'}}
+        statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed'}}
         chosen = [r for r in rows if r['id'] in selected and r['diagnosis'] in statuses[body.action]]
         if not settings.enable_validation_data and any(r['kind'] == 'demo' for r in chosen):
             raise HTTPException(422, '历史合成轨迹仅供查看，请选择待诊断的轨迹')
@@ -414,10 +421,7 @@ def attach_task_routes(app, store, settings, job_view):
         for row in rows:
             if trace_id is not None and row['id'] not in trace_id:
                 continue
-            trace = store.trace(row['id'])
-            if row['job_id']:
-                job = store.job(row['job_id'])
-                trace = trace_for_report(with_analysis_business(trace, job), job.get('result'))
+            trace = trace_in_scope(row['id'], run_id, row['job_id'])
             items.append({'trace':trace_with_source_summary(trace, include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
                           'attempts':[{'job':job_view(a['id']),'feedback_history':store.feedback_history(a['id'])} for a in store.item_attempts(run_id,row['id'])]})
         payload = {'schema_version':1,'task':require_task(task_id),'analysis':run,'trajectories':items}

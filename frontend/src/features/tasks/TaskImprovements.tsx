@@ -11,7 +11,6 @@ type Suggestion = {priority:'high'|'medium'|'low'; problem:string; change:string
 type GroupResult = {status:'completed'|'failed'; suggestions?:Suggestion[]; error?:string}
 type Report = ReportSummary & {
   error?: string
-  business_outdated?: boolean
   snapshot:{version:string; total:number; failed:number; included:number; exclusions:Record<string,number>; agents:AgentGroup[]}
   results:Record<string,GroupResult>
 }
@@ -50,7 +49,7 @@ export default function TaskImprovements({taskId, runId}: {taskId:string; runId:
 
   return <div className="task-improvements">
     <section className="ws-surface improvement-intro">
-      <div><h2>任务改进建议</h2><p>按轨迹所属的 Agent 汇总可核验的失败证据，提出改进和回归验证建议。</p></div>
+      <div><h2>任务改进建议</h2><p>按 Agent 汇总失败证据，优先采用人工结论，其余采用可核验的 AI 诊断。</p></div>
       <button type="button" className="primary" disabled={busy || generating || loading || !!error} onClick={() => void generate()}>
         <Sparkles size={15}/>{generating && report ? statusLabels[report.status] : report?.status === 'partial' || report?.status === 'failed' ? '重试生成' : report ? '重新生成' : '生成改进建议'}
       </button>
@@ -66,12 +65,11 @@ export default function TaskImprovements({taskId, runId}: {taskId:string; runId:
           <span>共 {report.snapshot.total} 条轨迹</span><span>业务失败 {report.snapshot.failed} 条</span>
           <span>纳入 {report.snapshot.included} 条</span><span>{report.snapshot.agents.length} 个 Agent</span></div>
         <p className="muted">{dateLabel(report.created_at)}{report.model && report.status !== 'insufficient' ? ` · ${report.model}` : ''}</p>
-        {report.business_outdated ? <p className="ws-warning">报告生成时的业务结果或偏差说明已更新。请重新分析相关轨迹，再生成任务改进建议。</p> : null}
         {Object.keys(report.snapshot.exclusions).length ? <ul className="improvement-exclusions">
           {Object.entries(report.snapshot.exclusions).map(([reason,count]) => <li key={reason}>{legacyGrouping && reason === 'unknown_agent' ? '关键步骤的 Agent 归属待确认' : exclusions[reason] ?? reason} {count} 条</li>)}
         </ul> : null}
         {legacyGrouping && !generating ? <p className="muted">此报告使用旧版 Agent 分组规则。重新生成可按轨迹所属的 Agent 分组。</p> : null}
-        {report.status === 'insufficient' ? <p>可在诊断和复核完成后重新生成。建议需要关键步骤、原文证据和可识别的 Agent。</p> : null}
+        {report.status === 'insufficient' ? <p>生成建议需要关键步骤、原文证据和可识别的 Agent。</p> : null}
         {report.error ? <p className="error-inline" role="alert">{report.error}</p> : null}
       </section>
       {report.snapshot.agents.map(group => {
