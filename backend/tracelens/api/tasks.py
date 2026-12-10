@@ -12,8 +12,7 @@ from tracelens.trajectories.ingest import WORKBENCH_FORMAT_ERROR, parse_upload, 
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.observability import log_event
-from tracelens.model_runtime.execution import selected_execution, snapshot, job_settings, run_settings
-from tracelens.workflows.improvements.feedback import feedback_availability
+from tracelens.model_runtime.execution import selected_execution, snapshot, run_settings
 from tracelens.evaluation.samples import load_official_samples
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.diagnosis.modes import DEFAULT_MODE, DiagnosisMode
@@ -36,7 +35,7 @@ class TaskCreate(Contract):
     unknown_outcome_deviation: OutcomeDeviation = ''
     start: bool = False
     reject_active: bool = False
-    auto_feedback: bool = False
+    auto_feedback: bool = Field(default=False, exclude=True, deprecated=True)
 
     @model_validator(mode="after")
     def check_deviation(self):
@@ -46,7 +45,7 @@ class TaskCreate(Contract):
 
 
 class RunCreate(Contract):
-    auto_feedback: bool = False
+    auto_feedback: bool = Field(default=False, exclude=True, deprecated=True)
     diagnosis_mode: DiagnosisMode | None = None
     model_connection_id: str | None = Field(default=None, min_length=1, max_length=100)
 
@@ -64,19 +63,13 @@ class BatchReview(Contract):
 
 def summary(rows):
     counts = Counter(row['diagnosis'] for row in rows)
-    applicable = [r for r in rows if r.get('feedback_applicable')]
     counts.update(total=len(rows), business_failed=sum(r['outcome']=='failed' for r in rows),
                   business_succeeded=sum(r['outcome']=='succeeded' for r in rows),
-                  feedback_applicable=len(applicable), feedback_completed=sum(r.get('feedback_status')=='completed' for r in applicable),
-                  feedback_failed=sum(r.get('feedback_status')=='failed' for r in applicable),
-                  feedback_active=sum(r.get('feedback_status') in {'queued','running'} for r in rows),
                   reviewed=sum(r.get('review_status') in {'confirmed','modified','rejected'} for r in rows),
                   review_waived=sum(r.get('review_status')=='waived' for r in rows),
                   review_pending=sum(r['diagnosis']=='completed' and not r.get('review_status') for r in rows))
     if counts['running'] or counts['queued']:
         status = 'running'
-    elif counts['feedback_active']:
-        status = 'feedback_running'
     elif counts['completed']==len(rows) and rows:
         status = 'completed'
     elif counts['completed']:
@@ -134,7 +127,7 @@ def attach_task_routes(app, store, settings, job_view):
         current = runs[0] if runs else None
         rows = store.run_rows(current['id']) if current else inputs(task['id'])
         totals = summary(rows)
-        return {**task, 'draft_auto_feedback': bool(task['draft_auto_feedback']),
+        return {**{key: value for key, value in task.items() if key != 'draft_auto_feedback'},
                 'runs': [{**current, **totals, 'read_only': False}] if current else [],
                 'latest_run_id': current['id'] if current else None,
                 'input_count': len(rows), 'formats': sorted({r['input_format'] for r in rows}),
@@ -292,7 +285,7 @@ def attach_task_routes(app, store, settings, job_view):
         config = snapshot(execution, connection_id, body.prompt_language, body.diagnosis_mode) if body.start else None
         task_id, run_id = checked(lambda: store.create_task(
             fields, traces=traces, trace_ids=trace_ids, config=config,
-            auto_feedback=body.auto_feedback, reject_active=body.reject_active and bool(body.trace_ids),
+            reject_active=body.reject_active and bool(body.trace_ids),
         ))
         log_event("task.created", task_id=task_id, run_id=run_id, trace_count=len(traces),
                   outcome="queued" if run_id else "draft", diagnosis_mode=body.diagnosis_mode,
@@ -308,7 +301,7 @@ def attach_task_routes(app, store, settings, job_view):
         validate_inputs(traces, start=True, execution=execution)
         mode = body.diagnosis_mode or task['diagnosis_mode']
         config = snapshot(execution, connection_id, task['prompt_language'], mode)
-        run_id = checked(lambda: store.start_run(task_id, config, body.auto_feedback,
+        run_id = checked(lambda: store.start_run(task_id, config,
                                                 model_connection_id=body.model_connection_id))
         log_event("task.run_scheduled", task_id=task_id, run_id=run_id, trace_count=len(traces),
                   diagnosis_mode=mode, connection_id=connection_id)
@@ -360,42 +353,26 @@ def attach_task_routes(app, store, settings, job_view):
     @router.post('/tasks/{task_id}/runs/{run_id}/actions')
     def actions(task_id: str, run_id: str, body: RunAction):
         run = require_run(task_id,run_id,writable=True)
+        if body.action == 'feedback':
+            raise HTTPException(410, '单条改进建议已停止生成，请使用任务改进建议。')
         rows = store.run_rows(run_id)
         selected = body.trace_ids if body.trace_ids is not None else [r['id'] for r in rows]
         if not set(selected)<={r['id'] for r in rows}:
             raise HTTPException(422, '所选轨迹不属于当前分析记录')
-        if body.action!='feedback':
-            statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed'}}
-            chosen = [r for r in rows if r['id'] in selected and r['diagnosis'] in statuses[body.action]]
-            if not settings.enable_validation_data and any(r['kind'] == 'demo' for r in chosen):
-                raise HTTPException(422, '历史合成轨迹仅供查看，请选择待诊断的轨迹')
-            if any(r['outcome'] == 'unknown' for r in chosen):
-                raise HTTPException(422, '所选范围含未声明业务结果的轨迹，请先补齐结果')
-            if any(r['kind']!='demo' for r in chosen):
-                execution = run_settings(store, settings, run['config'])
-                if not execution.ready:
-                    raise HTTPException(409, '本次分析使用的模型配置不可用，请使用当前默认模型重新分析')
-            jobs = checked(lambda:store.enqueue_items(run_id,selected,body.action))
-            log_event("task.jobs_scheduled", task_id=task_id, run_id=run_id, operation=body.action,
-                      trace_count=len(jobs))
-            return {'enqueued':len(jobs),'job_ids':jobs,'skipped':[]}
-        created, skipped = [], []
-        for row in rows:
-            if row['id'] not in selected:
-                continue
-            job = store.job(row['job_id']) if row['job_id'] else None
-            latest = store.latest_feedback(job['id']) if job else None
-            if latest and latest['status'] in {'queued','running','completed'}:
-                continue
-            eligible,reason = feedback_availability(store,job,job_settings(store,settings,job['id'])) if job else (False,'尚未完成诊断')
-            if eligible:
-                feedback = checked(lambda:store.enqueue_feedback(job['id']))
-                log_event("feedback.scheduled", job_id=job['id'], feedback_id=feedback['id'],
-                          task_id=task_id, run_id=run_id)
-                created.append(feedback)
-            else:
-                skipped.append({'trace_id':row['id'],'reason':reason})
-        return {'enqueued':len(created),'skipped':skipped}
+        statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed'}}
+        chosen = [r for r in rows if r['id'] in selected and r['diagnosis'] in statuses[body.action]]
+        if not settings.enable_validation_data and any(r['kind'] == 'demo' for r in chosen):
+            raise HTTPException(422, '历史合成轨迹仅供查看，请选择待诊断的轨迹')
+        if any(r['outcome'] == 'unknown' for r in chosen):
+            raise HTTPException(422, '所选范围含未声明业务结果的轨迹，请先补齐结果')
+        if any(r['kind']!='demo' for r in chosen):
+            execution = run_settings(store, settings, run['config'])
+            if not execution.ready:
+                raise HTTPException(409, '本次分析使用的模型配置不可用，请使用当前默认模型重新分析')
+        jobs = checked(lambda:store.enqueue_items(run_id,selected,body.action))
+        log_event("task.jobs_scheduled", task_id=task_id, run_id=run_id, operation=body.action,
+                  trace_count=len(jobs))
+        return {'enqueued':len(jobs),'job_ids':jobs,'skipped':[]}
 
     @router.post('/tasks/{task_id}/runs/{run_id}/reviews')
     def batch_review(task_id: str, run_id: str, body: BatchReview):

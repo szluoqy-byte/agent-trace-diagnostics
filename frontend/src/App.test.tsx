@@ -7,10 +7,10 @@ import TraceViewer from './features/traces/TraceViewer'
 
 const fixtures = vi.hoisted(() => {
   const ids=['first','second','third',...Array.from({length:9},(_,i)=>`trace${i+4}`)]
-  const traces=ids.map((id,i)=>({id,title:`轨迹 ${id}`,created_at:'2026-11-18T06:00:00Z',dataset:'test',task_id:id,outcome:'failed',kind:'imported',source:'test',steps:i+1,position:i,job_id:null,diagnosis:i<2?'completed':'pending',attempts:0,critical_step:i===0?0:null,category:i===0?'fixture-taxonomy':null,review_status:null,feedback_applicable:false,input_format:'messages'}))
+  const traces=ids.map((id,i)=>({id,title:`轨迹 ${id}`,created_at:'2026-11-18T06:00:00Z',dataset:'test',task_id:id,outcome:'failed',kind:'imported',source:'test',steps:i+1,position:i,job_id:null,diagnosis:i<2?'completed':'pending',attempts:0,critical_step:i===0?0:null,category:i===0?'fixture-taxonomy':null,review_status:null,input_format:'messages'}))
   const data=Object.fromEntries(traces.map((t,i)=>[t.id,{id:t.id,data:{title:t.title,task_description:'task',messages:Array.from({length:i+1},(_,step)=>({step,role:'assistant',name:'',source_step:String(step),content:`${t.id} 的原始消息 ${step}`})),annotation:{},source:'test',kind:t.kind,outcome:'failed'}}]))
   const counts={total:12,pending:10,completed:2,business_failed:12}
-  const run={id:'r1',number:1,task_id:'one',created_at:'2026-11-18T06:00:00Z',auto_feedback:false,config:{model:'fixture',concurrency:2},counts,status:'pending',read_only:false,categories:[]}
+  const run={id:'r1',number:1,task_id:'one',created_at:'2026-11-18T06:00:00Z',config:{model:'fixture',concurrency:2},counts,status:'pending',read_only:false,categories:[]}
   const task={id:'one',name:'任务 one',agent:'Agent',version:'v1',goal:'排查',created_at:run.created_at,runs:[run],latest_run_id:'r1',input_count:12,formats:['messages'],counts,status:'pending',categories:[]}
   return {traces,data,task}
 })

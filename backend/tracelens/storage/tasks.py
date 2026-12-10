@@ -127,7 +127,7 @@ class TaskStore:
                     (task_id, 1 if latest_only else -1))]
         for row in result:
             row['config'] = json.loads(row['config'])
-            row['auto_feedback'] = bool(row['auto_feedback'])
+            row.pop('auto_feedback', None)
             row['improvement_active'] = bool(row['improvement_active'])
         return result
 
@@ -392,7 +392,7 @@ class TaskStore:
                        (trace.deepagent.model_dump_json(), trace.agent_identity.model_dump_json() if trace.agent_identity else 'null', digest))
         return db.execute('SELECT id FROM traces WHERE hash=?', (digest,)).fetchone()['id']
 
-    def create_task(self, fields, *, traces=None, trace_ids=None, config=None, auto_feedback=False, reject_active=False):
+    def create_task(self, fields, *, traces=None, trace_ids=None, config=None, reject_active=False):
         from tracelens.storage.sqlite import now
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -422,30 +422,30 @@ class TaskStore:
                     raise ValueError(f'所选轨迹中有 {active} 条已在排队或分析，请返回轨迹库调整选择。')
             task_id = uuid.uuid4().hex
             db.execute('''INSERT INTO analysis_tasks
-                (id,name,agent,version,goal,prompt_language,created_at,draft_auto_feedback,diagnosis_mode,model_connection_id)
-                VALUES (?,?,?,?,?,?,?,?,?,?)''',
+                (id,name,agent,version,goal,prompt_language,created_at,diagnosis_mode,model_connection_id)
+                VALUES (?,?,?,?,?,?,?,?,?)''',
                 (task_id, *(fields[k] for k in ('name','agent','version','goal','prompt_language')),
-                 now(), int(auto_feedback), fields.get('diagnosis_mode', DEFAULT_MODE), fields.get('model_connection_id')))
+                 now(), fields.get('diagnosis_mode', DEFAULT_MODE), fields.get('model_connection_id')))
             for i, trace_id in enumerate(ids):
                 db.execute('INSERT INTO task_traces VALUES (?,?,?)', (task_id, trace_id, i))
-            run_id = self._start_run(db, task_id, config, auto_feedback) if config is not None else None
+            run_id = self._start_run(db, task_id, config) if config is not None else None
         return task_id, run_id
 
-    def start_run(self, task_id, config, auto_feedback, *, model_connection_id=None):
+    def start_run(self, task_id, config, *, model_connection_id=None):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            run_id = self._start_run(db, task_id, config, auto_feedback)
+            run_id = self._start_run(db, task_id, config)
             if model_connection_id is not None:
                 db.execute('UPDATE analysis_tasks SET model_connection_id=? WHERE id=?', (model_connection_id, task_id))
             return run_id
 
-    def _start_run(self, db, task_id, config, auto_feedback):
+    def _start_run(self, db, task_id, config):
         from tracelens.storage.sqlite import now
         if not db.execute('SELECT 1 FROM analysis_tasks WHERE id=?', (task_id,)).fetchone():
             raise ValueError('分析任务已删除，请刷新后重试')
         active = db.execute("""SELECT 1 FROM run_attempts a JOIN analysis_runs r ON r.id=a.run_id
-          JOIN jobs j ON j.id=a.job_id LEFT JOIN feedback_runs f ON f.job_id=j.id
-          WHERE r.task_id=? AND (j.status IN ('queued','running') OR f.status IN ('queued','running'))
+          JOIN jobs j ON j.id=a.job_id
+          WHERE r.task_id=? AND j.status IN ('queued','running')
           UNION ALL SELECT 1 FROM task_improvements i JOIN analysis_runs r ON r.id=i.run_id
           WHERE r.task_id=? AND i.status IN ('queued','running') LIMIT 1""", (task_id, task_id)).fetchone()
         if active:
@@ -455,7 +455,7 @@ class TaskStore:
         config = {**config, 'latest_only': True}
         if 'diagnosis_mode' in config:
             db.execute('UPDATE analysis_tasks SET diagnosis_mode=? WHERE id=?', (config['diagnosis_mode'], task_id))
-        db.execute('INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)', (run_id, task_id, number, json.dumps(config, ensure_ascii=False), int(auto_feedback), now()))
+        db.execute('INSERT INTO analysis_runs VALUES (?,?,?,?,?,?)', (run_id, task_id, number, json.dumps(config, ensure_ascii=False), 0, now()))
         for row in db.execute('SELECT * FROM task_traces WHERE task_id=? ORDER BY position', (task_id,)).fetchall():
             db.execute('INSERT INTO run_items VALUES (?,?,?)', (run_id, row['trace_id'], row['position']))
             self._enqueue_item(db, run_id, row['trace_id'])
@@ -483,8 +483,6 @@ class TaskStore:
                 JOIN jobs j ON j.id=a.job_id WHERE a.job_id=?''', (job_id,)).fetchone()
             if not attempt or attempt['status'] != 'completed' or attempt['mode'] != 'live':
                 raise ValueError('仅已完成的正式轨迹诊断可重新生成')
-            if db.execute("SELECT 1 FROM feedback_runs WHERE job_id=? AND status IN ('queued','running')", (job_id,)).fetchone():
-                raise ValueError('请等待本条轨迹的改进建议生成完成')
             return self._enqueue_item(db, attempt['run_id'], attempt['trace_id'], regenerate=True)
 
     def uses_fresh_diagnosis_cache(self, job_id):
@@ -589,11 +587,9 @@ class TaskStore:
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,
              json_extract(j.result,'$.analysis_kind') analysis_kind,
-             json_type(j.result,'$.engine_runs')='object' multi_engine,
              json_extract(j.result,'$.attribution.critical_step') critical_step,
              json_extract(j.result,'$.attribution.category') category,
              json_extract(j.result,'$.attribution.summary') summary,
-             f.status feedback_status,f.error feedback_error,
              json_extract(v.data,'$.decision') review_status,
              json_extract(j.result,'$.comparison.state') comparison_state,
              json_extract(j.result,'$.comparison.primary') comparison_primary,
@@ -608,7 +604,6 @@ class TaskStore:
             FROM run_items x JOIN traces t ON t.id=x.trace_id
             LEFT JOIN run_attempts a ON a.job_id=(SELECT job_id FROM run_attempts WHERE run_id=x.run_id AND trace_id=x.trace_id ORDER BY attempt DESC LIMIT 1)
             LEFT JOIN jobs j ON j.id=a.job_id
-            LEFT JOIN feedback_runs f ON f.rowid=(SELECT rowid FROM feedback_runs WHERE job_id=j.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
             LEFT JOIN reviews v ON v.rowid=(SELECT rowid FROM reviews WHERE job_id=j.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
                 AND json_extract(v.data,'$.decision') IS NOT 'reset'
             WHERE x.run_id=? ORDER BY x.position
@@ -623,16 +618,13 @@ class TaskStore:
             recommendation = row.pop('model_recommendation')
             alternatives = row.pop('candidate_attributions')
             review = row.pop('review_data')
-            trace_feedback = row.pop('multi_engine') or row['algorithm'] in {'AgentDebugX', 'CHIEF'}
             if row['diagnosis'] == 'completed':
                 row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
                                         else review_status(comparison_state, row['review_status']))
             row['attempts'] = row['attempts'] or 0
-            row['feedback_applicable'] = False
             row['step_pending_review'] = False
             if row['diagnosis'] != 'completed' or row['outcome'] != 'failed':
                 continue
-            original_step = row['critical_step']
             if review:
                 chosen = json.loads(review)
             elif comparison_state and comparison_state != 'succeeded':
@@ -651,19 +643,8 @@ class TaskStore:
             else:
                 chosen = row
             row.update({key: chosen.get(key) for key in ('critical_step', 'category', 'summary')})
-            feedback_step = row['critical_step'] if trace_feedback else original_step
-            row['feedback_applicable'] = (row['mode'] == 'live' and row['schema_version'] == 2
-                and (not trace_feedback or row['review_status'] != 'rejected')
-                and type(feedback_step) is int and 0 <= feedback_step < row['steps'])
         return rows
 
     def item_attempts(self, run_id, trace_id):
         with self.connect() as db:
             return [dict(r) for r in db.execute('SELECT j.id,j.status,j.stage,j.error,j.created_at,a.attempt FROM run_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC', (run_id, trace_id))]
-
-    def auto_feedback_jobs(self):
-        with self.connect() as db:
-            return [r['job_id'] for r in db.execute("""SELECT a.job_id FROM run_attempts a JOIN analysis_runs r ON r.id=a.run_id
-             JOIN jobs j ON j.id=a.job_id WHERE r.auto_feedback=1 AND j.status='completed'
-             AND r.number=(SELECT MAX(number) FROM analysis_runs WHERE task_id=r.task_id)
-             AND NOT EXISTS(SELECT 1 FROM feedback_runs WHERE job_id=j.id)""")]

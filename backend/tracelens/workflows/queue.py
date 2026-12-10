@@ -5,13 +5,11 @@ from tracelens.evaluation.demo import demo_report
 from tracelens.diagnosis.modes import LEGACY_DEFAULT_MODE
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
-from tracelens.workflows.improvements.feedback import generate_feedback, feedback_availability
-from tracelens.model_runtime.execution import active_execution, job_settings, run_settings
+from tracelens.model_runtime.execution import active_execution, run_settings
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import CURRENT, log_event, log_exception, log_scope
 from tracelens.trajectories.models import Trajectory
 from tracelens.workflows.improvements.task import generate_agent_suggestions
-from tracelens.workflows.improvements.trace import generate_trace_feedback, uses_trace_feedback
 
 class JobQueue:
     def __init__(self, store, settings):
@@ -26,7 +24,6 @@ class JobQueue:
         recovered = self.store.recover()
         log_event("queue.recovered", level="WARNING" if any(recovered.values()) else "INFO", **recovered)
         self.prune_superseded_runs()
-        self.schedule_feedback()
         self.started = True
         await self.apply_settings()
 
@@ -53,8 +50,7 @@ class JobQueue:
 
     async def worker(self, slot):
         handlers = (("diagnosis", self.store.claim, self.diagnose_job),
-                    ("task_improvement", self.store.claim_task_improvement, self.task_improvement),
-                    ("feedback", self.store.claim_feedback, self.feedback))
+                    ("task_improvement", self.store.claim_task_improvement, self.task_improvement))
         with log_scope(worker_slot=slot):
             try:
                 while slot < self.worker_limit:
@@ -83,10 +79,7 @@ class JobQueue:
             ids = {"report_id": item["id"], "run_id": item["run_id"], "task_id": item["task_id"]}
         else:
             ids = {key: item.get(key) for key in ("task_id", "run_id", "trace_id")}
-            if operation == "feedback":
-                ids.update(job_id=item["job_id"], feedback_id=item["id"])
-            else:
-                ids.update(job_id=item["id"], attempt=item["attempts"] + 1)
+            ids.update(job_id=item["id"], attempt=item["attempts"] + 1)
         with log_scope(operation=operation, **ids):
             log_event("job.started")
             started = monotonic()
@@ -128,7 +121,6 @@ class JobQueue:
                     report = await diagnose_trace(trace, execution, progress, mode=mode, fresh_cache=fresh)
             stage = "过程评估完成" if report.get("analysis_kind") == PROCESS_QUALITY else "诊断完成"
             self.store.update(job["id"], status="completed", stage=stage, progress=100, result=report)
-            self.schedule_feedback()
         except asyncio.CancelledError:
             self.store.update(job["id"], status="failed", stage="运行中断", error="服务停止，任务可重试")
             raise
@@ -158,29 +150,6 @@ class JobQueue:
             self.store.prune_superseded_runs(job_id)
         except Exception as exc:
             log_exception("storage.cleanup_failed", exc, level="WARNING")
-
-    async def feedback(self, feedback):
-        execution = self.settings
-        try:
-            execution = job_settings(self.store,self.settings,feedback['job_id'])
-            job = self.store.job(feedback['job_id'])
-            if uses_trace_feedback(job):
-                result = await generate_trace_feedback(self.store, job, execution, feedback['id'])
-            else:
-                result = await generate_feedback(job, execution, feedback['id'])
-            self.store.update_feedback(feedback['id'], status='completed', result=result)
-            return "completed"
-        except asyncio.CancelledError:
-            self.store.update_feedback(feedback['id'], status='failed', error='服务停止，建议生成已中断，可重试')
-            raise
-        except Exception as exc:
-            message = str(exc) if isinstance(exc, (ModelError, ValueError)) else '建议生成失败，请检查模型配置后重试'
-            if execution.api_key:
-                message = message.replace(execution.api_key, '[redacted]')
-            self.store.update_feedback(feedback['id'], status='failed', error=message,
-                                       result={'usage': exc.usage} if isinstance(exc, ModelError) and exc.usage else None)
-            log_exception("job.failed", exc, level="WARNING" if isinstance(exc, ModelError) else "ERROR")
-            return "failed"
 
     async def task_improvement(self, job):
         results = job['results']
@@ -214,16 +183,3 @@ class JobQueue:
             self.store.update_task_improvement(report_id, results, status='failed', error=message)
             log_exception("job.failed", exc, level="WARNING" if isinstance(exc, ModelError) else "ERROR")
             return "failed"
-
-    def schedule_feedback(self):
-        for job_id in self.store.auto_feedback_jobs():
-            job = self.store.job(job_id)
-            if not job:
-                continue
-            execution = job_settings(self.store,self.settings,job_id)
-            if feedback_availability(self.store,job,execution)[0]:
-                try:
-                    self.store.enqueue_feedback(job_id)
-                except ValueError:
-                    pass  # The diagnosis may have changed before scheduling.
-

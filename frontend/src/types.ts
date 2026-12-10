@@ -79,5 +79,5 @@ export type FeedbackResult = FeedbackMetrics & (
       evidence:{id:string; step:number; quote:string; summary:string};
       suggestions:{priority:'high' | 'medium' | 'low'; problem:string; change:string; verification:string; evidence_ids:string[]}[] }
 )
-export interface FeedbackRun { id:string; job_id:string; status:'queued' | 'running' | 'completed' | 'failed'; error:string | null; result?:FeedbackResult | null; created_at:string; updated_at:string }
-export interface Job { id: string; trace_id: string; mode: string; status: string; stage: string; progress: number; attempts: number; error: string | null; created_at: string; updated_at: string; engine_version?: string; result?: Report; reviews?: Review[]; review_status?: string | null; feedback?:FeedbackRun | null; feedback_eligible?:boolean; feedback_unavailable_reason?:string; read_only?:boolean }
+export interface FeedbackRun { id:string; job_id:string; status:'completed'; result:FeedbackResult; created_at:string; updated_at:string }
+export interface Job { id: string; trace_id: string; mode: string; status: string; stage: string; progress: number; attempts: number; error: string | null; created_at: string; updated_at: string; engine_version?: string; result?: Report; reviews?: Review[]; review_status?: string | null; feedback?:FeedbackRun | null; read_only?:boolean }

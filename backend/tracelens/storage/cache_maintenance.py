@@ -51,14 +51,7 @@ def _uses_cache(db, engine):
         running = ("trace",) if row["outcome"] == "succeeded" else MODE_ENGINES.get(row["mode"], ())
         if engine in running:
             return True
-    if engine != "trajdebug":
-        return False
-    return db.execute(
-        """SELECT 1 FROM feedback_runs f JOIN jobs j ON j.id=f.job_id
-           WHERE f.status='running' AND json_extract(j.result, '$.algorithm')='TrajDebug'
-             AND NOT EXISTS (SELECT 1 FROM json_each(j.result, '$.engine_runs'))
-           LIMIT 1"""
-    ).fetchone() is not None
+    return False
 
 
 class CacheMaintenance:
@@ -92,7 +85,7 @@ class CacheMaintenance:
             return {"files": 0, "size_bytes": 0}
         with FileLock(str(self.lock), timeout=0):
             removed = self._remove_pending()
-            # Both queue claims take a write transaction before starting workers.
+            # The diagnosis queue takes a write transaction before starting a job.
             # Rotate under that same lock, then remove detached files outside SQLite.
             with self.store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")

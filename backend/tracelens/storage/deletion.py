@@ -131,12 +131,10 @@ class DeletionStore:
 
     @staticmethod
     def _deletable_jobs(db, condition, value):
-        jobs = db.execute(f'''SELECT id, status, {RUN_ID} AS run_id,
-            EXISTS (SELECT 1 FROM feedback_runs WHERE job_id=jobs.id
-                AND status IN ('queued','running')) AS feedback_active FROM jobs WHERE {condition}''',
+        jobs = db.execute(f'''SELECT id, status, {RUN_ID} AS run_id FROM jobs WHERE {condition}''',
             (value,)).fetchall()
-        if any(job['status'] in ('queued', 'running') or job['feedback_active'] for job in jobs):
-            raise ValueError('仍有诊断或改进建议在排队或运行，请处理完成后再删除')
+        if any(job['status'] in ('queued', 'running') for job in jobs):
+            raise ValueError('仍有诊断在排队或运行，请处理完成后再删除')
         return jobs
 
     @staticmethod

@@ -14,7 +14,7 @@ FastAPI / SQLite 队列 → 公共输入转换 → TrajDebug 运行器 → 独�
 4. `Phase2Annotator.process_file` 逐实例复核承诺强度、有效起点、修复状态及终局联系。
 5. `Phase3Assembler.assemble_file` 保留官方默认 LLM 裁决、候选外选择和机械回退。
 
-历史 TrajDebug 单路诊断可运行独立的官方反馈任务。Fast、Standard、Deep 在工作台中以轨迹为单位生成改进建议，参见 [单轨迹改进建议](feedback.md)。
+任务改进建议按轨迹所属 Agent 使用本轮已核验的失败证据。历史 TrajDebug 单路反馈可从对应诊断查看和导出。 [任务改进建议与历史报告](feedback.md)
 
 ## 本地适配做什么
 
@@ -31,7 +31,7 @@ FastAPI / SQLite 队列 → 公共输入转换 → TrajDebug 运行器 → 独�
 
 ## 版本与历史
 
-官方反馈通过独立进程执行原样保存的 `applications/generate_feedback.py`。建议与诊断共享工作槽，单独存入 `feedback_runs`，输入来自原有诊断产物。建议重试保留历史产物，并使用新的缓存空间。 [反馈编排](../backend/tracelens/workflows/improvements/feedback.py) · [官方改进建议](feedback.md)
+历史官方反馈由固定版本的 `applications/generate_feedback.py` 生成，已保存的 `feedback_runs` 和官方原始报告可随诊断导出。 [历史报告](feedback.md)
 
 工作台接收 DeepAgent、OTel GenAI 和 GDEClaw。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
 

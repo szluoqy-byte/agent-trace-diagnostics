@@ -3,20 +3,18 @@ import asyncio
 import json
 from threading import Lock
 from time import monotonic, sleep
-from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from test_trajdebug import pipeline_trace, provider
-from test_feedback import provider as feedback_provider, seed_job
 from tracelens.config import Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx, locate_engine_quote, to_agentdebugx
 from tracelens.diagnosis.engines.agentdebugx.prompts import ZH_PROFILE, EN_PROFILE
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.diagnosis.synthesis import SynthesisAnswer, ground_answer, parse_synthesis_answer, project_synthesis, synthesize
 from tracelens.main import create_app
-from tracelens.workflows.improvements.feedback import generate_feedback
+from tracelens.workflows.improvements.task import generate_agent_suggestions
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.api.model_settings import test_connection as probe_model
 from tracelens.storage.sqlite import Store
@@ -117,9 +115,8 @@ async def test_synthesis_format_retry_is_bounded_and_accounts_for_usage(tmp_path
         assert result["status"] == "failed" and result["failure"] == failure
 
 
-async def test_all_online_model_paths_share_the_workspace_limit(tmp_path, provider, feedback_provider):
+async def test_all_online_model_paths_share_the_workspace_limit(tmp_path, provider):
     endpoint, calls, state = provider
-    feedback_url, feedback_calls, feedback_state = feedback_provider
     lock = Lock()
     active = peak = 0
 
@@ -132,27 +129,32 @@ async def test_all_online_model_paths_share_the_workspace_limit(tmp_path, provid
         with lock:
             active -= 1
 
-    state.update(critical_step=1, extra_request_reply=dual_answer, observe_request=observe)
-    feedback_state["observe_request"] = observe
+    def answer(system, user):
+        if system.startswith('Produce up to five actionable engineering improvements'):
+            return {'suggestions': []}
+        return dual_answer(system, user)
+
+    state.update(critical_step=1, extra_request_reply=answer, observe_request=observe)
     settings = Settings(data_dir=tmp_path, base_url=endpoint, model="fixture", llm_concurrency=8,
                         max_retries=0, timeout=5)
-    feedback_settings = Settings(data_dir=tmp_path, base_url=feedback_url, model="feedback-fixture",
-                                 llm_concurrency=8, max_retries=0, timeout=5)
     store = Store(tmp_path)
     store.save_runtime_settings({"llm_concurrency": 1})
-    job, _ = seed_job(store, feedback_settings)
+    agent = {"agent": {"name": "refund"}, "count": 1, "samples": [
+        {"id": "E1", "step": 1, "quote": "issue_refund()", "summary": "Missing approval",
+         "category": "approval", "trace_id": "trace"},
+    ]}
 
     async def progress(*_):
         pass
 
-    report, feedback, probe = await asyncio.wait_for(asyncio.gather(
+    report, improvement, probe = await asyncio.wait_for(asyncio.gather(
         diagnose_trace(pipeline_trace(), settings, progress, mode="dual"),
-        generate_feedback(job, feedback_settings, uuid4().hex),
+        generate_agent_suggestions(agent, "", settings),
         probe_model(endpoint, settings.model, settings.api_key, {}, settings),
     ), timeout=20)
     assert {run["status"] for run in report["engine_runs"].values()} == {"completed"}
-    assert report["synthesis"]["status"] == "completed" and feedback["usage"]["requests"] == 1 and probe["ok"]
-    assert len(feedback_calls) == 1 and len(calls) > 3
+    assert report["synthesis"]["status"] == "completed" and improvement["usage"]["requests"] == 1 and probe["ok"]
+    assert len(calls) > 4
     assert peak == 1
 
 
@@ -241,7 +243,7 @@ def test_model_recommendation_can_only_break_a_grounded_tie(agent_support, step,
 
 
 @pytest.mark.parametrize("corroborated", [False, True])
-def test_conflict_uses_ranked_candidate_in_review_task_list_feedback_and_export(tmp_path, corroborated):
+def test_conflict_uses_ranked_candidate_in_review_task_list_and_export(tmp_path, corroborated):
     app = create_app(Settings(data_dir=tmp_path, base_url="http://127.0.0.1:9/v1", model="fixture"))
     store = app.state.store
     trace_id = store.add_trace(pipeline_trace())["id"]
@@ -274,10 +276,8 @@ def test_conflict_uses_ranked_candidate_in_review_task_list_feedback_and_export(
     store.update(job_id, status="completed", result=reports)
     item = client.get(base, params={"review":"pending"}).json()["items"][0]
     assert (item["critical_step"], item["category"]) == expected
-    assert item["feedback_applicable"] is True
     view = client.get(f"{base}/{trace_id}").json()["job"]
     assert view["review_status"] is None and view["result"]["synthesis"]["critical_step"] == expected[0]
-    assert view["feedback_eligible"] is True
     exported = client.get(f"/api/jobs/{job_id}/export").json()
     assert exported["job"]["result"]["synthesis"]["critical_step"] == expected[0]
     assert store.job(job_id)["result"] == reports
@@ -287,7 +287,6 @@ def test_conflict_uses_ranked_candidate_in_review_task_list_feedback_and_export(
         store.update(job_id, result=tied)
         item = client.get(base).json()["items"][0]
         assert item["critical_step"] == 1 and item["review_status"] is None
-        assert client.get(f"/api/jobs/{job_id}").json()["feedback_eligible"] is True
         store.update(job_id, result=reports)
     else:
         tied = deepcopy(reports)
@@ -304,14 +303,12 @@ def test_conflict_uses_ranked_candidate_in_review_task_list_feedback_and_export(
     assert response.status_code == 200, response.text
     item = client.get(base, params={"review":"modified"}).json()["items"][0]
     assert item["critical_step"] == 2 and item["summary"] == "人工判断"
-    assert client.get(f"/api/jobs/{job_id}").json()["feedback_eligible"] is True
     response = client.post(f"/api/jobs/{job_id}/reviews", json={
         "decision":"rejected", "summary":"人工驳回", "critical_step":None, "category":"",
     })
     assert response.status_code == 200, response.text
     item = client.get(base, params={"review":"rejected"}).json()["items"][0]
-    assert item["critical_step"] is None and item["feedback_applicable"] is False
-    assert client.post(f"/api/jobs/{job_id}/feedback").status_code == 409
+    assert item["critical_step"] is None
 
 
 @pytest.mark.parametrize("same_step", [False, True])
@@ -415,7 +412,6 @@ def test_saved_reports_show_valid_candidate_in_every_synthesis_state(tmp_path, s
     detail = client.get(f"{route}/{trace_id}").json()["job"]
     assert row["critical_step"] == detail["result"]["synthesis"]["critical_step"] == expected
     assert row["review_status"] is None and detail["review_status"] is None
-    assert detail["feedback_eligible"] is (expected is not None)
     markdown = client.get(f"/api/jobs/{job_id}/export?format=md").text
     assert (f"关键步骤：#{expected}" if expected is not None else "暂无有效候选步骤") in markdown
     if synthesis_status == "completed":

@@ -84,7 +84,7 @@ def create_app(settings=None, *, frontend_dir=None):
 
     attach_trace_routes(app, store, settings)
     attach_diagnosis_routes(app, store, settings)
-    attach_task_routes(app, store, settings, partial(job_detail, store, settings))
+    attach_task_routes(app, store, settings, partial(job_detail, store))
     attach_pattern_routes(app, store)
     attach_playground_routes(app, store, settings)
     attach_model_settings_routes(app, store.model_connections, settings, queue)

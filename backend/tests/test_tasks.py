@@ -46,7 +46,7 @@ def test_task_create_pagination_filter_export_and_restart(tmp_path):
     draft=create(client,ids,auto_feedback=True,diagnosis_mode='trajdebug')
     assert app.state.store.jobs()==[]
     assert client.get('/api/tasks').json()[0]['status']=='draft'
-    assert client.get(f"/api/tasks/{draft['task_id']}").json()['draft_auto_feedback'] is True
+    assert 'draft_auto_feedback' not in client.get(f"/api/tasks/{draft['task_id']}").json()
     draft_path=f"/api/tasks/{draft['task_id']}/runs/draft"
     preview=client.get(draft_path+'/traces?page=2').json()
     assert preview['read_only'] and preview['total']==20 and preview['items'][0]['id']==ids[10]
@@ -159,7 +159,7 @@ def test_retries_stay_in_analysis_and_history_is_read_only(tmp_path):
         assert client.post(endpoint(task)+'/actions',json={'action':action}).status_code==409
     assert client.post(f'/api/jobs/{job}/reviews',json=review).status_code==409
     assert client.post(endpoint(task)+'/reviews',json={'decision':'reset','trace_ids':[ids[0]]}).status_code==409
-    assert client.post(f'/api/jobs/{job}/feedback').status_code==409
+    assert client.post(f'/api/jobs/{job}/feedback').status_code==410
     assert client.get(f'/api/jobs/{job}').json()['read_only'] is True
     assert app.state.store.job(job)['result']==original_result
     assert app.state.store.reviews(job)[0]['data']['summary']=='人工结论'
@@ -416,14 +416,16 @@ def test_legacy_migration_is_idempotent_and_retains_reports_reviews_feedback(tmp
     first=store.enqueue(t['id'],'demo');store.update(first['id'],status='failed',result={'partial':'legacy'})
     second=store.enqueue(t['id'],'demo');store.update(second['id'],status='completed',result=demo_report())
     store.add_review(second['id'],{'summary':'retain'})
-    feedback=store.enqueue_feedback(second['id']);store.update_feedback(feedback['id'],status='completed',result={'hint':'retain'})
+    from test_feedback import seed_feedback
+
+    seed_feedback(store, second['id'], result={'hint':'retain'})
     before=store.jobs()
     with store.connect() as db:db.execute("DELETE FROM workspace_meta WHERE key='task_migration_v1'")
     migrated=Store(tmp_path)
     assert len(migrated.tasks())==1 and len(migrated.runs(migrated.tasks()[0]['id']))==2
     assert migrated.jobs()==before
     assert migrated.reviews(second['id'])[0]['data']['summary']=='retain'
-    assert migrated.latest_feedback(second['id'])['result']=={'hint':'retain'}
+    assert migrated.completed_feedback(second['id'])['result']=={'hint':'retain'}
     assert len(Store(tmp_path).tasks())==1
     connection_id = migrated.model_connections.add(name='Workspace default', model='saved-model',
         base_url='http://127.0.0.1:1/v1', api_key='saved-key', headers={}, make_default=True)
@@ -433,28 +435,28 @@ def test_legacy_migration_is_idempotent_and_retains_reports_reviews_feedback(tmp
     assert 'api_key' not in config
 
 
-async def test_queue_uses_frozen_config_and_auto_feedback(tmp_path,monkeypatch):
+async def test_queue_uses_frozen_config_and_ignores_legacy_auto_feedback(tmp_path,monkeypatch):
     app,client,ids=setup(tmp_path,2)
     for trace_id in ids:
         with app.state.store.connect() as db:
             data=json.loads(db.execute('SELECT data FROM traces WHERE id=?',(trace_id,)).fetchone()[0]);data['kind']='imported';db.execute('UPDATE traces SET data=? WHERE id=?',(json.dumps(data),trace_id))
     task=create(client,ids,start=True,auto_feedback=True,diagnosis_mode='trajdebug')
+    with app.state.store.connect() as db:
+        db.execute('UPDATE analysis_runs SET auto_feedback=1 WHERE id=?', (task['run_id'],))
     seen=[]
     async def diagnose(trace,settings,progress):
         seen.append(('diagnosis',settings.model));return demo_report()
-    async def feedback(job,settings,feedback_id):
-        seen.append(('feedback',settings.model));return {'hint':'test'}
     monkeypatch.setattr('tracelens.diagnosis.orchestrator.diagnose_trajdebug',diagnose)
-    monkeypatch.setattr('tracelens.workflows.queue.generate_feedback',feedback)
-    monkeypatch.setattr('tracelens.workflows.queue.feedback_availability',lambda store,job,settings:(True,''))
     app.state.settings.model='changed-after-start'
     queue=JobQueue(app.state.store,app.state.settings)
     await queue.start()
     try:
         for _ in range(100):
-            if all(r['feedback_status']=='completed' for r in app.state.store.run_rows(task['run_id'])):break
+            if all(r['diagnosis']=='completed' for r in app.state.store.run_rows(task['run_id'])):break
             await asyncio.sleep(.02)
-        assert all(r['feedback_status']=='completed' for r in app.state.store.run_rows(task['run_id']))
+        assert all(r['diagnosis']=='completed' for r in app.state.store.run_rows(task['run_id']))
     finally:await queue.stop()
-    assert seen.count(('diagnosis','snapshot-model'))==2 and seen.count(('feedback','snapshot-model'))==2
+    assert seen == [('diagnosis','snapshot-model')] * 2
+    assert all(not app.state.store.feedback_history(row['job_id'])
+               for row in app.state.store.run_rows(task['run_id']))
     assert 'api_key' not in json.dumps(snapshot(app.state.settings))

@@ -42,23 +42,6 @@ def test_clear_only_blocks_running_diagnoses_using_trajdebug(tmp_path, outcome, 
     assert cache.exists() == blocks_clear
 
 
-def test_running_official_feedback_blocks_clear_until_finished(tmp_path):
-    cache = seed_cache(tmp_path)
-    app = create_app(Settings(data_dir=tmp_path))
-    client = TestClient(app)
-    store = app.state.store
-    job = trace_job(store, mode="trajdebug")
-    store.update(job["id"], status="completed", result={"algorithm": "TrajDebug"})
-    feedback = store.enqueue_feedback(job["id"])
-    store.claim_feedback()
-
-    assert client.delete(CACHE_API).status_code == 409
-    assert cache.is_file()
-    store.update_feedback(feedback["id"], status="completed", result={"official_report": {}})
-    assert client.delete(CACHE_API).status_code == 200
-    assert store.latest_feedback(job["id"])["status"] == "completed"
-
-
 def test_clear_can_retry_detached_cache_after_filesystem_error(tmp_path, monkeypatch):
     seed_cache(tmp_path, b"before")
     app = create_app(Settings(data_dir=tmp_path))

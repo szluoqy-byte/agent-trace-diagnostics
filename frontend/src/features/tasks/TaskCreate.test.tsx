@@ -107,12 +107,11 @@ it('preselects Standard, describes when to use each level, and saves Deep', asyn
   expect(group.getByRole('radio', {name:'Standard 标准诊断', description:/^双路 · 默认推荐 .*常规问题排查/})).toBe(standard)
   expect(group.getByRole('radio', {name:'Deep 深度诊断', description:/^多路 .*复杂长轨迹/})).toBe(deep)
   expect(group.queryByText(/AgentDebugX|CHIEF|TrajDebug|RSI/)).toBeNull()
-  expect(screen.getByRole<HTMLInputElement>('checkbox', {name:/自动生成改进建议/}).checked).toBe(false)
+  expect(screen.queryByRole('checkbox', {name:/自动生成改进建议/})).toBeNull()
 
   fireEvent.click(deep)
   expect(deep.checked && !standard.checked).toBe(true)
   expect(screen.getByText('Deep · 深度诊断')).toBeTruthy()
-  expect(screen.getByRole('checkbox', {name:/自动生成改进建议/})).toBeTruthy()
   expect(screen.queryByLabelText(/Agent 名称|Agent 版本|排查目标/)).toBeNull()
   const modelSelect=screen.getByRole<HTMLSelectElement>('combobox', {name:'诊断模型'})
   await waitFor(() => expect(modelSelect.value).toBe('default'))
@@ -126,7 +125,7 @@ it('preselects Standard, describes when to use each level, and saves Deep', asyn
     diagnosis_mode:'deep', model_connection_id:'alternate', start:false,
   }))
   const [, payload] = vi.mocked(post).mock.calls[0]
-  for(const field of ['agent','version','goal'])expect(payload).not.toHaveProperty(field)
+  for(const field of ['agent','version','goal','auto_feedback'])expect(payload).not.toHaveProperty(field)
   fireEvent.click(screen.getByRole('button',{name:'创建并开始分析'}))
   expect(post).toHaveBeenLastCalledWith('/tasks', expect.objectContaining({model_connection_id:'alternate', start:true}))
 })

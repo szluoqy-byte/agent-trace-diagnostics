@@ -10,7 +10,7 @@ import {diagnosisStatus,filterQuery,taskPath,tracePath,useResource,useWorkspace}
 import type {ActionResult,AnalysisTask,TraceDetail} from '../../workspace'
 import {isAnalyzing} from './libraryState'
 
-const pollDetail = (data:TraceDetail) => isAnalyzing(data.job?.status) || isAnalyzing(data.job?.feedback?.status) ? 1800 : 0
+const pollDetail = (data:TraceDetail) => isAnalyzing(data.job?.status) ? 1800 : 0
 
 export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:string;params:URLSearchParams}) {
   const {version,busy,action,go,refresh} = useWorkspace()

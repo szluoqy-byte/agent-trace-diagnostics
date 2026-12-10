@@ -59,19 +59,10 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const state = activity ?? job
   const running = isAnalyzing(state?.status)
   const blocked = trace.data.outcome === 'unknown'
-  const inspectorJob = job && historical
-    ? {...job, read_only:true, feedback_eligible:false, feedback_unavailable_reason:'历史分析记录只读'} : job
+  const inspectorJob = job && historical ? {...job, read_only:true} : job
 
-  async function feedback() {
-    if (job) await action(() => post('/jobs/' + job.id + '/feedback'), '改进建议任务已提交，生成后会自动展示')
-  }
   async function regenerate() {
     if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), qualityJob ? '已提交重新评估' : '本条轨迹已加入重新诊断队列')
-  }
-  async function regenerateFeedback() {
-    if (job?.feedback?.status !== 'completed') return
-    const feedbackId = job.feedback.id
-    await action(() => post('/jobs/' + job.id + '/feedback/regenerate', {feedback_id:feedbackId}), '已提交重新生成改进建议')
   }
   const canRegenerate = !historical && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
 
@@ -105,8 +96,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   </>} trace={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={selection}/>}
     details={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
-      onReview={() => {if (job) setDialog({kind:'review', jobId:job.id})}} onFeedback={job && !historical ? feedback : undefined} busy={busy}
-      onRegenerate={canRegenerate ? regenerate : undefined} onRegenerateFeedback={job && !historical ? regenerateFeedback : undefined}/>}/>
+      onReview={() => {if (job) setDialog({kind:'review', jobId:job.id})}} busy={busy}
+      onRegenerate={canRegenerate ? regenerate : undefined}/>}/>
   {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical
     ? <ReviewDialog job={job} messages={trace.data.messages} onClose={close} onDone={() => {close();refresh();notify('复核已保存')}}/> : null}
   {dialog?.kind === 'export' && job?.id === dialog.jobId ? <ExportDialog job={job} onClose={close}/> : null}</>

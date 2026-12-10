@@ -179,7 +179,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def recover(self):
         with self.connect() as db:
             jobs = db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),)).rowcount
-            feedback = db.execute("UPDATE feedback_runs SET status='failed', error='服务重启导致建议生成中断，可重试', updated_at=? WHERE status='running'", (now(),)).rowcount
+            feedback = db.execute("UPDATE feedback_runs SET status='failed', error='单条改进建议已停止生成', updated_at=? WHERE status IN ('queued','running')", (now(),)).rowcount
             improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致建议生成中断，可重试' WHERE status='running'").rowcount
         return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements}
 
@@ -214,37 +214,8 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         with self.connect() as db:
             return [self.row(r) for r in db.execute("SELECT * FROM feedback_runs WHERE job_id=? ORDER BY created_at DESC, rowid DESC", (job_id,))]
 
-    def latest_feedback(self, job_id):
+    def completed_feedback(self, job_id):
         with self.connect() as db:
-            return self.row(db.execute("SELECT * FROM feedback_runs WHERE job_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (job_id,)).fetchone())
-
-    def enqueue_feedback(self, job_id, *, regenerate_from=None):
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            self.assert_job_writable(job_id, db)
-            latest = db.execute("SELECT * FROM feedback_runs WHERE job_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (job_id,)).fetchone()
-            if regenerate_from is not None:
-                if not latest or latest['id'] != regenerate_from or latest['status'] != 'completed':
-                    raise ValueError('改进建议已更新，请刷新后重试')
-            elif latest and latest['status'] in {'queued', 'running', 'completed'}:
-                return self.row(latest)
-            feedback_id, stamp = uuid.uuid4().hex, now()
-            db.execute("INSERT INTO feedback_runs VALUES (?, ?, 'queued', NULL, NULL, ?, ?)", (feedback_id, job_id, stamp, stamp))
-            return self.row(db.execute("SELECT * FROM feedback_runs WHERE id=?", (feedback_id,)).fetchone())
-
-    def claim_feedback(self):
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""SELECT f.*,j.trace_id,a.run_id,r.task_id FROM feedback_runs f
-                JOIN jobs j ON j.id=f.job_id LEFT JOIN run_attempts a ON a.job_id=f.job_id
-                LEFT JOIN analysis_runs r ON r.id=a.run_id
-                WHERE f.status='queued' ORDER BY f.created_at LIMIT 1""").fetchone()
-            if row:
-                db.execute("UPDATE feedback_runs SET status='running', updated_at=? WHERE id=?", (now(), row['id']))
-                return self.row(row)
-        return None
-
-    def update_feedback(self, feedback_id, *, status, result=None, error=None):
-        with self.connect() as db:
-            db.execute("UPDATE feedback_runs SET status=?, result=?, error=?, updated_at=? WHERE id=?",
-                       (status, json.dumps(result, ensure_ascii=False) if result is not None else None, error, now(), feedback_id))
+            return self.row(db.execute("""SELECT * FROM feedback_runs
+                WHERE job_id=? AND status='completed' AND json_type(result)='object'
+                ORDER BY created_at DESC, rowid DESC LIMIT 1""", (job_id,)).fetchone())

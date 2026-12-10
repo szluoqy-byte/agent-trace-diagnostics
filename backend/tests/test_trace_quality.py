@@ -272,7 +272,7 @@ def test_mixed_task_runs_trace_only_for_pass_and_exports_grounded_result(tmp_pat
         assert passed["algorithm"] == "TRACE-S" and passed["review_status"] == "not_applicable"
         job_path = f"/api/jobs/{passed['job_id']}"
         job = client.get(job_path).json()
-        assert job["review_status"] == "not_applicable" and not job["feedback_eligible"]
+        assert job["review_status"] == "not_applicable" and job["feedback"] is None
         report = job["result"]
         assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v1"
         assert "attribution" not in report

@@ -20,7 +20,7 @@ export default function TaskCreate({source,library}:{source:string|null;library?
   const models=useDiagnosisModels(modelId)
   const canStart=!!models.selected&&!models.error
   const [files,setFiles]=useState<File[]>([]),[preview,setPreview]=useState<ImportPreview|null>(null),[excluded,setExcluded]=useState<string[]>([])
-  const [fallback,setFallback]=useState(''),[autoFeedback,setAutoFeedback]=useState(false),[parsing,setParsing]=useState(false),[error,setError]=useState('')
+  const [fallback,setFallback]=useState(''),[parsing,setParsing]=useState(false),[error,setError]=useState('')
   const [deviation,setDeviation]=useState('')
   const [submitError,setSubmitError]=useState('')
   const input=useRef<HTMLInputElement>(null),loadedSource=useRef(''),generation=useRef(0)
@@ -76,7 +76,7 @@ export default function TaskCreate({source,library}:{source:string|null;library?
     const note = hasUnknown && fallback === 'failed' ? deviation.trim() : ''
     const inputs=library?{trace_ids:library.items.map(row=>row.id),reject_active:true}:source?{source_task_id:source}:{preview_id:preview!.id,excluded_files:excluded,unknown_outcome:fallback,...(note ? {unknown_outcome_deviation:note} : {})}
     const result=await action(()=>post<{task_id:string;run_id:string|null}>('/tasks',{name,prompt_language:promptLanguage,diagnosis_mode:diagnosisMode,model_connection_id:models.selected?.id,
-      ...inputs,start,auto_feedback:autoFeedback}),start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
+      ...inputs,start}),start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
     if(result){library?.onCreated();go(`/tasks/${result.task_id}${result.run_id?'?run='+result.run_id:''}`)}
   }
   const analysisFields = <>
@@ -94,10 +94,6 @@ export default function TaskCreate({source,library}:{source:string|null;library?
         <span>English<small>使用英文诊断提示词。</small></span>
       </label>
     </fieldset>
-    <label className="ws-check">
-      <input type="checkbox" checked={autoFeedback} onChange={event=>setAutoFeedback(event.target.checked)}/>
-      <span>诊断完成后自动生成改进建议<small>对已定位关键失败步骤的轨迹逐条生成建议，会额外调用模型。</small></span>
-    </label>
   </>
 
   if (library) return <>
@@ -133,6 +129,6 @@ export default function TaskCreate({source,library}:{source:string|null;library?
     {fallback==='failed'?<OutcomeDeviationField value={deviation} onChange={setDeviation} disabled={busy||parsing} shared={includedRows.filter(row=>row.outcome==='unknown').length>1}/>:null}
   </>:null}</>:null}</>}
   </section><section className="ws-surface ws-form-section"><h2><span>3</span>分析配置</h2>{analysisFields}</section></div>
-  <aside className="ws-surface ws-start-summary"><span className="ws-eyebrow">本次任务</span><h2>{name||'未命名任务'}</h2><dl><dt>轨迹数量</dt><dd>{total} 条</dd><dt>业务失败 / 成功</dt><dd>{failed} / {succeeded}</dd><dt>诊断等级</dt><dd>{diagnosisDepthLabel(diagnosisMode)}</dd><dt>诊断模型</dt><dd>{models.selected?.model??'未选择'}</dd><dt>提示词语言</dt><dd>{promptLanguage==='zh'?'中文':'English'}</dd><dt>建议生成</dt><dd>{autoFeedback?'诊断后自动':'按需生成'}</dd></dl><p className={invalid||unknown?'ws-error':'muted'}>{parsing?'正在校验数据…':invalid?'请修正或排除有格式错误的文件。':!total?'请选择至少一条通过校验的轨迹。':unknown?'请补齐未知业务结果。':!name.trim()?'请填写任务名称。':'轨迹已就绪。'}</p>{submitError?<p className="error-inline" role="alert">{submitError}</p>:null}<div className="ws-start-actions"><button className="primary" disabled={!valid||busy||!canStart} onClick={()=>void create(true)}>{busy?'正在创建…':'创建并开始分析'}</button><button className="secondary" disabled={!valid||busy} onClick={()=>void create(false)}>保存草稿</button></div><p className="ws-help">开始分析后，所选轨迹将发送至配置的模型服务。</p></aside></div></>
+  <aside className="ws-surface ws-start-summary"><span className="ws-eyebrow">本次任务</span><h2>{name||'未命名任务'}</h2><dl><dt>轨迹数量</dt><dd>{total} 条</dd><dt>业务失败 / 成功</dt><dd>{failed} / {succeeded}</dd><dt>诊断等级</dt><dd>{diagnosisDepthLabel(diagnosisMode)}</dd><dt>诊断模型</dt><dd>{models.selected?.model??'未选择'}</dd><dt>提示词语言</dt><dd>{promptLanguage==='zh'?'中文':'English'}</dd></dl><p className={invalid||unknown?'ws-error':'muted'}>{parsing?'正在校验数据…':invalid?'请修正或排除有格式错误的文件。':!total?'请选择至少一条通过校验的轨迹。':unknown?'请补齐未知业务结果。':!name.trim()?'请填写任务名称。':'轨迹已就绪。'}</p>{submitError?<p className="error-inline" role="alert">{submitError}</p>:null}<div className="ws-start-actions"><button className="primary" disabled={!valid||busy||!canStart} onClick={()=>void create(true)}>{busy?'正在创建…':'创建并开始分析'}</button><button className="secondary" disabled={!valid||busy} onClick={()=>void create(false)}>保存草稿</button></div><p className="ws-help">开始分析后，所选轨迹将发送至配置的模型服务。</p></aside></div></>
 }
 function BadgeOk(){return <span className="ws-badge completed">校验通过</span>}

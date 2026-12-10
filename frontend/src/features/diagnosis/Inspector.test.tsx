@@ -35,26 +35,19 @@ it('keeps legacy reports separate from current native diagnosis', () => {
   expect(screen.queryByRole('button',{name:'人工复核并记录验证计划'})).toBeNull()
 })
 
-it('regenerates diagnostics or feedback according to the active tab', () => {
+it('regenerates diagnostics and omits the suggestion tab when there is no saved report', () => {
   const regenerate = vi.fn(async () => {})
-  const regenerateFeedback = vi.fn(async () => {})
-  const withFeedback: Job = {...job,feedback_eligible:true,feedback:{id:'suggestion',job_id:job.id,
-    status:'completed',error:null,created_at:job.created_at,updated_at:job.updated_at}}
-  const props = {report,onJump:vi.fn(),onReview:vi.fn(),onRegenerate:regenerate,onRegenerateFeedback:regenerateFeedback}
-  const {rerender} = render(<Inspector job={withFeedback} {...props}/>)
+  const props = {report,onJump:vi.fn(),onReview:vi.fn(),onRegenerate:regenerate}
+  const {rerender} = render(<Inspector job={job} {...props}/>)
+  expect(screen.queryByRole('tab',{name:'历史改进建议'})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   for (const tab of [/诊断结论/, /错误实例/, /触发证据/]) {
     fireEvent.click(screen.getByRole('tab',{name:tab}))
     fireEvent.click(screen.getByRole('button',{name:'重新生成本条轨迹诊断'}))
   }
   expect(regenerate).toHaveBeenCalledTimes(3)
-  fireEvent.click(screen.getByRole('tab',{name:'改进建议'}))
-  fireEvent.click(screen.getByRole('button',{name:'重新生成改进建议'}))
-  expect(regenerateFeedback).toHaveBeenCalledTimes(1)
-  rerender(<Inspector job={{...withFeedback,feedback:{...withFeedback.feedback!,status:'running'}}} {...props}/>)
-  expect((screen.getByRole('button',{name:'重新生成改进建议'}) as HTMLButtonElement).disabled).toBe(true)
-  rerender(<Inspector job={{...withFeedback,read_only:true}} {...props}/>)
-  expect(screen.queryByRole('button',{name:'重新生成改进建议'})).toBeNull()
+  rerender(<Inspector job={{...job,read_only:true}} {...props}/>)
+  expect(screen.queryByRole('button',{name:'重新生成本条轨迹诊断'})).toBeNull()
 })
 
 it('shows the three attribution fields on the conclusion and preserves unknown values', () => {
@@ -105,11 +98,9 @@ it('opens dual synthesis first and keeps engine-specific inspection tabs', () =>
       assessments:{trajdebug:{support:'medium',reason:'支持部分结论'},agentdebugx:{support:'high',reason:'有原文'}},
       evidence:[{engine:'agentdebugx',step:4,quote:'综合分析引文'}],model:'fixture',calls:1,prompt_tokens:1,completion_tokens:1}}
   const jump = vi.fn()
-  const generate = vi.fn(async () => {})
-  render(<Inspector job={{...job,result:dual,feedback_eligible:true}} report={dual} onJump={jump} onReview={vi.fn()} onFeedback={generate}/>)
-  const mainTabs = within(screen.getByRole('tablist',{name:'轨迹分析视图'}))
-  expect(mainTabs.getAllByRole('tab').map(item=>item.textContent)).toEqual(['综合分析','改进建议'])
-  expect(screen.getByRole('tab',{name:'综合分析'}).getAttribute('aria-selected')).toBe('true')
+  render(<Inspector job={{...job,result:dual}} report={dual} onJump={jump} onReview={vi.fn()}/>)
+  expect(screen.getByRole('heading',{name:'综合分析'})).toBeTruthy()
+  expect(screen.queryByRole('tab',{name:'历史改进建议'})).toBeNull()
   expect(screen.getByText('两路对授权步骤存在分歧')).toBeTruthy()
   expect(screen.getByRole('heading',{name:'TrajDebug-S'})).toBeTruthy()
   expect(screen.getByRole('heading',{name:'AgentDebugX-S'})).toBeTruthy()
@@ -132,13 +123,6 @@ it('opens dual synthesis first and keeps engine-specific inspection tabs', () =>
   expect(screen.getByText('“原文”')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab',{name:'恢复推演'}))
   expect(screen.getByText('验证授权')).toBeTruthy()
-  fireEvent.click(mainTabs.getByRole('tab',{name:'改进建议'}))
-  expect(screen.queryByRole('tab',{name:'AgentDebugX-S'})).toBeNull()
-  expect(screen.queryByRole('tablist',{name:'引擎诊断内容'})).toBeNull()
-  expect(generate).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button',{name:'生成改进建议'}))
-  expect(generate).toHaveBeenCalledTimes(1)
-  fireEvent.click(mainTabs.getByRole('tab',{name:'综合分析'}))
   expect(screen.getByRole('tab',{name:'AgentDebugX-S'}).getAttribute('aria-selected')).toBe('true')
 })
 
@@ -149,7 +133,7 @@ it('shows only the AgentDebugX and CHIEF views for a Standard run', () => {
   const standard: Report = {...ad, comparison:{state:'aligned',primary:'agentdebugx'},
     engine_runs:{agentdebugx:{status:'completed'},chief:{status:'completed',report:chief}}}
   render(<Inspector job={{...job,result:standard}} report={standard} onJump={vi.fn()} onReview={vi.fn()}/>)
-  expect(screen.getByRole('tab',{name:'综合分析'}).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('heading',{name:'综合分析'})).toBeTruthy()
   expect(screen.getByRole('tab',{name:'AgentDebugX-S'})).toBeTruthy()
   expect(screen.queryByRole('tab',{name:'TrajDebug-S'})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'CHIEF-S'}))

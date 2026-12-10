@@ -14,7 +14,6 @@ from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
 from tracelens.diagnosis.reporting import markdown_report
 from tracelens.trajectories.sources import trace_with_source_summary
-from tracelens.workflows.improvements.feedback import feedback_availability
 from tracelens.observability import log_event
 
 from .records import require_job, require_trace, write_or_conflict
@@ -25,10 +24,6 @@ class BatchRequest(Contract):
     mode: str = "live"
 
 
-class FeedbackRegeneration(Contract):
-    feedback_id: str = Field(min_length=1, max_length=64)
-
-
 def public_report(report):
     if not report or "input_snapshot" not in report:
         return report
@@ -37,9 +32,8 @@ def public_report(report):
             "input_projection": {key: value for key, value in snapshot.items() if key != "messages"}}
 
 
-def job_detail(store, settings, job_id: str):
+def job_detail(store, job_id: str):
     current = require_job(store, job_id)
-    eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
     try:
         store.assert_job_writable(job_id)
         read_only = False
@@ -51,8 +45,7 @@ def job_detail(store, settings, job_id: str):
         trace = require_trace(store, current['trace_id'])['data']
         result = project_synthesis(result, step_count=len(trace['messages']), outcome=trace['outcome'])
     return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': job_review_status(current, reviews),
-            'feedback': store.latest_feedback(job_id),
-            'feedback_eligible': eligible and not read_only, 'feedback_unavailable_reason': '历史分析记录只读' if read_only else reason,
+            'feedback': store.completed_feedback(job_id),
             'read_only': read_only}
 
 
@@ -61,7 +54,7 @@ def attach_diagnosis_routes(app, store, settings):
     def jobs():
         rows = []
         for job in store.jobs():
-            feedback = store.latest_feedback(job['id'])
+            feedback = store.completed_feedback(job['id'])
             rows.append({**{k: v for k, v in job.items() if k != 'result'},
                          'engine_version': (job.get('result') or {}).get('engine_version'),
                          'feedback': {k: v for k, v in feedback.items() if k != 'result'} if feedback else None})
@@ -69,7 +62,7 @@ def attach_diagnosis_routes(app, store, settings):
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str):
-        return job_detail(store, settings, job_id)
+        return job_detail(store, job_id)
 
     @app.get('/api/trace-library/{trace_id}/diagnosis')
     def library_diagnosis(trace_id: str, job_id: str | None = Query(default=None, max_length=100)):
@@ -85,36 +78,18 @@ def attach_diagnosis_routes(app, store, settings):
         return {**context, 'trace': trace_with_source_summary(trace),
                 'job': job(selected['job_id']) if selected else None}
 
-    @app.post('/api/jobs/{job_id}/feedback')
-    def enqueue_feedback(job_id: str):
-        current = require_job(store, job_id)
-        write_or_conflict(lambda:store.assert_job_writable(job_id))
-        latest = store.latest_feedback(job_id)
-        if latest and latest['status'] in {'queued', 'running', 'completed'}:
-            return latest
-        eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
-        if not eligible:
-            raise HTTPException(409, reason)
-        feedback = write_or_conflict(lambda:store.enqueue_feedback(job_id))
-        log_event("feedback.scheduled", job_id=job_id, feedback_id=feedback["id"])
-        return feedback
-
-    @app.post('/api/jobs/{job_id}/feedback/regenerate')
-    def regenerate_feedback(job_id: str, body: FeedbackRegeneration):
-        current = require_job(store, job_id)
-        eligible, reason = feedback_availability(store, current, job_settings(store, settings, job_id))
-        if not eligible:
-            raise HTTPException(409, reason)
-        feedback = write_or_conflict(lambda:store.enqueue_feedback(job_id, regenerate_from=body.feedback_id))
-        log_event("feedback.regenerated", job_id=job_id, feedback_id=feedback["id"])
-        return feedback
+    @app.post('/api/jobs/{job_id}/feedback', include_in_schema=False)
+    @app.post('/api/jobs/{job_id}/feedback/regenerate', include_in_schema=False)
+    def retired_feedback(job_id: str):
+        require_job(store, job_id)
+        raise HTTPException(410, '单条改进建议已停止生成，请使用任务改进建议。')
 
     @app.get('/api/jobs/{job_id}/feedback/export')
     def export_feedback(job_id: str):
         require_job(store, job_id)
-        feedback = store.latest_feedback(job_id)
-        if not feedback or feedback['status'] != 'completed':
-            raise HTTPException(409, '请等待改进建议生成完成后导出')
+        feedback = store.completed_feedback(job_id)
+        if not feedback:
+            raise HTTPException(404, '没有可导出的历史单条建议。')
         result = feedback['result']
         report = result.get('official_report', result)
         return Response(json.dumps(report, ensure_ascii=False, indent=2), media_type='application/json',
@@ -235,7 +210,7 @@ def attach_diagnosis_routes(app, store, settings):
         trace = trace_for_report(trace, job["result"])
         review_history = store.reviews(job_id, include_history=True)
         reviews = active_reviews(review_history)
-        feedback = store.latest_feedback(job_id)
+        feedback = store.completed_feedback(job_id)
         job = {**job, "result": public_report(project_synthesis(job["result"], step_count=len(trace["data"]["messages"]),
                                                                 outcome=trace["data"]["outcome"]))}
         payload = {"trace": trace_with_source_summary(trace, include_gdeclaw=True), "job": {**job, "review_status": job_review_status(job, reviews)}, "reviews": reviews,

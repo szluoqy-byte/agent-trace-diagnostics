@@ -5,7 +5,6 @@ from .review_policy import AGREEMENT_STATES, review_status
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
-FEEDBACK_LABELS = {"queued": "排队中", "running": "生成中", "completed": "已生成", "failed": "生成失败"}
 ENGINE_LABELS = {"trajdebug": "TrajDebug-S", "agentdebugx": "AgentDebugX-S", "chief": "CHIEF-S"}
 COMPARISON_LABELS = {
     "aligned": "同一步骤，各路均有原文引用",
@@ -133,30 +132,27 @@ def markdown_report(trace, job, reviews, feedback=None):
     if result.get("algorithm") != "CHIEF":
         lines += ["", "## 修复与验证建议", ""]
         suggestions = ai.get("fix_suggestions", [])
-        lines += ["- " + text for text in suggestions] if suggestions else ["本次诊断未附带修复建议。可在工作台生成改进建议或补充验证计划。"]
+        lines += ["- " + text for text in suggestions] if suggestions else ["本次诊断未附带修复建议。可在任务详情查看改进建议，或在复核说明中补充验证计划。"]
     if feedback:
-        lines += ['', '## 改进建议', '', f"生成状态：{FEEDBACK_LABELS.get(feedback['status'], '未知')}"]
-        if feedback['status'] == 'completed':
-            data = feedback['result']
-            if data.get('scope') == 'trace':
-                basis = {'review': '人工复核', 'synthesis': '综合结论',
-                         'provisional': '待复核的暂定结论', 'diagnosis': '诊断结论'}[data['basis']]
-                lines += [f"依据{basis}的关键步骤 #{data['critical_step']}。", '', data['evidence']['quote']]
-                for item in data['suggestions']:
-                    lines += ['', f"### {item['problem']}", '', f"建议改动：{item['change']}",
-                              f"回归验证：{item['verification']}"]
-                if not data['suggestions']:
-                    lines += ['', '现有证据不足以提出具体改进建议。']
-            else:
-                lines += [f"基于模型原始诊断的关键步骤 #{data.get('critical_step')}。应用前请验证效果。", '',
-                          data['hint_sentence'], '', data.get('narrative_summary', '')]
-                for item in data.get('alternatives', []):
-                    lines += ['', f"### 替代候选 #{item.get('step')} · {item.get('taxonomy_tag', '')}", '',
-                              item.get('reason', ''), '', item.get('hint_sentence', '')]
-            lines += ['', f"生成模型：{data.get('model', '')}"]
-            lines += ['', '建议生成用量：' + str(data.get('usage', {}))]
-        elif feedback.get('error'):
-            lines += ['', feedback['error']]
+        lines += ['', '## 历史改进建议', '']
+        data = feedback['result']
+        if data.get('scope') == 'trace':
+            basis = {'review': '人工复核', 'synthesis': '综合结论',
+                     'provisional': '待复核的暂定结论', 'diagnosis': '诊断结论'}[data['basis']]
+            lines += [f"依据{basis}的关键步骤 #{data['critical_step']}。", '', data['evidence']['quote']]
+            for item in data['suggestions']:
+                lines += ['', f"### {item['problem']}", '', f"建议改动：{item['change']}",
+                          f"回归验证：{item['verification']}"]
+            if not data['suggestions']:
+                lines += ['', '现有证据不足以提出具体改进建议。']
+        else:
+            lines += [f"基于模型原始诊断的关键步骤 #{data.get('critical_step')}。应用前请验证效果。", '',
+                      data.get('hint_sentence', ''), '', data.get('narrative_summary', '')]
+            for item in data.get('alternatives', []):
+                lines += ['', f"### 替代候选 #{item.get('step')} · {item.get('taxonomy_tag', '')}", '',
+                          item.get('reason', ''), '', item.get('hint_sentence', '')]
+        lines += ['', f"生成模型：{data.get('model', '')}"]
+        lines += ['', '建议生成用量：' + str(data.get('usage', {}))]
     lines += ["", "## 运行用量", "", str(result.get("usage", {}))]
     return "\n".join(lines)
 

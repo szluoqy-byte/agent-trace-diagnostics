@@ -46,7 +46,7 @@ flowchart LR
 
 四个引擎共用任务的模型配置、语言选项和模型并发额度。各引擎按阶段生成自己的提示词，并使用运行器接入自定义 Header、JSON 请求参数和日志。运行日志关联任务、引擎、阶段和 HTTP 尝试，可核对请求字节数、耗时、状态码及服务端用量。 [并发控制](../../backend/tracelens/model_runtime/concurrency.py) · [请求日志](../../backend/tracelens/model_runtime/request_log.py) · [运行日志排查](../operational-logging.md)
 
-**新增 · 临时限流等待。** 四个引擎、跨引擎综合、单条及任务级改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。该等待独立于 SDK 的普通重试次数和 HTTP I/O 超时。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)
+**新增 · 临时限流等待。** 四个引擎、跨引擎综合和任务改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。该等待独立于 SDK 的普通重试次数和 HTTP I/O 超时。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)
 
 | 引擎 | 缓存粒度 | 单条重新生成 |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ flowchart LR
 
 **新增 · 跨引擎综合。** 失败诊断至少有两路引擎完成时，工作台将这些引擎的结论和证据交给综合模型。规则在有有效候选时负责选步，一致时采用共同步骤，分歧时按证据支持排序。完全并列时可采用同一次综合请求中通过原文校验的模型推荐。综合未完成时仍可使用已完成引擎的有效候选。各引擎原生报告独立保留。 [综合编排](../../backend/tracelens/diagnosis/orchestrator.py) · [综合规则](../../backend/tracelens/diagnosis/synthesis.py)
 
-人工复核和改进建议以工作台结论为入口。单轨迹和任务级改进建议由各自工作流执行。 [系统架构](../architecture.md) · [改进建议](../feedback.md)
+任务改进建议读取本轮失败诊断、人工复核与已核验的执行证据，按 Agent 分组生成。历史单条建议随诊断保存并可供查阅。 [系统架构](../architecture.md) · [改进建议](../feedback.md)
 
 ## 验证入口
 

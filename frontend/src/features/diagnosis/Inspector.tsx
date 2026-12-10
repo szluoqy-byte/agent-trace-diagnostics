@@ -29,9 +29,9 @@ function AttributionFacts({category, instance}: {category?: string; instance?: I
   </dl>
 }
 
-export default function Inspector({job, report: combined, onJump, onReview, onFeedback, onRegenerate, onRegenerateFeedback, busy=false, draft=false}: {
-  job:Job | null; report:Report | null; onJump:(e:Evidence)=>void; onReview:()=>void; onFeedback?:()=>Promise<void>;
-  onRegenerate?:()=>Promise<void>; onRegenerateFeedback?:()=>Promise<void>; busy?:boolean; draft?:boolean
+export default function Inspector({job, report: combined, onJump, onReview, onRegenerate, busy=false, draft=false}: {
+  job:Job | null; report:Report | null; onJump:(e:Evidence)=>void; onReview:()=>void;
+  onRegenerate?:()=>Promise<void>; busy?:boolean; draft?:boolean
 }) {
   const [view, setView] = useState('analysis')
   const [tab, setTab] = useState('conclusion')
@@ -92,22 +92,16 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
   </div> : null
   const items = tabs.map(item => ({...item, count:item.id === 'instances' ? instances.length
     : item.id === 'evidence' ? report?.triggers.length : undefined}))
-  const feedbackTab = view === 'feedback'
-  const feedbackStatus = job?.feedback?.status
-  const feedbackActive = feedbackStatus === 'queued' || feedbackStatus === 'running'
-  const regenerate = feedbackTab ? (feedbackStatus === 'failed' ? onFeedback : onRegenerateFeedback) : onRegenerate
-  const canShowRegenerate = !!regenerate && completed && !job?.read_only && (!feedbackTab || !!feedbackStatus)
-  const regenerateLabel = feedbackTab ? (feedbackStatus === 'failed' ? '重试生成改进建议' : '重新生成改进建议') : '重新生成本条轨迹诊断'
-  const regenerateTips = feedbackActive ? '请等待本条轨迹的改进建议生成完成'
-    : feedbackTab ? job?.feedback_unavailable_reason || '使用当前诊断重新生成改进建议'
-    : activeEngines.length > 2 ? '重新运行本条轨迹的多路诊断与综合分析'
+  const savedFeedback = job?.feedback?.result
+  const activeView = view === 'feedback' && savedFeedback ? 'feedback' : 'analysis'
+  const showRegenerate = activeView === 'analysis' && !!onRegenerate && completed && !job?.read_only
+  const regenerateTips = activeEngines.length > 2 ? '重新运行本条轨迹的多路诊断与综合分析'
     : dual ? '重新运行本条轨迹的两路诊断与综合分析'
     : chief || agentDebugX ? `重新运行本条轨迹的 ${engineLabel(reportEngine)} 诊断`
     : '重新分析本条轨迹并生成诊断结论、错误实例和触发证据'
-  const regenerateButton = canShowRegenerate ? <span className="inspector-regenerate" title={regenerateTips}>
-        <button type="button" className="secondary small" aria-label={regenerateLabel}
-          disabled={busy || feedbackActive || (feedbackTab && !job?.feedback_eligible)}
-          onClick={() => void regenerate?.()}><RotateCcw size={15} aria-hidden="true"/></button>
+  const regenerateButton = showRegenerate ? <span className="inspector-regenerate" title={regenerateTips}>
+        <button type="button" className="secondary small" aria-label="重新生成本条轨迹诊断"
+          disabled={busy} onClick={() => void onRegenerate?.()}><RotateCcw size={15} aria-hidden="true"/></button>
       </span> : null
   const detailsTabs = <Tabs id="inspection" label="引擎诊断内容" className="inspector-tabs"
     items={items} active={activeTab} onChange={setTab}/>
@@ -160,15 +154,17 @@ export default function Inspector({job, report: combined, onJump, onReview, onFe
     </div>{reviewButton}</div></>
   return <section className="panel inspector">
     <div className="inspector-toolbar inspector-primary-tabs">
-      <Tabs id="inspection-view" label="轨迹分析视图" className="inspector-tabs"
-        items={[{id:'analysis',label:'综合分析'}, {id:'feedback',label:'改进建议'}]} active={view} onChange={setView}/>
+      {savedFeedback ? <Tabs id="inspection-view" label="轨迹分析视图" className="inspector-tabs"
+        items={[{id:'analysis',label:'综合分析'}, {id:'feedback',label:'历史改进建议'}]} active={activeView} onChange={setView}/>
+        : <h2 className="inspector-heading">综合分析</h2>}
       {regenerateButton}
     </div>
-    <div className="inspector-view-panel" role="tabpanel" id={`inspection-view-panel-${view}`}
-      aria-labelledby={`inspection-view-tab-${view}`}>
-      {feedbackTab ? job ? <FeedbackPanel key={job.feedback?.id ?? job.id} job={job} onGenerate={onFeedback} onJump={onJump}/>
-        : <div className="empty inspector-empty"><h3>尚无改进建议</h3><p>完成轨迹诊断后，可为本条轨迹生成建议。</p></div>
-      : <>
+    <div className="inspector-view-panel" role={savedFeedback ? 'tabpanel' : undefined}
+      id={savedFeedback ? `inspection-view-panel-${activeView}` : undefined}
+      aria-labelledby={savedFeedback ? `inspection-view-tab-${activeView}` : undefined}>
+      {activeView === 'feedback' && savedFeedback && job
+        ? <FeedbackPanel key={job.feedback?.id} jobId={job.id} data={savedFeedback} review={job.reviews?.[0]} onJump={onJump}/>
+        : <>
         {activeEngines.length ? <div className="inspector-toolbar inspector-engine-tabs">
           <Tabs id="inspection-engine" label="诊断结果" className="inspector-tabs"
             items={[{id:'overview',label:'结论总览'}, ...activeEngines.map(id => ({id,label:engineLabel(id)}))]}

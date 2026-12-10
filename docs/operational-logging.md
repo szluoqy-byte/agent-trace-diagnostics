@@ -23,12 +23,12 @@
 | 服务和队列 | `service.*`、`queue.recovered`、`queue.workers_changed` | 启停、启动故障、重启后标为中断的作业计数、后台并发变化 |
 | API 与接入 | `api.request`、`api.exception`、`trace.import*`、`task.created`、`task.run_scheduled` | 路由模板、HTTP 状态、耗时、上传大小和校验计数、创建的任务及轮次标识 |
 | 后台作业 | `job.started`、`job.finished`、`job.failed`、`job.interrupted` | 作业标识、轨迹标识、所属任务与轮次、耗时、工作进程的调度槽、处理结果和异常栈位置 |
-| 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`feedback.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
+| 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
 | 模型请求 | `model.request.started`、`model.request.finished`、`model.request.failed`、`model.response_rejected` | 操作、可用的阶段标识、HTTP 状态、UTF-8 请求体字节数、并发槽等待、请求耗时、异常类型、服务端请求 ID、响应类型及已返回的 token 用量 |
 
 API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`task_id`、`run_id` 和 `trace_id` 关联。请求入队时的操作日志记录生成的任务、轮次或作业 ID，后续可用这些 ID 查询。单个模型 HTTP 尝试有独立 `model_request_id`。模型 SDK 的同一次生成及其重试共用 `model_call_id`。模型供应商提供认可格式的请求标识时，记录为 `provider_request_id`。模型使用的鉴权信息与业务输入不会随请求标识写入。
 
-各引擎、综合分析、单条与任务级建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
+各引擎、综合分析、任务改进建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
 
 后台遇到临时限流时，`model.rate_limited` 记录状态码和 `retry_after_seconds`。限流后的 HTTP 尝试使用同一个 `model_call_id`，通过 `rate_limit_retry` 查看为同一请求安排的重发次数。请求发出前的排队和限流等待计入 `queue_wait_ms`。限流日志仅保存运行元数据。 [公共限流策略](algorithms/shared.md#3-引擎运行)
 

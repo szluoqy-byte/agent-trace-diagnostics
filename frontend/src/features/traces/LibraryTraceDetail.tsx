@@ -9,7 +9,7 @@ import {isAnalyzing, libraryPath, libraryResultPath, openLibraryTask} from './li
 import type {LibraryTraceDetail as Detail} from './libraryState'
 import {useResource,useWorkspace} from '../../workspace'
 
-const poll = (detail:Detail) => isAnalyzing(detail.latest?.status) || isAnalyzing(detail.job?.feedback?.status) ? 1800 : 0
+const poll = (detail:Detail) => isAnalyzing(detail.latest?.status) ? 1800 : 0
 
 export default function LibraryTraceDetail({id,params,onDeleted}: {
   id:string; params:URLSearchParams; onDeleted:(id:string)=>void

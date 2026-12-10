@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 
+from test_feedback import seed_feedback
 from test_patterns import begin, create as create_pattern, fixture
 from test_tasks import complete, create, setup
 
@@ -29,10 +30,8 @@ def test_delete_diagnosis_removes_its_records_and_retains_shared_trace(tmp_path)
     run_files = artifact(tmp_path, 'runs', run_id)
     store.update(job_id, status='completed', result={'provenance': {'run_id': run_id}})
     store.add_review(job_id, {'notes': 'Review'})
-    feedback = store.enqueue_feedback(job_id)
-    assert client.delete(task_url).status_code == 409
-    store.update_feedback(feedback['id'], status='completed')
-    feedback_files = artifact(tmp_path, 'feedback', feedback['id'])
+    feedback = seed_feedback(store, job_id, result={'hint_sentence': 'archived'})
+    feedback_files = artifact(tmp_path, 'feedback', feedback)
 
     assert client.delete(task_url).json() == {'deleted': True}
     assert client.delete(task_url).status_code == 404
