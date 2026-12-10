@@ -123,6 +123,7 @@ def build_from_calls(trace, view, reader=None):
     rows, records = {}, {}
     complete, failures = [], []
     coverage = {"missing_arguments": 0, "missing_result": 0, "partial_payload": 0,
+                "truncated_payload": 0, "unavailable_payload": 0,
                 "delivery": "partial" if answer_partial else "available" if delivery else "missing"}
     if selection is not None:
         coverage["unexpanded_payload"] = 0
@@ -151,13 +152,14 @@ def build_from_calls(trace, view, reader=None):
         failed = tool_failed(call, attrs, output)
         arguments, input_partial = preview(payload(args), 650)
         result, output_partial = preview(payload(result_evidence), 950)
-        if trace.gdeclaw:
-            input_partial = input_partial or bool(blob_count(args))
-            output_partial = output_partial or bool(blob_count(result_evidence))
-        partial = input_partial or output_partial
+        unavailable = bool(trace.gdeclaw and (blob_count(args) or blob_count(result_evidence)))
+        truncated = input_partial or output_partial
+        partial = unavailable or truncated
         coverage["missing_arguments"] += arguments is None
         coverage["missing_result"] += result is None
         coverage["partial_payload"] += partial
+        coverage["unavailable_payload"] += unavailable
+        coverage["truncated_payload"] += truncated and not unavailable
         if arguments is not None and result is not None and not partial:
             complete.append(key)
         if failed:
@@ -219,7 +221,8 @@ def build_from_calls(trace, view, reader=None):
         else:
             later[key] = included
     eligible = [key for key in complete if key in selected]
-    coverage.update(complete_calls=len(complete), outside_budget=len(complete) - len(eligible))
+    coverage.update(inspected_calls=len(rows) - coverage.get("unexpanded_payload", 0),
+                    complete_calls=len(complete), outside_budget=len(complete) - len(eligible))
     return {
         "goal": trace.task_description[:1500],
         "final_delivery": {"id": answer_id, "text": answer, "truncated": answer_partial} if delivery else None,

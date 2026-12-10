@@ -28,7 +28,7 @@ LABELS = {
 }
 NUMBERS = {
     "http_status", "duration_ms", "queue_wait_ms", "request_bytes", "response_bytes",
-    "retry_after_seconds", "rate_limit_retry",
+    "retry_after_seconds", "rate_limit_retry", "repair_part",
     "worker_pid", "worker_slot", "exit_code", "attempt", "retry_index", "active_jobs",
     "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens", "cached_input_tokens",
     "request_count", "step_count", "file_count", "trace_count", "invalid_file_count",

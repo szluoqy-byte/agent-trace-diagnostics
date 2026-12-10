@@ -46,13 +46,19 @@ function EfficiencyEvidence({efficiency}: {efficiency:ProcessQuality['efficiency
   const coverage = efficiency.coverage
   if (!coverage) return efficiency.status === 'insufficient'
     ? <p>历史报告未保存证据缺口明细。重新评估后可查看缺失项目。</p> : null
+  const inspected = coverage.inspected_calls ?? (coverage.unexpanded_payload != null
+    ? efficiency.tool_calls - coverage.unexpanded_payload : undefined)
+  const hasPayloadBreakdown = coverage.truncated_payload != null && coverage.unavailable_payload != null
   return <ul className="quality-coverage">
     {coverage.delivery === 'missing' ? <li>未识别到可核对的最终交付，未评估冗余调用。</li> : null}
     {coverage.delivery === 'partial' ? <li>最终交付仅部分纳入证据，评估结果仅覆盖已核对的调用。</li> : null}
+    {inspected != null ? <li>本轮尝试读取 {inspected} 次调用的正文。</li> : null}
     <li>{coverage.complete_calls} 次调用具备完整的入参与返回值。</li>
     {coverage.missing_arguments ? <li>{coverage.missing_arguments} 次缺少入参。</li> : null}
     {coverage.missing_result ? <li>{coverage.missing_result} 次缺少返回值。</li> : null}
-    {coverage.partial_payload ? <li>{coverage.partial_payload} 次报文超出评估长度或含未展开的外部引用。</li> : null}
+    {coverage.truncated_payload ? <li>{coverage.truncated_payload} 次调用的报文超出评估预览长度。</li> : null}
+    {coverage.unavailable_payload ? <li>{coverage.unavailable_payload} 次调用的归档正文或引用未能完整读取。</li> : null}
+    {!hasPayloadBreakdown && coverage.partial_payload ? <li>{coverage.partial_payload} 次报文超出评估长度或含未展开的外部引用。</li> : null}
     {coverage.outside_budget ? <li>{coverage.outside_budget} 次证据完整的调用因评估条数上限未纳入。</li> : null}
     {coverage.unexpanded_payload ? <li>{coverage.unexpanded_payload} 次调用因评估条数上限未读取正文。</li> : null}
   </ul>
@@ -110,6 +116,8 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
   const quality = job.result?.process_quality
   const efficiency = quality?.efficiency
   const recovery = quality?.recovery
+  const candidates = efficiency?.candidate_calls ?? (efficiency?.model_unassessed != null
+    ? efficiency.assessed_calls + efficiency.model_unassessed : undefined)
   return <section className="panel inspector process-quality-panel" aria-label="过程质量评估">
     <div className="panel-heading">
       <h2>过程质量评估 <span className="engine-badge">TRACE-S</span></h2>
@@ -124,11 +132,13 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
           <div className="section-title"><h3>执行效率</h3>
             <span className={'status-tag' + (efficiency.status === 'completed' ? ' green' : '')}>
               {efficiency.model_unassessed && !efficiency.assessed_calls ? '模型评估未完成' : statuses[efficiency.status]}</span></div>
-          <p className="muted">已评估 {efficiency.assessed_calls} / {efficiency.tool_calls} 次已采集工具调用
+          <p className="muted">全轨迹覆盖 {efficiency.assessed_calls} / {efficiency.tool_calls} 次调用
             {efficiency.score != null ? ` · 调用效率 ${Math.round(efficiency.score * 100)}%` : ''}</p>
+          {candidates != null && candidates > 0 ? <p className="muted">本轮候选完成 {efficiency.assessed_calls} / {candidates} 次</p> : null}
           <DeliveryEvidence efficiency={efficiency} onJump={onJump}/>
           <EfficiencyEvidence efficiency={efficiency}/>
-          {efficiency.model_unassessed ? <p className="muted">{efficiency.model_unassessed} 次调用未获得可核验的模型评估。</p> : null}
+          {efficiency.model_unassessed ? <p className="muted">{efficiency.model_unassessed} 次调用未获得可核验的模型评估。
+            {efficiency.model_invalid_json ? `其中 ${efficiency.model_invalid_json} 次因模型响应无法解析为 JSON。` : ''}</p> : null}
           {efficiency.findings.map(item => <Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
           {!efficiency.findings.length && (efficiency.status === 'completed' || efficiency.status === 'partial')
             ? <p>本次评估范围内未发现明确可避免的调用。</p> : null}
@@ -140,6 +150,7 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
                 recovery.status === 'partial' ? '仅评估部分异常' : statuses[recovery.status]}</span></div>
           <p className="muted">已评估 {recovery.assessed_errors} / {recovery.error_calls} 次已记录工具异常
             {recovery.score != null ? ` · 恢复合理率 ${Math.round(recovery.score * 100)}%` : ''}</p>
+          {recovery.model_invalid_json ? <p className="muted">{recovery.model_invalid_json} 次异常因模型响应无法解析为 JSON 未完成评估。</p> : null}
           <RecoveryResults key={job.id} recovery={recovery} onJump={onJump}/>
         </section>
       </> : <div className="empty inspector-empty">

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
 from tracelens.diagnosis.caching import cacheable
-from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_EVIDENCE_BYTES, MAX_SUBJECTS
+from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_EVIDENCE_BYTES, MAX_SUBJECTS, validate_answer
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.orchestrator import diagnose_trace
@@ -114,6 +114,7 @@ def test_long_trace_uses_complete_calls_after_the_first_32_and_finds_late_errors
     assert refs["T52"]["span_id"] == "tool52"
     assert stats["efficiency_coverage"] == {
         "missing_arguments": 32, "missing_result": 0, "partial_payload": 0,
+        "inspected_calls": 52, "truncated_payload": 0, "unavailable_payload": 0,
         "delivery": "available", "complete_calls": 20, "outside_budget": 0,
     }
 
@@ -251,7 +252,22 @@ async def test_malformed_output_after_retry_preserves_no_unsupported_result(tmp_
     settings = Settings(data_dir=tmp_path, base_url=url, model="fixture")
     with pytest.raises(ModelError, match="证据引用") as failed:
         await assess_process_quality(trace, settings, progress)
-    assert failed.value.usage["requests"] == len(calls) == 2
+    assert failed.value.usage["requests"] == len(calls) == 3
+    batches = [json.loads(call["request"]["messages"][1]["content"]) for call in calls]
+    assert [len(batch["efficiency_candidates"]) + len(batch["recovery_candidates"]) for batch in batches] == [6, 3, 3]
+
+
+@pytest.mark.parametrize("content,code", [
+    ('说明\n```json\n{"efficiency":[],"recovery":[]}\n```', "invalid_json"),
+    ('```json\n{}\n```\n```json\n{}\n```', "invalid_json"),
+    ('```json\n{"efficiency":[{"invocation_id":"T1","related_ids":["T2"],"reason":"重复","suggestion":"合并"}]}\n```',
+     "invalid_evidence"),
+])
+def test_fenced_trace_output_requires_one_complete_object_and_grounded_references(content, code):
+    batch = {"tool_calls": {"T1": {}}, "final_delivery": None,
+             "efficiency_candidates": ["T1"], "recovery_candidates": {}}
+    result, issues = validate_answer(content, batch, {"T1": {}})
+    assert issues == {code: 1} and not result.assessed_calls
 
 
 async def test_otel_pass_reports_no_recorded_exception_without_scoring_recovery(tmp_path, provider):

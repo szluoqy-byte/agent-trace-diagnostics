@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import json
 import os
+import re
 from typing import Literal
 
 import httpx
@@ -23,6 +24,7 @@ from .prompts import system_prompt
 MAX_SUBJECTS = 6
 MAX_EVIDENCE_BYTES = 16 * 1024
 MAX_RECOVERY_REFERENCES = 4
+JSON_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.IGNORECASE | re.DOTALL)
 
 
 class Finding(Contract):
@@ -45,11 +47,13 @@ class Assessment:
     findings: dict = field(default_factory=dict)
     assessed_calls: set = field(default_factory=set)
     recovery: dict = field(default_factory=dict)
+    invalid_json: Counter = field(default_factory=Counter)
 
     def merge(self, result):
         self.findings.update(result.findings)
         self.assessed_calls.update(result.assessed_calls)
         self.recovery.update(result.recovery)
+        self.invalid_json.update(result.invalid_json)
 
 
 def evidence_json(evidence):
@@ -168,8 +172,11 @@ def grounded_rows(rows, subjects, key_field, schema, allowed, references, issues
 def validate_answer(content, batch, references):
     result = Assessment()
     issues = Counter()
+    text = content.strip().removeprefix("\ufeff").strip()
+    if fence := JSON_FENCE.fullmatch(text):
+        text = fence[1]
     try:
-        answer = json.loads(content)
+        answer = json.loads(text)
     except (ValueError, RecursionError):
         return result, Counter(invalid_json=1)
     if not isinstance(answer, dict):
@@ -223,38 +230,54 @@ async def assess(evidence, references, settings, language, usage):
 
 
 async def assess_batch(client, batch, references, settings, language, usage, combined):
-    for repair in (False, True):
-        user_message = evidence_json(batch)
-        expected = len(batch["efficiency_candidates"]) + len(batch["recovery_candidates"])
-        log_event("engine.assessment_batch", request_bytes=len(user_message.encode("utf-8")),
-                  expected_count=expected, retry_index=int(repair))
-        reply = await complete_chat(
-            client, model=settings.model, max_tokens=min(settings.max_tokens, 4096),
-            extra_body=settings.request_parameters or None, response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system_prompt(language, repair=repair)},
-                      {"role": "user", "content": user_message}],
-        )
-        if reply.usage:
-            for field in ("prompt_tokens", "completion_tokens"):
-                usage[field] = usage.get(field, 0) + (getattr(reply.usage, field) or 0)
-        choice = reply.choices[0] if reply.choices else None
-        if choice and (choice.finish_reason == "content_filter" or choice.message.refusal):
-            log_event("model.response_rejected", level="WARNING", error_code="filtered",
-                      expected_count=expected, retry_index=int(repair))
-            raise ModelError("TRACE-S 评估响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
-        if not choice or choice.finish_reason == "length" or not choice.message.content:
-            reason = "length" if choice and choice.finish_reason == "length" else "empty"
-            log_event("model.response_rejected", level="WARNING", error_code=reason,
-                      expected_count=expected, retry_index=int(repair))
-            continue
-        result, issues = validate_answer(choice.message.content, batch, references)
+    result, issues = await request_batch(client, batch, references, settings, language, usage)
+    combined.merge(result)
+    pending = [(key, None) for key in batch["efficiency_candidates"] if key not in result.assessed_calls]
+    pending.extend((key, refs) for key, refs in batch["recovery_candidates"].items() if key not in result.recovery)
+    if not pending:
+        return
+    repairs = [pending]
+    if "invalid_json" in issues and len(pending) > 1:
+        middle = (len(pending) + 1) // 2
+        repairs = [pending[:middle], pending[middle:]]
+        log_event("engine.assessment_batch_split", expected_count=len(pending))
+    replay_full_batch = len(repairs) == 1 and bool(issues.keys() & {"invalid_json", "empty", "length"})
+    for part, subjects in enumerate(repairs, 1):
+        repair_batch = batch if replay_full_batch else subject_batch(batch, subjects)
+        with log_scope(repair_part=part):
+            result, issues = await request_batch(client, repair_batch, references, settings, language, usage, repair=True)
+        if "invalid_json" in issues:
+            result.invalid_json.update(efficiency=len(repair_batch["efficiency_candidates"]),
+                                       recovery=len(repair_batch["recovery_candidates"]))
         combined.merge(result)
-        remaining_calls = [key for key in batch["efficiency_candidates"] if key not in result.assessed_calls]
-        remaining_errors = {key: refs for key, refs in batch["recovery_candidates"].items() if key not in result.recovery}
-        for code, count in issues.items():
-            log_event("model.response_rejected", level="WARNING", error_code=code, invalid_count=count,
-                      expected_count=expected, retry_index=int(repair),
-                      completed_count=len(result.assessed_calls) + len(result.recovery))
-        if not remaining_calls and not remaining_errors:
-            return
-        batch = project_batch(batch, remaining_calls, remaining_errors)
+
+
+async def request_batch(client, batch, references, settings, language, usage, *, repair=False):
+    user_message = evidence_json(batch)
+    expected = len(batch["efficiency_candidates"]) + len(batch["recovery_candidates"])
+    log_event("engine.assessment_batch", request_bytes=len(user_message.encode("utf-8")),
+              expected_count=expected, retry_index=int(repair))
+    reply = await complete_chat(
+        client, model=settings.model, max_tokens=min(settings.max_tokens, 4096),
+        extra_body=settings.request_parameters or None, response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": system_prompt(language, repair=repair)},
+                  {"role": "user", "content": user_message}],
+    )
+    if reply.usage:
+        for field in ("prompt_tokens", "completion_tokens"):
+            usage[field] = usage.get(field, 0) + (getattr(reply.usage, field) or 0)
+    choice = reply.choices[0] if reply.choices else None
+    if choice and (choice.finish_reason == "content_filter" or choice.message.refusal):
+        log_event("model.response_rejected", level="WARNING", error_code="filtered",
+                  expected_count=expected, retry_index=int(repair))
+        raise ModelError("TRACE-S 评估响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
+    if not choice or choice.finish_reason == "length" or not choice.message.content:
+        reason = "length" if choice and choice.finish_reason == "length" else "empty"
+        result, issues = Assessment(), Counter({reason: 1})
+    else:
+        result, issues = validate_answer(choice.message.content, batch, references)
+    for code, count in issues.items():
+        log_event("model.response_rejected", level="WARNING", error_code=code, invalid_count=count,
+                  expected_count=expected, retry_index=int(repair),
+                  completed_count=len(result.assessed_calls) + len(result.recovery))
+    return result, issues

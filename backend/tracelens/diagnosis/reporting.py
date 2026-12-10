@@ -179,9 +179,16 @@ def quality_markdown(trace, report):
     lines = [f"# 天罗智能轨迹诊断 · {trace['title']}", "",
              "业务结果：成功", f"过程质量评估：{report['algorithm']}", f"评估模型：{report['model']}", "",
              "## 执行效率", "", f"{efficiency_label} · "
-             f"已评估 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次已采集工具调用"]
+             f"全轨迹覆盖 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次调用"]
+    candidates = efficiency.get("candidate_calls")
+    if candidates is None and efficiency.get("model_unassessed") is not None:
+        candidates = efficiency["assessed_calls"] + efficiency["model_unassessed"]
+    if candidates:
+        lines.append(f"本轮候选完成 {efficiency['assessed_calls']} / {candidates} 次")
     if count := efficiency.get("model_unassessed"):
         lines.append(f"{count} 次调用未获得可核验的模型评估。")
+    if count := efficiency.get("model_invalid_json"):
+        lines.append(f"其中 {count} 次因模型响应无法解析为 JSON。")
     if efficiency["score"] is not None:
         lines.append(f"已采集工具调用效率：{efficiency['score']:.0%}")
     if delivery_detail := efficiency.get("delivery"):
@@ -202,7 +209,17 @@ def quality_markdown(trace, report):
         lines.append(f"最终交付：{delivery[coverage['delivery']]} · "
                      f"完整入参和结果 {coverage['complete_calls']} 次 · "
                      f"缺入参 {coverage['missing_arguments']} 次 · 缺结果 {coverage['missing_result']} 次 · "
-                     f"报文超限或引用未展开 {coverage['partial_payload']} 次 · 超出选择范围 {coverage['outside_budget']} 次")
+                     f"超出选择范围 {coverage['outside_budget']} 次")
+        if coverage.get("unexpanded_payload") is not None:
+            inspected = coverage.get("inspected_calls", efficiency["tool_calls"] - coverage["unexpanded_payload"])
+            lines.append(f"尝试读取正文 {inspected} 次 · 因读取预算未读取 {coverage['unexpanded_payload']} 次")
+        elif coverage.get("inspected_calls") is not None:
+            lines.append(f"尝试读取正文 {coverage['inspected_calls']} 次")
+        if "truncated_payload" in coverage and "unavailable_payload" in coverage:
+            lines.append(f"超出评估预览长度 {coverage['truncated_payload']} 次 · "
+                         f"归档正文或引用未能完整读取 {coverage['unavailable_payload']} 次")
+        elif coverage["partial_payload"]:
+            lines.append(f"报文超限或引用未展开 {coverage['partial_payload']} 次")
     if efficiency["status"] in {"completed", "partial"} and not efficiency["findings"]:
         lines.append("本次评估范围内未发现明确可避免的调用。")
     lines.extend(quality_evidence_lines(efficiency["findings"], verdicts))
@@ -211,6 +228,8 @@ def quality_markdown(trace, report):
         label = "模型评估未完成"
     lines.extend(["", "## 异常恢复", "", f"{label} · "
                   f"已评估 {recovery['assessed_errors']} / {recovery['error_calls']} 次已记录工具异常"])
+    if count := recovery.get("model_invalid_json"):
+        lines.append(f"{count} 次异常因模型响应无法解析为 JSON 未完成评估。")
     if recovery["error_calls"]:
         counts = {key: sum(item["verdict"] == key for item in recovery["assessments"]) for key in verdicts}
         counts["not_assessed"] += max(0, recovery["error_calls"] - len(recovery["assessments"]))

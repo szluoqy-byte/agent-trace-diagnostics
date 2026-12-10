@@ -60,13 +60,14 @@ export type RecoveryVerdict = 'appropriate' | 'needs_improvement' | 'insufficien
 export interface EfficiencyCoverage {
   delivery:'available' | 'missing' | 'partial'
   complete_calls:number; missing_arguments:number; missing_result:number; partial_payload:number; outside_budget:number; unexpanded_payload?:number
+  inspected_calls?:number; truncated_payload?:number; unavailable_payload?:number
 }
 export interface QualityDelivery {reason:string; evidence:QualityEvidence|null}
 export interface ProcessQuality {
   efficiency:{status:QualityStatus; tool_calls:number; assessed_calls:number; score:number|null; findings:QualityFinding[];
-    coverage?:EfficiencyCoverage; delivery?:QualityDelivery; model_unassessed?:number}
+    coverage?:EfficiencyCoverage; delivery?:QualityDelivery; candidate_calls?:number; model_unassessed?:number; model_invalid_json?:number}
   recovery:{status:QualityStatus; error_calls:number; assessed_errors:number; score:number|null;
-    assessments:(QualityFinding & {verdict:RecoveryVerdict})[]; model_unassessed?:number}
+    assessments:(QualityFinding & {verdict:RecoveryVerdict})[]; model_unassessed?:number; model_invalid_json?:number}
 }
 export interface Report { outcome_deviation?: string; analysis_kind?:'process_quality'; process_quality?:ProcessQuality; duration_seconds?: number; synthesis?: DiagnosisSynthesis; task_outcome?: string; engine_runs?: Partial<Record<EngineName, EngineRun>>; comparison?: EngineComparison; engine_detection?: {findings?: EngineFinding[]}; root_cause_agent?: string | null; evidence?: Evidence[]; schema_version?: number; algorithm?: string; engine_version: string; mode: string; model: string; triggers: Trigger[]; instances: Instance[]; attribution?: Attribution; warnings?: string[]; evidence_protocol?: string; evidence_summary?: {total:number; original:number; compressed:number; unlocated:number}; compression_views?: CompressionViews; provenance?: {commit?: string; repository?: string; run_id?: string | null; implementation?: string}; official_output?: Record<string, unknown>; stage_metrics?: StageMetric[]; usage?: ModelUsage }
 export interface ReviewData { decision: string; critical_step: number | null; category: string; summary: string; notes: string }

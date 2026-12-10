@@ -12,6 +12,7 @@ from tracelens.config import ROOT, Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
+from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.diagnosis.gdeclaw_input import project_failure_trace
 from tracelens.diagnosis.input import to_unified
@@ -19,6 +20,8 @@ from tracelens.main import create_app
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import archived_event_packet
 from tracelens.trajectories.ingest import parse_upload
+
+from test_trajdebug import provider
 
 
 SYSTEM_REF = "system-prompt-" + "b" * 64 + ".j...<truncated>"
@@ -316,6 +319,55 @@ def test_context_links_preserve_order_without_copying_prior_messages():
     assert "/data/changed\nfalse" in projected.messages[3].content
     assert '"source_step":1' in projected.messages[4].content
     assert archived_event_packet(trace.model_dump(), 4)["event"]["data"]["messages"][0]["message"]["content"] == body
+
+
+async def test_trace_efficiency_separates_archive_budget_from_json_failures(tmp_path, provider):
+    url, calls, state = provider
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "coverage"},
+        event("trace.started", 1, {"input": [{"role": "user", "content": "查询订单"}]}),
+    ]
+    for number in range(1, 115):
+        tool = {"tool_call_id": str(number), "tool_name": "lookup"}
+        response = {"order": number}
+        if 19 <= number <= 26:
+            response["details"] = "x" * 1200
+        elif 27 <= number <= 32:
+            response["details"] = {"_trajectory_blob_ref": "unavailable.json"}
+        rows.extend([
+            event("tool.started", number * 2, {**tool, "input": {"order": number}}),
+            event("tool.completed", number * 2 + 1, {**tool, "state": "completed", "response": response}),
+        ])
+    rows.append(event("trace.completed", 230, {"output": "订单查询已完成", "status": "completed"}))
+    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows)))]), "coverage.zip", workbench=True)
+    trace.outcome = "succeeded"
+    requested = []
+
+    def reply(_system, user):
+        candidates = json.loads(user)["efficiency_candidates"]
+        requested.append(candidates)
+        if candidates[0] == "T7" and len(candidates) == 6:
+            return '{"efficiency":['
+        if candidates[0] == "T10":
+            return '{"efficiency":['
+        return '\ufeff```json\r\n{"efficiency":[],"recovery":[]}\r\n```'
+
+    async def progress(*_):
+        pass
+
+    state["extra_request_reply"] = reply
+    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture")
+    report = await assess_process_quality(trace, settings, progress)
+    efficiency = report["process_quality"]["efficiency"]
+    assert (efficiency["tool_calls"], efficiency["candidate_calls"], efficiency["assessed_calls"]) == (114, 18, 15)
+    assert efficiency["model_invalid_json"] == efficiency["model_unassessed"] == 3
+    assert efficiency["score"] is None
+    coverage = efficiency["coverage"]
+    assert [coverage[key] for key in ("inspected_calls", "unexpanded_payload", "complete_calls", "partial_payload",
+                                      "truncated_payload", "unavailable_payload")] == [32, 82, 18, 14, 8, 6]
+    assert requested == [[f"T{number}" for number in group] for group in
+                         (range(1, 7), range(7, 13), range(7, 10), range(10, 13), range(13, 19))]
+    assert report["usage"]["requests"] == len(calls) == 5
 
 
 def test_tool_evidence_removes_only_verified_wrapper_duplicates():

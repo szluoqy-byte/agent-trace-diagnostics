@@ -30,7 +30,7 @@ it('explains zero efficiency coverage and shows other recovery judgments separat
     ])}}
   render(<ProcessQualityPanel job={job(quality)} onJump={onJump} busy={false}/>)
   const efficiencyRegion = screen.getByRole('region',{name:'执行效率'})
-  expect(within(efficiencyRegion).getByText('已评估 0 / 52 次已采集工具调用')).toBeTruthy()
+  expect(within(efficiencyRegion).getByText('全轨迹覆盖 0 / 52 次调用')).toBeTruthy()
   expect(within(efficiencyRegion).getByText(/未识别到可核对的最终交付/)).toBeTruthy()
   expect(within(efficiencyRegion).getByText('20 次调用具备完整的入参与返回值。')).toBeTruthy()
   expect(within(efficiencyRegion).getByText('8 次缺少返回值。')).toBeTruthy()
@@ -64,6 +64,23 @@ it('distinguishes a model assessment gap from missing trace evidence', () => {
   const recoveryRegion = within(screen.getByRole('region',{name:'异常恢复'}))
   expect(recoveryRegion.getByText('模型未返回可核验的评估结论。')).toBeTruthy()
   expect(recoveryRegion.getByText('恢复合理 · 1 次')).toBeTruthy()
+})
+
+it('shows candidate completion and archive coverage as separate counts', () => {
+  const quality:ProcessQuality = {efficiency:{...efficiency, status:'partial', tool_calls:114, candidate_calls:18,
+    assessed_calls:12, model_unassessed:6, model_invalid_json:6,
+    coverage:{delivery:'available', complete_calls:18, missing_arguments:0, missing_result:0, partial_payload:14,
+      outside_budget:0, inspected_calls:32, unexpanded_payload:82, truncated_payload:8, unavailable_payload:6}},
+    recovery:{status:'not_applicable', error_calls:0, assessed_errors:0, score:null, assessments:[]}}
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  const region = within(screen.getByRole('region',{name:'执行效率'}))
+  expect(region.getByText('全轨迹覆盖 12 / 114 次调用')).toBeTruthy()
+  expect(region.getByText('本轮候选完成 12 / 18 次')).toBeTruthy()
+  expect(region.getByText('本轮尝试读取 32 次调用的正文。')).toBeTruthy()
+  expect(region.getByText('82 次调用因评估条数上限未读取正文。')).toBeTruthy()
+  expect(region.getByText('8 次调用的报文超出评估预览长度。')).toBeTruthy()
+  expect(region.getByText('6 次调用的归档正文或引用未能完整读取。')).toBeTruthy()
+  expect(region.getByText(/其中 6 次因模型响应无法解析为 JSON/)).toBeTruthy()
 })
 
 it.each([

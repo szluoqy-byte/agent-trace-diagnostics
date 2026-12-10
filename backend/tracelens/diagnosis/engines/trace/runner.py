@@ -10,7 +10,7 @@ from .assessment import Assessment, assess
 from .evidence import build_evidence
 
 
-ENGINE_VERSION = "trace-s-v4"
+ENGINE_VERSION = "trace-s-v5"
 REFERENCE = "https://arxiv.org/abs/2510.02837"
 
 
@@ -74,6 +74,7 @@ async def assess_process_quality(trace, settings, progress):
                          "completed" if analyzed == stats["tools"] and stats["complete_context"] else "partial")
     report["process_quality"] = {
         "efficiency": {"status": efficiency_status, "tool_calls": stats["tools"], "assessed_calls": analyzed,
+                       "candidate_calls": len(evidence["efficiency_candidates"]),
                        "score": round(1 - len(findings) / analyzed, 4) if efficiency_status == "completed" else None,
                        "findings": findings, "coverage": stats["efficiency_coverage"],
                        "delivery": stats["delivery"]},
@@ -84,5 +85,7 @@ async def assess_process_quality(trace, settings, progress):
     for dimension, count in (("efficiency", unassessed_calls), ("recovery", len(unassessed_errors))):
         if count:
             report["process_quality"][dimension]["model_unassessed"] = count
+        if invalid_json := assessment.invalid_json[dimension]:
+            report["process_quality"][dimension]["model_invalid_json"] = invalid_json
     report["duration_seconds"] = round(monotonic() - started, 2)
     return report

@@ -36,6 +36,8 @@ CHIEF-S 阶段编号依次对应任务分解、子任务因果关系、Agent 与
 
 TRACE-S 用 `stage=trace_batch_<序号>` 关联同批请求和纠正请求。`engine.assessment_batch` 记录证据 JSON 字节数、待评估对象数及纠正次数。`model.response_rejected` 区分 `invalid_json`、`schema_error`、`unknown_subject`、`duplicate_subject`、`invalid_evidence` 和 `missing_recovery`，并提供本次校验的期望数、已确认数和异常计数。完整 HTTP 请求体大小在 `model.request.started` 查看。
 
+首次响应无法解析且存在多个评估对象时，TRACE-S 记录 `engine.assessment_batch_split`。两次补评保留原有批次号，`repair_part` 区分两半。报告里的 `model_invalid_json` 统计最终补评仍无法解析的对象数。
+
 ## 查询示例
 
 从仓库根目录、使用服务对应的环境配置运行。查询器会扫描当前文件和已保留的归档，多个条件取交集，也可以通过 `--log-dir` 指定其他目录。
