@@ -4,6 +4,7 @@ import json
 import uuid
 
 from tracelens.workflows.improvements.task import snapshot_for_rows
+from tracelens.storage.business_results import outdated_business_sql
 
 
 class TaskImprovementStore:
@@ -23,8 +24,10 @@ class TaskImprovementStore:
 
     def task_improvement_snapshot(self, run_id, goal):
         with self.connect() as db:
-            rows = db.execute('''SELECT x.trace_id,t.title,j.id job_id,j.status,j.mode,
+            rows = db.execute(f'''SELECT x.trace_id,t.title,j.id job_id,j.status,j.mode,
                 json_extract(t.data,'$.outcome') AS outcome,
+                COALESCE(json_extract(t.data,'$.business_revision'),0) AS business_revision,
+                {outdated_business_sql('j.business_input', 't.data')} AS business_outdated,
                 CASE WHEN j.status='completed' AND j.mode='live' AND json_extract(t.data,'$.outcome')='failed'
                      THEN t.data END AS data,
                 CASE WHEN j.status='completed' AND j.mode='live' AND json_extract(t.data,'$.outcome')='failed'
@@ -38,6 +41,12 @@ class TaskImprovementStore:
                 WHERE x.run_id=? ORDER BY x.position''', (run_id,))
             return snapshot_for_rows(rows, goal)
 
+    @staticmethod
+    def _task_business_revisions(db, run_id):
+        return dict(db.execute("""SELECT x.trace_id,json_extract(t.data,'$.business_revision')
+            FROM run_items x JOIN traces t ON t.id=x.trace_id
+            WHERE x.run_id=? AND json_extract(t.data,'$.business_revision')>0""", (run_id,)).fetchall())
+
     def enqueue_task_improvement(self, task_id, run_id, model, snapshot):
         from tracelens.storage.sqlite import now
         frozen = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
@@ -46,6 +55,8 @@ class TaskImprovementStore:
             latest = db.execute('SELECT id FROM analysis_runs WHERE task_id=? ORDER BY number DESC LIMIT 1', (task_id,)).fetchone()
             if not latest or latest['id'] != run_id:
                 raise ValueError('请在最新分析轮次生成任务改进建议。')
+            if snapshot.get('business_revisions', {}) != self._task_business_revisions(db, run_id):
+                raise ValueError('业务结果已更新，请重新生成任务改进建议。')
             prior = db.execute('''SELECT * FROM task_improvements WHERE run_id=?
                 ORDER BY created_at DESC,rowid DESC LIMIT 1''', (run_id,)).fetchone()
             if prior and prior['status'] in {'queued', 'running'}:
@@ -69,7 +80,11 @@ class TaskImprovementStore:
                 WHERE run_id=? ORDER BY created_at DESC,rowid DESC''', (run_id,))]
             selected_id = report_id or (reports[0]['id'] if reports else None)
             row = db.execute('SELECT * FROM task_improvements WHERE run_id=? AND id=?', (run_id, selected_id)).fetchone()
-            return {'reports': reports, 'report': self._improvement_record(row) if row else None}
+            report = self._improvement_record(row) if row else None
+            if report:
+                report['business_outdated'] = (
+                    report['snapshot'].get('business_revisions', {}) != self._task_business_revisions(db, run_id))
+            return {'reports': reports, 'report': report}
 
     def claim_task_improvement(self):
         with self.connect() as db:

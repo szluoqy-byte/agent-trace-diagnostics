@@ -2,6 +2,8 @@ import type {DiagnosisMode, Job, Trace, TraceSummary} from '../../types'
 
 export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string}
 export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'dataset' | 'source' | 'steps'> & {
+  outcome_deviation?: string
+  business_revision?: number
   diagnosis: string
   task_count: number
   has_result: boolean
@@ -31,7 +33,7 @@ export interface LibraryTraceDetail {
 
 export const libraryLimit = 500
 export const libraryDiagnosis:Record<string,string> = {
-  pending:'待分析', queued:'排队中', running:'分析中', completed:'已分析', failed:'分析失败',
+  pending:'待分析', queued:'排队中', running:'分析中', completed:'已分析', failed:'分析失败', outdated:'待重新分析',
 }
 export const isAnalyzing = (status?:string) => status === 'queued' || status === 'running'
 export const businessOutcomes = {failed: '业务失败', succeeded: '业务成功', unknown: '结果未知'} as const

@@ -6,25 +6,29 @@ import {useWorkspace} from '../../workspace'
 import {Dialog} from '../../components/Dialog'
 import OutcomeDeviationField from './OutcomeDeviationField'
 
-type Target = Pick<LibrarySelection,'id'|'title'|'outcome'> & {outcome_deviation?:string}
+export type OutcomeTarget = LibrarySelection & {outcome_deviation?:string; business_revision?:number; has_result?:boolean}
 interface OutcomeResult {updated_ids:string[]; skipped:{id:string; reason:string}[]}
 
 export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}: {
-  targets:Target[]; batch?:boolean; onClose:()=>void; onSaved?:(ids:string[],outcome:KnownOutcome)=>void
+  targets:OutcomeTarget[]; batch?:boolean; onClose:()=>void; onSaved?:(ids:string[],outcome:KnownOutcome)=>void
 }) {
   const {busy,action,notify} = useWorkspace()
-  const editing = !batch && targets[0]?.outcome === 'failed'
-  const [outcome,setOutcome] = useState<KnownOutcome|''>(editing ? 'failed' : '')
+  const original = !batch ? targets[0]?.outcome : undefined
+  const editing = original === 'failed' || original === 'succeeded'
+  const [outcome,setOutcome] = useState<KnownOutcome|''>(editing ? original : '')
   const [deviation,setDeviation] = useState(editing ? targets[0].outcome_deviation ?? '' : '')
   const [error,setError] = useState('')
   const [result,setResult] = useState<OutcomeResult|null>(null)
   const pending = targets.filter(trace => trace.outcome === 'unknown')
-  const ids = editing ? [targets[0].id] : pending.map(trace => trace.id)
+  const ids = batch ? pending.map(trace => trace.id) : targets.slice(0,1).map(trace=>trace.id)
   const skippedTitles = result ? new Map(targets.map(trace=>[trace.id,trace.title])) : null
-  const title = batch ? '批量设置业务结果' : editing ? '编辑业务结果偏差分析' : '补充业务结果'
+  const title = batch ? '批量补充业务结果' : editing ? '编辑业务结果' : '补充业务结果'
+  const unchanged = editing && outcome === original &&
+    (outcome !== 'failed' || deviation.trim() === (targets[0].outcome_deviation ?? ''))
+  const previousReport = editing && (targets[0].has_result || targets[0].diagnosis === 'outdated')
 
   async function save() {
-    if (!outcome || busy || !ids.length || result) return
+    if (!outcome || busy || !ids.length || result || unchanged) return
     const value = outcome
     setError('')
     const note = deviation.trim()
@@ -34,7 +38,8 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
         method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids,...body}),
       })
       await api('/trace-library/' + encodeURIComponent(ids[0]) + '/outcome', {
-        method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+        method:'PATCH', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...body, expected_revision:targets[0].business_revision}),
       })
       return {updated_ids:ids,skipped:[]}
     }, undefined, setError)
@@ -43,7 +48,8 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
     if (saved.skipped.length) {
       setResult(saved)
     } else {
-      notify(batch ? '已设置 ' + saved.updated_ids.length + ' 条轨迹的业务结果' : editing ? '已保存偏差分析' : '已补充业务结果')
+      notify(batch ? '已设置 ' + saved.updated_ids.length + ' 条轨迹的业务结果'
+        : previousReport ? '业务结果已保存，重新分析后更新报告' : editing ? '业务结果已更新' : '已补充业务结果')
       onClose()
     }
   }
@@ -61,18 +67,20 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
         </> : <>
           <p className="muted">{batch ? `将为所选轨迹中 ${pending.length} 条结果未知的记录设置业务结果。` : targets[0]?.title}</p>
           {batch && pending.length < targets.length ? <p className="muted">已填写结果的 {targets.length-pending.length} 条轨迹将保留原结果。</p> : null}
-          {editing ? <p className="muted">修改从下一次分析起生效，已有报告保留当时使用的说明。</p> :
-          <label>业务结果<select value={outcome} disabled={busy} onChange={event=>setOutcome(event.target.value as KnownOutcome)}>
+          {previousReport ? <p className="muted">已有报告和复核保留当时的判定。保存后可按当前业务结果重新分析。</p> : null}
+          <label>业务结果<select autoFocus value={outcome} disabled={busy} onChange={event=>setOutcome(event.target.value as KnownOutcome)}>
             <option value="" disabled>请选择业务结果</option>
             <option value="failed">{businessOutcomes.failed}</option><option value="succeeded">{businessOutcomes.succeeded}</option>
-          </select></label>}
+          </select></label>
+          {outcome === 'succeeded' && original === 'failed' && targets[0].outcome_deviation
+            ? <p className="muted">保存为业务成功后，当前偏差说明将清空。</p> : null}
           {outcome === 'failed' ? <OutcomeDeviationField value={deviation} onChange={setDeviation} disabled={busy} shared={batch}/> : null}
           {error ? <p className="error-inline" role="alert">{error}</p> : null}
         </>}
       </div>
       <footer>{result ? <button type="button" className="primary" onClick={onClose}>完成</button> : <>
         <button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button>
-        <button type="submit" className="primary" disabled={!outcome || busy || !ids.length}>{busy ? '保存中…' : '保存'}</button>
+        <button type="submit" className="primary" disabled={!outcome || busy || !ids.length || unchanged}>{busy ? '保存中…' : '保存'}</button>
       </>}</footer>
     </form>
   </Dialog>

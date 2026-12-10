@@ -108,12 +108,18 @@ def collect_case(data, report, review):
 def snapshot_for_rows(rows, goal):
     exclusions = Counter()
     groups = defaultdict(list)
+    business_revisions = {}
     total = failed = 0
     for row in rows:
         total += 1
+        if row['business_revision']:
+            business_revisions[row['trace_id']] = row['business_revision']
         if row['outcome'] != 'failed':
             continue
         failed += 1
+        if row['business_outdated']:
+            exclusions['business_outdated'] += 1
+            continue
         if row['status'] != 'completed' or row['mode'] != 'live':
             exclusions['missing_diagnosis'] += 1
             continue
@@ -139,6 +145,7 @@ def snapshot_for_rows(rows, goal):
         'version': PROMPT_VERSION, 'goal': (goal or '')[:1000],
         'total': total, 'failed': failed,
         'included': sum(map(len, groups.values())), 'exclusions': dict(exclusions),
+        **({'business_revisions': business_revisions} if business_revisions else {}),
         'agents': [{'key': key, 'agent': cases[0]['agent'], 'count': len(cases), 'samples': sample_cases(cases)}
                    for key, cases in sorted(groups.items(), key=lambda group: (-len(group[1]), group[0]))],
     }

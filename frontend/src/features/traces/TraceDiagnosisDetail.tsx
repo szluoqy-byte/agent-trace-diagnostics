@@ -50,8 +50,10 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const jump = (evidence:Evidence) => setSelected({...evidence})
   const close = () => setDialog(null)
   const report = job?.result ?? null
+  const analyzedOutcome = job?.business_input?.outcome
+  const outdated = !!job?.business_outdated && job.status === 'completed'
   const qualityJob = report?.analysis_kind === 'process_quality' ||
-    (!report && job?.mode === 'live' && trace.data.outcome === 'succeeded') ? job : null
+    (!report && job?.mode === 'live' && (analyzedOutcome ?? trace.data.outcome) === 'succeeded') ? job : null
   const review = job?.reviews?.[0]?.data
   const critical = report?.schema_version !== 2 ? null : review
     ? review.decision === 'rejected' ? null : review.critical_step : modelCriticalStep(report)
@@ -59,23 +61,30 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const state = activity ?? job
   const running = isAnalyzing(state?.status)
   const blocked = trace.data.outcome === 'unknown'
-  const inspectorJob = job && historical ? {...job, read_only:true} : job
+  const inspectorJob = job && (historical || outdated) ? {...job, read_only:true} : job
 
   async function regenerate() {
     if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), qualityJob ? '已提交重新评估' : '本条轨迹已加入重新诊断队列')
   }
-  const canRegenerate = !historical && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
+  const canRegenerate = !historical && !outdated && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
 
   return <><TraceDetailLayout detailsLabel={qualityJob ? '过程评估' : '诊断结果'} selection={selection} header={<>
     {header(jump)}
     {historical && !draft && !activity ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
+    {outdated ? <div className="ws-warning">
+      {analyzedOutcome && analyzedOutcome !== trace.data.outcome
+        ? <>本报告依据旧业务结果（{businessOutcomes[analyzedOutcome]}）生成。</>
+        : '本报告依据之前的验收说明生成。'}
+      重新分析后会按当前业务结果更新报告。
+    </div> : null}
     {blocked ? <p className="ws-warning">该轨迹缺少业务结果，补齐后可启动分析。</p> : null}
     {running ? <progress className="diagnosis-progress" max={100} value={state?.progress ?? 0} aria-label="诊断进度"/> : null}
     <div className="trace-detail-tools">
       <div className="trace-detail-disclosures">
         <TraceContextPanel description={trace.data.task_description}/>
         <TraceAcceptancePanel current={trace.data.outcome_deviation}
-          analyzed={job?.status === 'completed' && report ? report.outcome_deviation ?? '' : undefined} historical={historical}/>
+          analyzed={job?.status === 'completed' && report ? job.business_input?.outcome_deviation ?? report.outcome_deviation ?? '' : undefined}
+          historical={historical}/>
         {report ? <DiagnosisUsage report={report}/> : null}
         <TraceAnalysisHistory traceId={trace.id} params={historyParams} selectedId={job?.id}/>
         {disclosures}
@@ -98,7 +107,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
       onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
       onReview={() => {if (job) setDialog({kind:'review', jobId:job.id})}} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined}/>}/>
-  {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical
+  {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical && !outdated
     ? <ReviewDialog job={job} messages={trace.data.messages} onClose={close} onDone={() => {close();refresh();notify('复核已保存')}}/> : null}
   {dialog?.kind === 'export' && job?.id === dialog.jobId ? <ExportDialog job={job} onClose={close}/> : null}</>
 }

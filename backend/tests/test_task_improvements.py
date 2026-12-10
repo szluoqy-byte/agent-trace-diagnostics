@@ -67,6 +67,68 @@ def test_span_ownership_and_agent_backfill_keep_diagnosis_identity(tmp_path):
     assert store.trace_library(1, 10, 'dispatcher', 'all', 'all', 'all')['items'][0]['agent_name'] == 'dispatcher'
 
 
+def test_reclassifying_business_results_keeps_reports_and_requires_current_evidence(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path, base_url='http://127.0.0.1:9/v1', model='fixture'))
+    client = TestClient(app)
+    store = app.state.store
+    trace = delegated_trace()
+    trace.outcome_deviation = '审批不符合验收标准'
+    trace_id = store.add_trace(trace)['id']
+    outcome = f'/api/trace-library/{trace_id}/outcome'
+    created = client.post('/api/tasks', json={'name': '验收', 'trace_ids': [trace_id], 'start': True}).json()
+    base = f"/api/tasks/{created['task_id']}/runs/{created['run_id']}"
+    run_id = created['run_id']
+    old_job = store.run_rows(run_id)[0]['job_id']
+    original = {'schema_version': 2, 'algorithm': 'AgentDebugX', 'task_outcome': 'failed',
+                'attribution': {'critical_step': 0, 'summary': '漏掉审批'},
+                'evidence': [{'step': 0, 'quote': 'Skipped approval', 'original_matched': True}]}
+    store.update(old_job, status='completed', result=original)
+    report = client.post(base + '/improvements').json()
+    assert store.claim_task_improvement()['snapshot']['included'] == 1
+    store.update_task_improvement(report['id'], {}, status='completed')
+
+    assert client.patch(outcome, json={'outcome': 'succeeded', 'expected_revision': 0}).status_code == 200
+    assert store.trace(trace_id)['data']['outcome_deviation'] == ''
+    assert store.add_trace(trace)['id'] == trace_id
+    archived = client.get(f'/api/jobs/{old_job}/export').json()
+    assert archived['trace']['data']['outcome'] == 'failed'
+    assert archived['trace']['data']['outcome_deviation'] == trace.outcome_deviation
+    assert archived['job']['result'] == original
+    detail = client.get(f'/api/trace-library/{trace_id}/diagnosis').json()
+    assert detail['trace']['data']['outcome'] == 'succeeded'
+    assert detail['job']['business_outdated'] is True
+    library = client.get('/api/trace-library', params={'diagnosis': 'outdated'}).json()
+    assert [item['id'] for item in library['items']] == [trace_id]
+    assert library['items'][0]['critical_step'] is None
+    assert client.get(base + '/improvements').json()['report']['business_outdated'] is True
+    selected = client.get(base + '/traces').json()['items'][0]
+    assert selected['diagnosis'] == 'outdated' and selected['critical_step'] is None
+    review = {'decision': 'rejected', 'critical_step': None, 'summary': '驳回', 'category': ''}
+    assert client.post(f'/api/jobs/{old_job}/reviews', json=review).status_code == 409
+    reviewed = client.post(base + '/reviews', json={'decision': 'rejected', 'trace_ids': [trace_id]}).json()
+    assert reviewed['updated'] == 0 and '重新分析' in reviewed['skipped'][0]['reason']
+
+    launched = client.post(base + '/actions', json={'action': 'diagnose', 'trace_ids': [trace_id]})
+    new_job, = launched.json()['job_ids']
+    assert store.job(new_job)['business_input']['outcome'] == 'succeeded'
+    assert client.patch(outcome, json={'outcome': 'failed'}).status_code == 409
+    store.update(new_job, status='completed', result={'analysis_kind': 'process_quality', 'task_outcome': 'succeeded'})
+    assert client.patch(outcome, json={'outcome': 'failed', 'outcome_deviation': '第二次验收发现',
+                                       'expected_revision': 1}).status_code == 200
+    snapshot = store.task_improvement_snapshot(run_id, '')
+    assert snapshot['failed'] == 1 and snapshot['included'] == 0
+    assert snapshot['exclusions'] == {'business_outdated': 1}
+    launched = client.post(base + '/actions', json={'action': 'diagnose', 'trace_ids': [trace_id]})
+    final_job, = launched.json()['job_ids']
+    assert store.job(final_job)['business_input'] == {
+        'outcome': 'failed', 'outcome_deviation': '第二次验收发现', 'business_revision': 2,
+    }
+    store.update(final_job, status='completed', result=original)
+    assert store.task_improvement_snapshot(run_id, '')['included'] == 1
+    exported = client.get(base + '/export').json()['trajectories'][0]
+    assert exported['attempts'][-1]['job']['business_input']['outcome_deviation'] == trace.outcome_deviation
+
+
 def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent(tmp_path, provider):
     endpoint, requests, state = provider
     app = create_app(Settings(data_dir=tmp_path, base_url=endpoint, api_key='fixture-key',

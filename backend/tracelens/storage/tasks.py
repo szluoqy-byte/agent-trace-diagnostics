@@ -10,6 +10,7 @@ from tracelens.diagnosis.synthesis import participating_attributions, resolve_sy
 from tracelens.contracts import Review
 from tracelens.trajectories.models import Trajectory
 from tracelens.trajectories.ingest import fingerprint
+from tracelens.storage.business_results import business_snapshot_sql, outdated_business_sql
 
 
 SCHEMA = """
@@ -137,6 +138,7 @@ class TaskStore:
 
     def trace_library(self, page, page_size, search, diagnosis, business, input_format, *,
                       created_from=None, created_before=None, selection=False):
+        outdated = outdated_business_sql('current.business_input', 't.data')
         query = f"""
         WITH library AS (
             SELECT t.id,t.title,t.created_at,
@@ -148,7 +150,8 @@ class TaskStore:
                 json_array_length(t.data,'$.messages') AS steps,
                 COALESCE(json_extract(t.data,'$.input_format'),
                          CASE WHEN json_type(t.data,'$.otel')='object' THEN 'otel_genai' ELSE 'messages' END) AS input_format,
-                COALESCE(current.status,'pending') AS diagnosis
+                CASE WHEN current.status='completed' AND {outdated} THEN 'outdated'
+                     ELSE COALESCE(current.status,'pending') END AS diagnosis
             FROM traces t
             LEFT JOIN jobs current ON current.id=({LATEST_TRACE_JOB})
         )
@@ -183,8 +186,12 @@ class TaskStore:
             rows = db.execute(query + ', page AS (SELECT * FROM library' + where
                               + ' ORDER BY created_at DESC,id LIMIT ? OFFSET ?)'
                               + f'''SELECT t.*,saved.result,review.data AS review,
+                {outdated_business_sql('saved.business_input', 'source.data')} AS saved_outdated,
+                COALESCE(json_extract(source.data,'$.outcome_deviation'),'') AS outcome_deviation,
+                COALESCE(json_extract(source.data,'$.business_revision'),0) AS business_revision,
                 (SELECT COUNT(*) FROM task_traces WHERE trace_id=t.id) AS task_count
-                FROM page t LEFT JOIN jobs saved ON saved.id=({LATEST_TRACE_RESULT})
+                FROM page t JOIN traces source ON source.id=t.id
+                LEFT JOIN jobs saved ON saved.id=({LATEST_TRACE_RESULT})
                 LEFT JOIN reviews review ON review.rowid=(SELECT rowid FROM reviews WHERE job_id=saved.id
                     ORDER BY created_at DESC,rowid DESC LIMIT 1)
                     AND json_extract(review.data,'$.decision') IS NOT 'reset'
@@ -192,16 +199,17 @@ class TaskStore:
         items = []
         for raw in rows:
             row = dict(raw)
+            saved_outdated = row.pop('saved_outdated')
             report = json.loads(row.pop('result') or 'null')
             review = json.loads(row.pop('review') or 'null')
             step = None
-            if report and report.get('schema_version') == 2 and row['outcome'] == 'failed':
+            if report and not saved_outdated and report.get('schema_version') == 2 and row['outcome'] == 'failed':
                 if review:
                     step = review.get('critical_step') if review.get('decision') != 'rejected' else None
                 elif report.get('attribution'):
                     conclusion, _ = review_target(report, step_count=row['steps'], outcome=row['outcome'])
                     step = conclusion.get('critical_step')
-            items.append({**row, 'has_result':report is not None, 'critical_step':step})
+            items.append({**row, 'has_result':report is not None and not saved_outdated, 'critical_step':step})
         return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'pages': pages}
 
     def trace_library_diagnosis(self, trace_id, job_id=None):
@@ -219,10 +227,11 @@ class TaskStore:
             return {'latest':diagnoses.get(row['latest_id']), 'selected':diagnoses.get(selected_id),
                     'current_job_id':row['result_id'] or row['latest_id'], 'task_count':row['task_count']}
 
-    def fill_trace_outcome(self, trace_id, outcome, outcome_deviation=None):
+    def fill_trace_outcome(self, trace_id, outcome, outcome_deviation=None, expected_revision=None):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            self._fill_trace_outcome(db, trace_id, outcome, outcome_deviation, edit_existing=True)
+            self._fill_trace_outcome(db, trace_id, outcome, outcome_deviation, edit_existing=True,
+                                     expected_revision=expected_revision)
 
     def fill_trace_outcomes(self, trace_ids, outcome, outcome_deviation=None):
         updated, skipped = [], []
@@ -241,34 +250,47 @@ class TaskStore:
         return {'updated_ids':updated, 'skipped':skipped}
 
     @staticmethod
-    def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False):
-        row = db.execute('SELECT data FROM traces WHERE id=?', (trace_id,)).fetchone()
+    def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False, expected_revision=None):
+        row = db.execute('SELECT hash,data FROM traces WHERE id=?', (trace_id,)).fetchone()
         if row is None:
             raise LookupError('轨迹不存在')
         trace = Trajectory.model_validate_json(row['data'])
-        if trace.outcome == outcome:
-            if edit_existing and outcome == 'failed' and outcome_deviation is not None:
-                return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, outcome_deviation)
+        if expected_revision is not None and expected_revision != trace.business_revision:
+            raise ValueError('业务结果已被修改，请刷新页面后再编辑。')
+        if not edit_existing and trace.outcome == outcome:
             return False
-        if trace.outcome != 'unknown':
+        if not edit_existing and trace.outcome != 'unknown':
             raise ValueError('此轨迹已填写业务结果，请刷新后查看。')
-        if db.execute('SELECT 1 FROM jobs WHERE trace_id=? LIMIT 1', (trace_id,)).fetchone():
-            raise ValueError('此轨迹已有分析记录，业务结果已固定。')
+        deviation = '' if outcome == 'succeeded' else (
+            trace.outcome_deviation if outcome_deviation is None else outcome_deviation)
+        if trace.outcome == outcome:
+            return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, deviation)
+        TaskStore._assert_business_editable(db, trace_id)
         digest = fingerprint(trace.model_copy(update={'outcome':outcome}))
-        if db.execute('SELECT 1 FROM traces WHERE hash=? AND id!=?', (digest, trace_id)).fetchone():
-            raise ValueError('该轨迹已按所选业务结果入库，请使用已有的轨迹。')
-        db.execute("UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?) WHERE id=?",
-                   (digest, outcome, outcome_deviation or '', trace_id))
+        if db.execute("""SELECT 1 FROM traces WHERE hash=? AND id!=?
+            UNION ALL SELECT 1 FROM trace_import_aliases WHERE hash=? AND trace_id!=? LIMIT 1""",
+                      (digest, trace_id, digest, trace_id)).fetchone():
+            raise ValueError('相同轨迹已按目标业务结果入库，请在轨迹库核对重复记录。')
+        db.execute('INSERT OR IGNORE INTO trace_import_aliases VALUES (?,?)', (row['hash'], trace_id))
+        db.execute("""UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?,
+                        '$.business_revision',?) WHERE id=?""",
+                   (digest, outcome, deviation, trace.business_revision + 1, trace_id))
         return True
+
+    @staticmethod
+    def _assert_business_editable(db, trace_id):
+        if db.execute("SELECT 1 FROM jobs WHERE trace_id=? AND status IN ('queued','running') LIMIT 1",
+                      (trace_id,)).fetchone():
+            raise ValueError('该轨迹正在排队或分析，请在分析结束后修改业务结果。')
 
     @staticmethod
     def _update_outcome_deviation(db, trace_id, previous, value):
         if previous == value:
             return False
-        if db.execute("SELECT 1 FROM jobs WHERE trace_id=? AND status IN ('queued','running') LIMIT 1",
-                      (trace_id,)).fetchone():
-            raise ValueError('该轨迹正在分析，请在分析结束后修改业务结果偏差分析。')
-        db.execute("UPDATE traces SET data=json_set(data,'$.outcome_deviation',?) WHERE id=?", (value, trace_id))
+        TaskStore._assert_business_editable(db, trace_id)
+        db.execute("""UPDATE traces SET data=json_set(data,'$.outcome_deviation',?,
+                '$.business_revision',COALESCE(json_extract(data,'$.business_revision'),0)+1) WHERE id=?""",
+                   (value, trace_id))
         return True
 
     def trace_library_history(self, trace_id, *, latest_only=False):
@@ -370,6 +392,8 @@ class TaskStore:
     def _insert_trace(db, trace):
         from tracelens.storage.sqlite import now
         digest = fingerprint(trace)
+        if alias := db.execute('SELECT trace_id FROM trace_import_aliases WHERE hash=?', (digest,)).fetchone():
+            return alias['trace_id']
         if trace.outcome == 'unknown':
             labelled = [fingerprint(trace.model_copy(update={'outcome':outcome})) for outcome in ('failed','succeeded')]
             existing = {row['hash'] for row in db.execute('SELECT hash FROM traces WHERE hash IN (?,?,?)', (digest, *labelled))}
@@ -401,8 +425,12 @@ class TaskStore:
                 for trace in traces:
                     trace_id = self._insert_trace(db, trace)
                     if trace.outcome_deviation:
-                        existing = db.execute("SELECT json_extract(data,'$.outcome_deviation') FROM traces WHERE id=?",
-                                              (trace_id,)).fetchone()[0] or ''
+                        saved = db.execute("""SELECT json_extract(data,'$.outcome') AS outcome,
+                            COALESCE(json_extract(data,'$.outcome_deviation'),'') AS deviation FROM traces WHERE id=?""",
+                                           (trace_id,)).fetchone()
+                        if saved['outcome'] != 'failed':
+                            raise ValueError('有重复轨迹的业务结果已调整，请在轨迹库核对后重试。')
+                        existing = saved['deviation']
                         if existing and existing != trace.outcome_deviation:
                             raise ValueError('有重复轨迹已填写不同的业务结果偏差分析，请在轨迹库中核对后重试。')
                         self._update_outcome_deviation(db, trace_id, existing, trace.outcome_deviation)
@@ -462,6 +490,13 @@ class TaskStore:
         return run_id
 
     @staticmethod
+    def _insert_job(db, job_id, trace_id, mode, stamp):
+        business_input = business_snapshot_sql('data')
+        db.execute(f"""INSERT INTO jobs(id,trace_id,mode,status,stage,progress,attempts,created_at,updated_at,business_input)
+            SELECT ?,id,?,'queued','等待调度',0,0,?,?,{business_input} FROM traces WHERE id=?""",
+                   (job_id, mode, stamp, stamp, trace_id))
+
+    @staticmethod
     def _enqueue_item(db, run_id, trace_id, *, regenerate=False):
         from tracelens.storage.sqlite import now
         latest = db.execute('SELECT j.status,a.attempt,a.fresh_cache FROM run_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1', (run_id, trace_id)).fetchone()
@@ -469,7 +504,7 @@ class TaskStore:
             return None
         job_id, stamp = uuid.uuid4().hex, now()
         kind = json.loads(db.execute('SELECT data FROM traces WHERE id=?', (trace_id,)).fetchone()['data'])['kind']
-        db.execute("INSERT INTO jobs VALUES (?,?,?,'queued','等待调度',0,0,NULL,NULL,?,?)", (job_id, trace_id, 'demo' if kind=='demo' else 'live', stamp, stamp))
+        TaskStore._insert_job(db, job_id, trace_id, 'demo' if kind=='demo' else 'live', stamp)
         db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt,fresh_cache) VALUES (?,?,?,?,?)',
                    (run_id, trace_id, job_id, latest['attempt']+1 if latest else 1,
                     int(regenerate or bool(latest and latest['fresh_cache']))))
@@ -499,12 +534,15 @@ class TaskStore:
             if not set(trace_ids) <= members:
                 raise ValueError('所选轨迹不属于当前分析记录')
             for trace_id in dict.fromkeys(trace_ids):
-                latest = db.execute('SELECT j.status FROM jobs j JOIN run_attempts a ON a.job_id=j.id WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1', (run_id, trace_id)).fetchone()
+                latest = db.execute(f"""SELECT j.status, {outdated_business_sql('j.business_input', 't.data')} AS outdated
+                    FROM run_attempts a JOIN jobs j ON j.id=a.job_id JOIN traces t ON t.id=a.trace_id
+                    WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1""", (run_id, trace_id)).fetchone()
                 if action=='retry_failed' and (not latest or latest['status']!='failed'):
                     continue
                 if action=='pending' and latest:
                     continue
-                job_id = self._enqueue_item(db, run_id, trace_id)
+                regenerate = bool(action == 'diagnose' and latest and latest['status'] == 'completed' and latest['outdated'])
+                job_id = self._enqueue_item(db, run_id, trace_id, regenerate=regenerate)
                 if job_id:
                     created.append(job_id)
         return created
@@ -517,7 +555,8 @@ class TaskStore:
             members = {row['trace_id'] for row in db.execute('SELECT trace_id FROM run_items WHERE run_id=?', (run_id,))}
             if not set(trace_ids) <= members:
                 raise LookupError('所选轨迹不属于当前分析记录')
-            rows = db.execute("""SELECT x.trace_id, t.title, t.data, j.id AS job_id, j.status, j.result, v.data AS previous_review
+            rows = db.execute(f"""SELECT x.trace_id, t.title, t.data, j.id AS job_id, j.status, j.result, v.data AS previous_review,
+                    {outdated_business_sql('j.business_input', 't.data')} AS business_outdated
                 FROM run_items x JOIN traces t ON t.id=x.trace_id
                 LEFT JOIN jobs j ON j.id=(SELECT job_id FROM run_attempts WHERE run_id=x.run_id AND trace_id=x.trace_id
                     ORDER BY attempt DESC LIMIT 1)
@@ -537,6 +576,8 @@ class TaskStore:
 
     @staticmethod
     def _batch_review_record(row, decision, notes, previous):
+        if row['business_outdated']:
+            return '业务结果或偏差说明已更新，请重新分析后复核', None
         if row['status'] != 'completed':
             return '尚未完成诊断', None
         report = json.loads(row['result'] or '{}')
@@ -575,7 +616,7 @@ class TaskStore:
 
     def run_rows(self, run_id):
         with self.connect() as db:
-            rows = [dict(r) for r in db.execute("""
+            rows = [dict(r) for r in db.execute(f"""
             SELECT t.id,t.title,t.created_at,x.position,
              json_extract(t.data,'$.dataset') dataset,json_extract(t.data,'$.task_id') task_id,
              json_extract(t.data,'$.source') source,json_extract(t.data,'$.outcome') outcome,
@@ -587,6 +628,7 @@ class TaskStore:
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,
              json_extract(j.result,'$.analysis_kind') analysis_kind,
+             {outdated_business_sql('j.business_input', 't.data')} AS business_outdated,
              json_extract(j.result,'$.attribution.critical_step') critical_step,
              json_extract(j.result,'$.attribution.category') category,
              json_extract(j.result,'$.attribution.summary') summary,
@@ -618,6 +660,9 @@ class TaskStore:
             recommendation = row.pop('model_recommendation')
             alternatives = row.pop('candidate_attributions')
             review = row.pop('review_data')
+            if row['diagnosis'] == 'completed' and row['business_outdated']:
+                row['diagnosis'] = 'outdated'
+                row.update(critical_step=None, category=None, summary=None, review_status=None)
             if row['diagnosis'] == 'completed':
                 row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
                                         else review_status(comparison_state, row['review_status']))

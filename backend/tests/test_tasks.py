@@ -281,12 +281,17 @@ def test_library_fills_unknown_outcome_in_place_before_launch(tmp_path, deepagen
     original = app.state.store.trace(trace_id)
     assert client.patch(path, json={'outcome':'failed'}).json() == {'outcome':'failed'}
     assert client.patch(path, json={'outcome':'failed'}).status_code == 200
-    assert client.patch(path, json={'outcome':'succeeded'}).status_code == 409
+    assert client.patch(path, json={'outcome':'succeeded', 'expected_revision':0}).status_code == 409
+    assert client.patch(path, json={'outcome':'succeeded', 'expected_revision':1}).status_code == 200
     assert client.post('/api/import', files=files, data={'outcome':'failed'}).json()['trace_ids'] == [trace_id]
     assert client.post('/api/import', files=files).json()['trace_ids'] == [trace_id]
+    assert app.state.store.trace(trace_id)['data']['outcome'] == 'succeeded'
+    assert client.patch(path, json={'outcome':'failed', 'expected_revision':2}).status_code == 200
     saved = app.state.store.trace(trace_id)
     assert saved['data']['deepagent'] == original['data']['deepagent'] and saved['data']['outcome'] == 'failed'
     assert saved['created_at'] == original['created_at']
+    assert saved['data']['business_revision'] == 3
+    assert len(app.state.store.traces()) == 1
     assert client.post('/api/tasks', json={'name':'复用轨迹', 'trace_ids':[trace_id]}).status_code == 200
     assert client.get('/api/trace-library/missing/history').status_code == 404
 
@@ -310,6 +315,36 @@ def test_library_batch_outcome_only_changes_pending_records(tmp_path):
     assert client.patch(path, json={'ids':pending,'outcome':'unknown'}).status_code == 422
 
 
+def test_outcome_change_does_not_merge_existing_duplicates(tmp_path):
+    app, client, _ = setup(tmp_path, 0)
+    store = app.state.store
+    trace = demo_trace()
+    failed = store.add_trace(trace)
+    succeeded = store.add_trace(trace.model_copy(update={'outcome': 'succeeded'}))
+    response = client.patch(f"/api/trace-library/{failed['id']}/outcome", json={'outcome': 'succeeded'})
+    assert response.status_code == 409 and '重复记录' in response.json()['detail']
+    assert store.trace(failed['id']) == failed
+    assert store.trace(succeeded['id']) == succeeded
+
+
+def test_legacy_report_backfills_business_input_before_editing(tmp_path):
+    store = Store(tmp_path)
+    trace = demo_trace().model_copy(update={'outcome_deviation': '后来修改的验收说明'})
+    trace_id = store.add_trace(trace)['id']
+    job = store.enqueue(trace_id, 'demo')
+    store.update(job['id'], status='completed', result={'outcome_deviation': '原验收说明'})
+    with store.connect() as db:
+        db.execute('ALTER TABLE jobs DROP COLUMN business_input')
+
+    migrated = Store(tmp_path)
+    assert migrated.job(job['id'])['business_input'] == {
+        'outcome': 'failed', 'outcome_deviation': '原验收说明', 'business_revision': 0,
+    }
+    assert migrated.job_business_outdated(job['id'])
+    migrated.fill_trace_outcome(trace_id, 'succeeded')
+    assert Store(tmp_path).job(job['id'])['business_input']['outcome'] == 'failed'
+
+
 def test_acceptance_deviation_edits_preserve_trace_identity_and_completed_report(tmp_path):
     app, client, known = setup(tmp_path, 1)
     store = app.state.store
@@ -329,6 +364,7 @@ def test_acceptance_deviation_edits_preserve_trace_identity_and_completed_report
     task = create(client, [trace_id], start=True)
     job_id = store.run_rows(task['run_id'])[0]['job_id']
     assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':''}).status_code == 409
+    assert client.patch(endpoint, json={'outcome':'succeeded'}).status_code == 409
     store.update(job_id, status='completed', progress=100, result={**demo_report(), 'outcome_deviation':value})
     assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':''}).status_code == 200
     assert store.trace(trace_id)['data']['outcome_deviation'] == ''

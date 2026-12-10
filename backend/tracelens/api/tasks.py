@@ -17,6 +17,7 @@ from tracelens.evaluation.samples import load_official_samples
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.diagnosis.modes import DEFAULT_MODE, DiagnosisMode
 from tracelens.diagnosis.gdeclaw_input import trace_for_report
+from tracelens.storage.business_results import with_analysis_business
 
 
 class TaskCreate(Contract):
@@ -359,7 +360,7 @@ def attach_task_routes(app, store, settings, job_view):
         selected = body.trace_ids if body.trace_ids is not None else [r['id'] for r in rows]
         if not set(selected)<={r['id'] for r in rows}:
             raise HTTPException(422, '所选轨迹不属于当前分析记录')
-        statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed'}}
+        statuses = {'pending': {'pending'}, 'retry_failed': {'failed'}, 'diagnose': {'pending', 'failed', 'outdated'}}
         chosen = [r for r in rows if r['id'] in selected and r['diagnosis'] in statuses[body.action]]
         if not settings.enable_validation_data and any(r['kind'] == 'demo' for r in chosen):
             raise HTTPException(422, '历史合成轨迹仅供查看，请选择待诊断的轨迹')
@@ -415,7 +416,8 @@ def attach_task_routes(app, store, settings, job_view):
                 continue
             trace = store.trace(row['id'])
             if row['job_id']:
-                trace = trace_for_report(trace, store.job(row['job_id']).get('result'))
+                job = store.job(row['job_id'])
+                trace = trace_for_report(with_analysis_business(trace, job), job.get('result'))
             items.append({'trace':trace_with_source_summary(trace, include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
                           'attempts':[{'job':job_view(a['id']),'feedback_history':store.feedback_history(a['id'])} for a in store.item_attempts(run_id,row['id'])]})
         payload = {'schema_version':1,'task':require_task(task_id),'analysis':run,'trajectories':items}

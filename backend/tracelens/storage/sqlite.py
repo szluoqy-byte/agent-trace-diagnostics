@@ -9,6 +9,7 @@ from tracelens.trajectories.agent_identity import AgentOwnership
 from tracelens.diagnosis.review_policy import active_reviews
 from tracelens.trajectories.models import Trajectory
 from tracelens.storage.deletion import DeletionStore
+from tracelens.storage.business_results import outdated_business_sql
 from tracelens.model_runtime.connections import ModelConnections
 from tracelens.storage.task_improvements import TaskImprovementStore
 from tracelens.storage.tasks import TaskStore
@@ -30,6 +31,8 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS traces (
                 id TEXT PRIMARY KEY, hash TEXT UNIQUE, title TEXT, data TEXT, created_at TEXT);
+            CREATE TABLE IF NOT EXISTS trace_import_aliases (
+                hash TEXT PRIMARY KEY, trace_id TEXT NOT NULL REFERENCES traces(id) ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS gdeclaw_archives (
                 sha256 TEXT PRIMARY KEY, content BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS gdeclaw_trace_archives (
@@ -42,7 +45,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, trace_id TEXT REFERENCES traces(id), mode TEXT,
                 status TEXT, stage TEXT, progress INTEGER, attempts INTEGER DEFAULT 0,
-                error TEXT, result TEXT, created_at TEXT, updated_at TEXT);
+                error TEXT, result TEXT, created_at TEXT, updated_at TEXT, business_input TEXT);
             CREATE TABLE IF NOT EXISTS reviews (
                 id TEXT PRIMARY KEY, job_id TEXT REFERENCES jobs(id), data TEXT, created_at TEXT);
             CREATE TABLE IF NOT EXISTS standalone_job_configs (
@@ -53,11 +56,25 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             CREATE UNIQUE INDEX IF NOT EXISTS one_active_feedback ON feedback_runs(job_id)
                 WHERE status IN ('queued', 'running');
             """)
+        self.migrate_business_inputs()
         self.migrate_tasks()
         self.migrate_task_improvements()
         self.migrate_patterns()
         self.migrate_attribution()
         self.migrate_agent_identity()
+
+    def migrate_business_inputs(self):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row['name'] == 'business_input' for row in db.execute("PRAGMA table_info(jobs)")):
+                db.execute("ALTER TABLE jobs ADD COLUMN business_input TEXT")
+            db.execute("""UPDATE jobs AS j SET business_input=json_object(
+                    'outcome', COALESCE(json_extract(j.result,'$.task_outcome'), json_extract(t.data,'$.outcome')),
+                    'outcome_deviation', CASE WHEN j.status IN ('queued','running')
+                      THEN COALESCE(json_extract(t.data,'$.outcome_deviation'),'')
+                      ELSE COALESCE(json_extract(j.result,'$.outcome_deviation'),'') END,
+                    'business_revision', COALESCE(json_extract(t.data,'$.business_revision'),0))
+                FROM traces t WHERE t.id=j.trace_id AND j.business_input IS NULL""")
 
     def migrate_agent_identity(self):
         key = 'trajectory_agent_identity_v1'
@@ -113,7 +130,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         if not row:
             return None
         result = dict(row)
-        for key in ("data", "result"):
+        for key in ("data", "result", "business_input"):
             if key in result and result[key]:
                 result[key] = json.loads(result[key])
         return result
@@ -152,8 +169,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             if active:
                 return self.row(active)
             job_id = uuid.uuid4().hex
-            db.execute("INSERT INTO jobs VALUES (?, ?, ?, 'queued', '等待调度', 0, 0, NULL, NULL, ?, ?)",
-                       (job_id, trace_id, mode, now(), now()))
+            self._insert_job(db, job_id, trace_id, mode, now())
             if config is not None:
                 db.execute("INSERT INTO standalone_job_configs VALUES (?, ?)", (job_id, json.dumps(config)))
         return self.job(job_id)
@@ -165,6 +181,15 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def job(self, job_id):
         with self.connect() as db:
             return self.row(db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+
+    def job_business_outdated(self, job_id, db=None):
+        if db is None:
+            with self.connect() as connection:
+                return self.job_business_outdated(job_id, connection)
+        outdated = outdated_business_sql('j.business_input', 't.data')
+        row = db.execute(f"""SELECT {outdated} FROM jobs j JOIN traces t ON t.id=j.trace_id
+            WHERE j.id=?""", (job_id,)).fetchone()
+        return bool(row and row[0])
 
     def update(self, job_id, **fields):
         allowed = {"status", "stage", "progress", "error", "result", "attempts"}
@@ -199,6 +224,8 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             self.assert_job_writable(job_id, db)
+            if self.job_business_outdated(job_id, db):
+                raise ValueError('业务结果或偏差说明已更新，请重新分析后复核。')
             self._insert_review(db, job_id, data)
 
     @staticmethod

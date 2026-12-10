@@ -56,9 +56,9 @@ export function AgentDebugXDetails({report, jobId, onJump, section = 'all'}: {
   </div>
 }
 
-export default function DiagnosisComparison({report, onJump, onEngine, reviewWaived, review}: {
+export default function DiagnosisComparison({report, onJump, onEngine, reviewWaived, outdated, review}: {
   report: Report; onJump: (evidence: Evidence) => void; onEngine: (engine: EngineName) => void;
-  reviewWaived: boolean; review?: ReviewData
+  reviewWaived: boolean; outdated?:boolean; review?: ReviewData
 }) {
   const comparison = report.comparison
   const synthesis = report.synthesis
@@ -80,7 +80,7 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
       {review ? <span className={review.decision === 'rejected' ? 'status-tag' : 'status-tag green'}>
         {review.decision === 'rejected' ? '已驳回' : '已复核'}
       </span> : reviewWaived ? <span className="status-tag green">免复核</span>
-        : showStep && comparison ? <span className="status-tag">待人工复核</span> : null}
+        : showStep && comparison ? <span className="status-tag">{outdated ? '历史结论' : '待人工复核'}</span> : null}
     </div>
     {included && included.length >= 2 && synthesis?.status !== 'not_needed' ? <p className="muted">
       纳入综合评估 {included.length} 路{comparison?.state === 'incomplete' ? '，部分引擎未完成。' : ''}

@@ -9,6 +9,7 @@ from tracelens.model_runtime.execution import active_execution, run_settings
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import CURRENT, log_event, log_exception, log_scope
 from tracelens.trajectories.models import Trajectory
+from tracelens.storage.business_results import with_analysis_business
 from tracelens.workflows.improvements.task import generate_agent_suggestions
 
 class JobQueue:
@@ -100,7 +101,7 @@ class JobQueue:
             archive = (saved["data"].get("gdeclaw") or {}).get("archive")
             if archive and archive.get("indexed"):
                 saved = self.store.trace(job["trace_id"], with_archive=True)
-            trace = Trajectory.model_validate(saved["data"])
+            trace = Trajectory.model_validate(with_analysis_business(saved, job)["data"])
             if job["mode"] == "demo":
                 if not self.settings.enable_validation_data:
                     raise ValueError("该历史诊断不可执行")

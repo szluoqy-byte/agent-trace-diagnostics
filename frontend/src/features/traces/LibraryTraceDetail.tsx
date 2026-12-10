@@ -43,7 +43,8 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     <div className="ws-breadcrumb"><a href={back}>轨迹库</a><span>/</span><span>轨迹详情</span>
       {jobId ? <a href={current}>查看当前分析</a> : null}
     </div>
-    <TraceDiagnosisHeading trace={trace} status={(jobId ? selected?.status : latest?.status) ?? 'pending'}
+    <TraceDiagnosisHeading trace={trace}
+      status={!jobId && job?.business_outdated && latest?.status === 'completed' ? 'outdated' : (jobId ? selected?.status : latest?.status) ?? 'pending'}
       context={context} actions={<div className="ws-detail-nav">
         <a className="secondary" href={back}><ArrowLeft size={15}/>返回轨迹库</a>
         <DeleteRecord id={id} name={trace.data.title} kind="trace" blocked={traceDeletionBlock(task_count, running)}
@@ -57,21 +58,23 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
 
   return <><TraceDiagnosisDetail key={id + ':' + (jobId ?? 'current')} trace={trace} job={job} header={header} historyParams={listParams}
     activity={jobId ? null : latest} readOnly={pinned || showingPrevious && running}
-    actions={jobId ? null : needsOutcome ? <button type="button" className="primary small" disabled={busy}
+    actions={jobId ? null : needsOutcome ? <button type="button" className="primary small" disabled={busy || running}
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>补充业务结果
     </button> : <>
-    {trace.data.outcome === 'failed' ? <button type="button" className="secondary small" disabled={busy || running}
+    <button type="button" className="secondary small" disabled={busy || running}
+      title={running ? '分析结束后可修改业务结果' : undefined}
       onClick={() => setEditingOutcome(true)}>
-      <SquarePen size={14} aria-hidden="true"/>{trace.data.outcome_deviation ? '编辑偏差分析' : '补充偏差分析'}
-    </button> : null}
+      <SquarePen size={14} aria-hidden="true"/>编辑业务结果
+    </button>
     <button type="button" className="primary small" disabled={busy || running}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:trace.data.input_format ?? undefined, diagnosis:latest?.status}])}>
       <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '重新分析' : '启动分析'}
     </button></>}/>
     {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,
-      outcome_deviation:trace.data.outcome_deviation}]}
+      outcome_deviation:trace.data.outcome_deviation,business_revision:trace.data.business_revision ?? 0,
+      has_result:job?.status === 'completed'}]}
       onClose={() => setEditingOutcome(false)}/> : null}
   </>
 }

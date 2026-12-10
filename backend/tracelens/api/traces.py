@@ -43,6 +43,10 @@ class TraceOutcomeBatch(TraceOutcome):
     ids: list[str] = Field(min_length=1)
 
 
+class TraceOutcomeEdit(TraceOutcome):
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
 def attach_trace_routes(app, store, settings):
     @app.get("/api/traces")
     def traces():
@@ -84,7 +88,7 @@ def attach_trace_routes(app, store, settings):
     def trace_library(
         page: int = Query(1, ge=1), page_size: Literal['10', '20', '50'] = '10',
         search: str = Query('', max_length=200),
-        diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed'] = 'all',
+        diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed', 'outdated'] = 'all',
         business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
         input_format: Literal['all', 'messages', 'otel_genai', 'deepagent', 'gdeclaw'] = 'all',
         created_from: AwareDatetime | None = None,
@@ -106,9 +110,10 @@ def attach_trace_routes(app, store, settings):
         return history
 
     @app.patch('/api/trace-library/{trace_id}/outcome')
-    def fill_trace_outcome(trace_id: str, body: TraceOutcome):
+    def fill_trace_outcome(trace_id: str, body: TraceOutcomeEdit):
         try:
-            write_or_conflict(lambda: store.fill_trace_outcome(trace_id, body.outcome, body.outcome_deviation))
+            write_or_conflict(lambda: store.fill_trace_outcome(
+                trace_id, body.outcome, body.outcome_deviation, body.expected_revision))
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         return {'outcome':body.outcome}

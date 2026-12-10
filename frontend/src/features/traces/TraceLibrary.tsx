@@ -8,12 +8,13 @@ import LibraryTimeFilter from './LibraryTimeFilter'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
+import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
 import {Badge, formatLabel, useResource, useWorkspace} from '../../workspace'
 
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
-const statusFilters = [['','全部'], ['pending','待分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
+const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
 
 export default function TraceLibrary({params, selected, onSelect}: {
   params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[]) => void
@@ -23,7 +24,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const [searchInput, setSearchInput] = useState(search)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState('')
-  const [outcomeEdit,setOutcomeEdit] = useState<{targets:LibrarySelection[]; batch?:boolean}|null>(null)
+  const [outcomeEdit,setOutcomeEdit] = useState<{targets:OutcomeTarget[]; batch?:boolean}|null>(null)
   const importInput = useRef<HTMLInputElement>(null)
   useEffect(() => setSearchInput(search), [search])
 
@@ -161,7 +162,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
           <Play size={14}/>启动分析
         </button>
         <button type="button" className="secondary small" disabled={selectionBusy || !hasUnknownSelection}
-          onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>设置业务结果</button>
+          onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>批量补充业务结果</button>
         <button type="button" className="secondary small" disabled={selectionBusy || selected.length !== 1}
           title={selected.length === 1 ? undefined : '请选择一条轨迹'}
           onClick={() => go(playgroundLink(selected[0].id).slice(1))}>在 Playground 调试</button>
@@ -187,8 +188,9 @@ export default function TraceLibrary({params, selected, onSelect}: {
               {row.source ? <small className="library-source" title={sourceLabel(row.source)}>{sourceLabel(row.source)}</small> : null}</td>
             <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
-              {known ? null : <small><button type="button" className="text-button" disabled={busy}
-                onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small>}</td>
+              <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
+                title={isAnalyzing(row.diagnosis) ? '分析结束后可修改业务结果' : undefined}
+                onClick={() => setOutcomeEdit({targets:[row]})}>{known ? '编辑业务结果' : '补充业务结果'}</button></small></td>
             <td><Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge></td>
             <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
             <td>{row.task_count} 个</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>

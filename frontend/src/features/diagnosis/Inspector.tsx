@@ -113,7 +113,8 @@ export default function Inspector({job, report: combined, onJump, onReview, onRe
       <div className="section-title">
         <h2>{showAttribution?'关键失败归因':'诊断结果'}</h2>
         <span className={'status-tag ' + (review || showWaiver ? 'green' : '')}>
-          {review ? review.data.decision === 'rejected' ? '已驳回' : '已复核' : showWaiver ? '免复核' : dual && engine !== primary ? '引擎原始结论' : '待人工复核'}
+          {review ? review.data.decision === 'rejected' ? '已驳回' : '已复核' : showWaiver ? '免复核'
+            : job?.business_outdated ? '历史结论' : dual && engine !== primary ? '引擎原始结论' : '待人工复核'}
         </span>
       </div>
       {keyStepControl}
@@ -175,7 +176,7 @@ export default function Inspector({job, report: combined, onJump, onReview, onRe
           aria-labelledby={activeEngines.length ? `inspection-engine-tab-${engine}` : undefined}>
           {overview && combined ? <>
             <DiagnosisComparison report={combined} onJump={onJump} onEngine={selectEngine}
-              reviewWaived={reviewWaived} review={job?.reviews?.[0]?.data}/>
+              reviewWaived={reviewWaived} outdated={job?.business_outdated} review={job?.reviews?.[0]?.data}/>
             {reviewButton}
           </> : details}
         </div>

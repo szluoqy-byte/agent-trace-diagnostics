@@ -90,6 +90,7 @@ class Trajectory(Contract):
     task_description: str = ""
     outcome: Literal["failed", "succeeded", "unknown"] = "unknown"
     outcome_deviation: OutcomeDeviation = ""
+    business_revision: int = Field(default=0, ge=0, exclude=True)
     messages: list[Message] = Field(min_length=1, max_length=20000)
     context: str = ""
     source: str = ""

@@ -36,10 +36,10 @@ flowchart LR
 
 ## 2. 任务分流与分析输入
 
-1. **任务配置与分流。** 队列读取任务保存的模型连接、提示词语言和运行参数。业务失败时 Fast 运行 AgentDebugX-S，Standard 加入 CHIEF-S，Deep 再加入 TrajDebug-S。业务成功时运行 TRACE-S。 [队列](../../backend/tracelens/workflows/queue.py) · [执行快照](../../backend/tracelens/model_runtime/execution.py) · [引擎编排](../../backend/tracelens/diagnosis/orchestrator.py)
+1. **任务配置与分流。** 队列读取任务保存的模型连接、提示词语言和运行参数。每次请求在入队时固定业务结果与验收说明，以该快照决定分流。业务失败时 Fast 运行 AgentDebugX-S，Standard 加入 CHIEF-S，Deep 再加入 TrajDebug-S。业务成功时运行 TRACE-S。 [队列](../../backend/tracelens/workflows/queue.py) · [执行快照](../../backend/tracelens/model_runtime/execution.py) · [引擎编排](../../backend/tracelens/diagnosis/orchestrator.py)
 2. **新增 · GDEClaw ZIP 失败证据投影。** 在三个失败引擎启动前统一执行一次，无模型调用。按事件类别选字段，优先为异常附近、用户或系统消息附近及结尾步骤分配正文预算。重复证据只回指同一作用域内已完整纳入的正文，保留步骤编号、报文字段位置及缺失标记。报告保留本次诊断输入的快照。 [投影与回查](../../backend/tracelens/diagnosis/gdeclaw_input.py)
 3. **失败引擎公共输入。** 三路共用 `to_unified`，保留消息顺序与诊断标记，按 Agent 首次可见的步骤加入运行时输入。TrajDebug-S 直接使用统一消息格式，AgentDebugX-S 和 CHIEF-S 各自转成事件流或任务执行历史。 [统一输入](../../backend/tracelens/diagnosis/input.py)
-4. **新增 · 事后验收上下文。** 失败轨迹的 `outcome_deviation` 是用户补充的验收观察，最多 2,000 字符，与任务描述和运行时输入分别保存。轨迹内容去重忽略说明。三个失败引擎在诊断提示词里使用所选语言的独立段落，说明用于确定待解释的偏差，步骤与原文引用仍按执行记录核验。报告保存这一版说明，修改后按新说明区分引擎缓存。留空时保留原请求、缓存键和诊断路径。此步骤复用已有模型请求。 [公共上下文](../../backend/tracelens/diagnosis/acceptance.py) · [报告编排](../../backend/tracelens/diagnosis/orchestrator.py)
+4. **新增 · 事后验收上下文。** 失败轨迹的 `outcome_deviation` 是用户补充的验收观察，最多 2,000 字符，与任务描述和运行时输入分别保存。轨迹内容去重忽略说明。三个失败引擎在诊断提示词里使用所选语言的独立段落，说明用于确定待解释的偏差，步骤与原文引用仍按执行记录核验。报告与复核引用分析请求中的业务结果和说明。修改后按新说明区分引擎缓存。留空时保留原请求、缓存键和诊断路径。此步骤复用已有模型请求。 [公共上下文](../../backend/tracelens/diagnosis/acceptance.py) · [报告编排](../../backend/tracelens/diagnosis/orchestrator.py)
 5. **过程评估输入。** TRACE-S 从调用视图生成工具证据库，对 GDEClaw ZIP 先按索引选取候选，再展开所需正文。它在自己的评估流程中处理最终交付、覆盖和异常恢复。 [TRACE-S 引擎流程](trace-s.md#原始阶段与服务侧改动)
 
 ## 3. 引擎运行

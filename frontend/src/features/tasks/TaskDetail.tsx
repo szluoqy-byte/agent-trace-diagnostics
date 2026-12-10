@@ -19,7 +19,7 @@ const selections=new Map<string,{filter:string;ids:string[]}>()
 
 export function TaskStats({counts}: {counts:Counts}) {
   const c=(key:string)=>counts[key]??0
-  return <div className="ws-stats"><div><span>任务轨迹</span><strong>{c('total')}<small>条</small></strong><p>业务失败 {c('business_failed')} · 业务成功 {c('business_succeeded')}</p></div><div><span>诊断已完成</span><strong>{c('completed')}<small>/ {c('total')}</small></strong><p>待分析 {c('pending')} · 排队 / 运行 {c('queued')+c('running')}</p></div><div><span>分析失败</span><strong className={c('failed')?'ws-error':''}>{c('failed')}<small>条</small></strong><p>可只重试失败项</p></div><div><span>待人工复核</span><strong>{c('review_pending')}<small>条</small></strong><p>已复核 {c('reviewed')} 条 · 免复核 {c('review_waived')} 条</p></div></div>
+  return <div className="ws-stats"><div><span>任务轨迹</span><strong>{c('total')}<small>条</small></strong><p>业务失败 {c('business_failed')} · 业务成功 {c('business_succeeded')}</p></div><div><span>诊断已完成</span><strong>{c('completed')}<small>/ {c('total')}</small></strong><p>待分析 {c('pending')}{c('outdated') ? ` · 待重新分析 ${c('outdated')}` : ''} · 排队 / 运行 {c('queued')+c('running')}</p></div><div><span>分析失败</span><strong className={c('failed')?'ws-error':''}>{c('failed')}<small>条</small></strong><p>可只重试失败项</p></div><div><span>待人工复核</span><strong>{c('review_pending')}<small>条</small></strong><p>已复核 {c('reviewed')} 条 · 免复核 {c('review_waived')} 条</p></div></div>
 }
 
 export default function TaskDetail({id,params}:{id:string;params:URLSearchParams}) {

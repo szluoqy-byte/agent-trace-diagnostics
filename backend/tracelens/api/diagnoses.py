@@ -14,6 +14,7 @@ from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
 from tracelens.diagnosis.reporting import markdown_report
 from tracelens.trajectories.sources import trace_with_source_summary
+from tracelens.storage.business_results import with_analysis_business
 from tracelens.observability import log_event
 
 from .records import require_job, require_trace, write_or_conflict
@@ -42,11 +43,11 @@ def job_detail(store, job_id: str):
     reviews = store.reviews(job_id)
     result = current.get('result')
     if result and result.get('comparison'):
-        trace = require_trace(store, current['trace_id'])['data']
+        trace = with_analysis_business(require_trace(store, current['trace_id']), current)['data']
         result = project_synthesis(result, step_count=len(trace['messages']), outcome=trace['outcome'])
     return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': job_review_status(current, reviews),
             'feedback': store.completed_feedback(job_id),
-            'read_only': read_only}
+            'read_only': read_only, 'business_outdated': store.job_business_outdated(job_id)}
 
 
 def attach_diagnosis_routes(app, store, settings):
@@ -55,7 +56,7 @@ def attach_diagnosis_routes(app, store, settings):
         rows = []
         for job in store.jobs():
             feedback = store.completed_feedback(job['id'])
-            rows.append({**{k: v for k, v in job.items() if k != 'result'},
+            rows.append({**{k: v for k, v in job.items() if k not in {'result', 'business_input'}},
                          'engine_version': (job.get('result') or {}).get('engine_version'),
                          'feedback': {k: v for k, v in feedback.items() if k != 'result'} if feedback else None})
         return rows
@@ -158,13 +159,15 @@ def attach_diagnosis_routes(app, store, settings):
     def review(job_id: str, body: Review):
         job = require_job(store, job_id)
         write_or_conflict(lambda:store.assert_job_writable(job_id))
+        if store.job_business_outdated(job_id):
+            raise HTTPException(409, '业务结果或偏差说明已更新，请重新分析后复核。')
         if job["status"] != "completed":
             raise HTTPException(409, "请等待诊断完成后复核")
         if (job["result"] or {}).get("analysis_kind") == PROCESS_QUALITY:
             raise HTTPException(409, "过程质量评估不适用关键失败步骤复核")
         if body.decision == "rejected" and body.critical_step is not None:
             raise HTTPException(422, "驳回结论时关键步骤应留空")
-        trace = require_trace(store, job["trace_id"])["data"]
+        trace = with_analysis_business(require_trace(store, job["trace_id"]), job)["data"]
         original, algorithm = review_target(job["result"], step_count=len(trace["messages"]), outcome=trace["outcome"])
         if not valid_review_step(body.critical_step, trace["messages"], algorithm):
             raise HTTPException(422, "关键步骤必须是轨迹中的可诊断消息")
@@ -206,7 +209,7 @@ def attach_diagnosis_routes(app, store, settings):
         job = require_job(store, job_id)
         if job["status"] != "completed":
             raise HTTPException(409, "请等待诊断完成后导出")
-        trace = require_trace(store, job["trace_id"])
+        trace = with_analysis_business(require_trace(store, job["trace_id"]), job)
         trace = trace_for_report(trace, job["result"])
         review_history = store.reviews(job_id, include_history=True)
         reviews = active_reviews(review_history)
