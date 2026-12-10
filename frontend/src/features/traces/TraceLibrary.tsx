@@ -188,9 +188,9 @@ export default function TraceLibrary({params, selected, onSelect}: {
               {row.source ? <small className="library-source" title={sourceLabel(row.source)}>{sourceLabel(row.source)}</small> : null}</td>
             <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
-              <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
+              {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
                 title={isAnalyzing(row.diagnosis) ? '分析结束后可修改业务结果' : undefined}
-                onClick={() => setOutcomeEdit({targets:[row]})}>{known ? '编辑业务结果' : '补充业务结果'}</button></small></td>
+                onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small> : null}</td>
             <td><Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge></td>
             <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
             <td>{row.task_count} 个</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>

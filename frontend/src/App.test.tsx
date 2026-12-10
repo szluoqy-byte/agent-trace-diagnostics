@@ -22,7 +22,8 @@ vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('
   if(path==='/tasks/one')return fixtures.task
   if (url.pathname === '/trace-library') {
     const status = url.searchParams.get('diagnosis')
-    const rows = fixtures.traces.filter(row => !status || row.diagnosis === status)
+    const rows = fixtures.traces.filter(row => !status || row.diagnosis === status).map(row =>
+      row.id === 'second' ? {...row, outcome:'succeeded'} : row.id === 'trace4' ? {...row, outcome:'unknown'} : row)
     return {items:rows.slice(0,10), total:rows.length, page:1, pages:Math.max(1, Math.ceil(rows.length / 10)), page_size:10}
   }
   if(parts[4]==='traces'&&parts[5]){const id=parts[5],index=fixtures.traces.findIndex(t=>t.id===id);return {trace:fixtures.data[id],job:null,read_only:false,attempts:[],navigation:{index,total:12,previous_id:fixtures.traces[index-1]?.id??null,next_id:fixtures.traces[index+1]?.id??null}}}
@@ -41,6 +42,11 @@ it('opens the library by default and launches analysis for selected pending trac
   render(<App/>)
   await screen.findByRole('heading', {name:'轨迹库'})
   expect(screen.getByRole('link', {name:'轨迹库'}).getAttribute('aria-current')).toBe('page')
+  expect(within(await screen.findByRole('row',{name:/轨迹 first/})).getByText('业务失败')).toBeTruthy()
+  expect(within(screen.getByRole('row',{name:/轨迹 second/})).getByText('业务成功')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'编辑业务结果'})).toBeNull()
+  const unknownRow = within(screen.getByRole('row',{name:/轨迹 trace4.*结果未知/}))
+  expect(unknownRow.getByRole('button',{name:'补充业务结果'})).toBeTruthy()
   const period = screen.getByRole('combobox',{name:'入库时间'}) as HTMLSelectElement
   expect(period.value).toBe('last7')
   expect(vi.mocked(api).mock.calls.some(([path])=>path.startsWith('/trace-library?created_from=') && path.includes('created_before='))).toBe(true)
