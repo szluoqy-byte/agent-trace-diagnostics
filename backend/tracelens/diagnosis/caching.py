@@ -49,8 +49,8 @@ def cacheable(report, engine, trace):
         return False
     if engine == "trace":
         quality = report.get("process_quality")
-        return (isinstance(quality, dict) and isinstance(quality.get("efficiency"), dict)
-                and isinstance(quality.get("recovery"), dict))
+        return isinstance(quality, dict) and all(isinstance(result := quality.get(dimension), dict)
+                    and not result.get("model_unassessed") for dimension in ("efficiency", "recovery"))
     attribution = report.get("attribution") or {}
     if not isinstance(attribution, dict):
         return False

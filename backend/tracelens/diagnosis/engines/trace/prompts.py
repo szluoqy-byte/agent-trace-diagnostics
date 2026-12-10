@@ -14,7 +14,8 @@ PROMPTS = {
         "考虑按错误特征进行重试、修正参数和切换方案。业务成功本身不代表恢复合理。"
         "选择 appropriate、needs_improvement 或 insufficient。前两种至少引用一个后续证据。"
         "证据不足时使用 insufficient，避免根据未采集动作推断。"
-        "related_ids 仅使用输入中给出的 ID。解释和建议用中文，保留 JSON 字段、枚举及工具原名。"
+        "related_ids 仅使用输入中给出的 ID，最多 8 个，去重且不重复引用被评估对象。"
+        "解释和建议用中文，分别用一句话，保留 JSON 字段、枚举及工具原名。恢复合理或证据不足时可省略建议。"
     ),
     "en": (
         "Use TRACE-S to assess a successful Agent run. Assess execution efficiency and recovery only. "
@@ -27,7 +28,9 @@ PROMPTS = {
         "Consider justified retries, corrected inputs and fallbacks. Final success alone does not establish good recovery. "
         "Use appropriate, needs_improvement or insufficient. The first two require at least one subsequent reference. "
         "Use insufficient when observed evidence cannot support a verdict. "
-        "Use only supplied IDs in related_ids. Write explanations and suggestions in English. Preserve keys, enums and tool names."
+        "Use at most eight distinct supplied IDs in related_ids, excluding the subject ID. "
+        "Write reasons and suggestions in English, one sentence each. Preserve keys, enums and tool names. "
+        "The suggestion may be omitted for appropriate or insufficient recovery."
     ),
 }
 
@@ -43,8 +46,8 @@ def system_prompt(language, *, repair=False):
         "en": "Return one JSON object. Use an empty list when there are no entries. The example IDs are placeholders only.",
     }
     retry_rule = {
-        "zh": "上一次输出未通过校验。逐项核对字段、引用范围、去重要求和异常覆盖。",
-        "en": "The previous response failed validation. Recheck fields, evidence scope, duplicates and error coverage.",
+        "zh": "上一次输出未通过校验。当前输入只列出仍待评估的对象。重新核对这些候选的字段、引用范围、去重和异常覆盖。",
+        "en": "The previous response failed validation. This input contains only pending subjects. Recheck their fields, evidence scope, duplicates and error coverage.",
     }
     return "\n".join(filter(None, (PROMPTS[language], format_rule[language],
                                   retry_rule[language] if repair else "", json.dumps(OUTPUT))))

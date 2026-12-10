@@ -52,7 +52,7 @@ flowchart LR
 | --- | --- | --- |
 | TrajDebug-S | 复用上游各阶段的模型响应缓存。 | 使用新的阶段缓存命名空间。 |
 | AgentDebugX-S、CHIEF-S | 工作台按输入、模型配置和版本隔离结果缓存。只有具备可定位关键步骤及该步原文证据的结果可复用。 | 跳过引擎结果缓存。 |
-| TRACE-S | 使用同一结果缓存机制，并区分 GDEClaw 工具证据版本。可复用有模型调用且含两个维度报告的结果。 | 跳过引擎结果缓存。 |
+| TRACE-S | 使用同一结果缓存机制，并区分 GDEClaw 工具证据版本。模型完成计划内评估且生成两个维度报告后可复用。 | 跳过引擎结果缓存。 |
 
 缓存对应引擎响应或结果，正式报告按任务保存。 [TrajDebug 运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共结果缓存](../../backend/tracelens/diagnosis/caching.py)
 

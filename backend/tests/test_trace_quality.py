@@ -6,6 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
+from tracelens.diagnosis.caching import cacheable
+from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_EVIDENCE_BYTES, MAX_SUBJECTS
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.orchestrator import diagnose_trace
@@ -83,13 +85,13 @@ def test_otel_does_not_reuse_previous_answer_after_new_user_message():
     assert stats["delivery"]["evidence"]["span_id"] == model["spanId"]
 
 
-def long_deepagent_trace(*, errors, include_delivery=True):
+def long_deepagent_trace(*, errors, include_delivery=True, tool_count=52):
     raw = json.loads(deepagent_pass())
     agent, model, example, *_ = raw["result"]["spans"]
-    agent["end_time"] = 3000000
+    agent["end_time"] = 1200000 + tool_count * 10000
     agent["span_output"] = "商品 A 库存为 6" if include_delivery else None
     raw["result"]["spans"] = [agent, model]
-    for number in range(1, 53):
+    for number in range(1, tool_count + 1):
         start = 1100000 + number * 10000
         raw["result"]["spans"].append({
             **example, "span_id": f"tool{number}", "start_time": start, "end_time": start + 3000,
@@ -157,10 +159,11 @@ async def test_file_delivery_makes_19_complete_calls_eligible(tmp_path, provider
     efficiency = after["process_quality"]["efficiency"]
     assert efficiency["status"] == "partial" and efficiency["assessed_calls"] == 19 and efficiency["tool_calls"] == 52
     assert efficiency["delivery"]["reason"] == "agent_output" and efficiency["delivery"]["evidence"]["call_number"] == 1
-    [request] = calls
-    text = request["request"]["messages"][-1]["content"]
-    captured = json.loads(text)["final_delivery"]["text"]
-    assert "report.csv" in captured and "Preparing" not in captured and "old-input" not in captured and "SECRET" not in text
+    assert len(calls) == 4
+    for request in calls:
+        text = request["request"]["messages"][-1]["content"]
+        captured = json.loads(text)["final_delivery"]["text"]
+        assert "report.csv" in captured and "Preparing" not in captured and "old-input" not in captured and "SECRET" not in text
 
 
 async def test_excluded_errors_keep_individual_source_links_and_stay_out_of_assessed_count(tmp_path, monkeypatch):
@@ -168,11 +171,11 @@ async def test_excluded_errors_keep_individual_source_links_and_stay_out_of_asse
     from tracelens.diagnosis.reporting import quality_markdown
 
     async def assess(evidence, references, *_):
-        return [], {
+        return Assessment(assessed_calls=set(evidence["efficiency_candidates"]), recovery={
             key: {"verdict": "appropriate", "reason": "Retried successfully", "suggestion": "",
                   "evidence": [references[key], references["delivery"]]}
             for key in evidence["recovery_candidates"]
-        }
+        })
 
     async def progress(*_):
         pass
@@ -187,6 +190,68 @@ async def test_excluded_errors_keep_individual_source_links_and_stay_out_of_asse
     assert [item["evidence"][0]["span_id"] for item in excluded] == ["tool33", "tool34", "tool35"]
     markdown = quality_markdown({"title": trace.title}, report)
     assert "未纳入评估 3 次" in markdown and "tool35" in markdown
+
+
+async def test_long_trace_repairs_only_bad_subjects_and_reports_verified_results(tmp_path, provider, monkeypatch):
+    from tracelens.diagnosis.engines.trace import assessment
+
+    url, calls, state = provider
+    trace = long_deepagent_trace(errors=set(range(1, 25)), tool_count=1019)
+    for span in trace.deepagent.spans[2:]:
+        span["span_input"] = {"sku": "A", "context": "a" * 444}
+        span["span_output"] = {"error" if "error" in span["span_output"] else "stock": "b" * 834}
+    evidence, _, _ = build_evidence(trace)
+    assert len(trace.messages) == 1021 and len(json.dumps(evidence).encode()) > 48000
+    events = []
+    monkeypatch.setattr(assessment, "log_event", lambda event, **fields: events.append((event, fields)))
+
+    def reply(system, user):
+        batch = json.loads(user)
+        recovery = batch["recovery_candidates"]
+        assert len(batch["efficiency_candidates"]) + len(recovery) <= MAX_SUBJECTS
+        assert len(user.encode()) <= MAX_EVIDENCE_BYTES
+        assert not (batch["efficiency_candidates"] and recovery)
+        assessments = [{"failure_id": key, "related_ids": refs[:1], "verdict": "appropriate", "reason": "重试成功"}
+                       for key, refs in recovery.items() if key != "T1"]
+        for item in assessments:
+            if item["failure_id"] == "T2" and "上一次输出" not in system:
+                item["related_ids"] = ["T1019"]
+        return {"efficiency": [], "recovery": assessments}
+
+    async def progress(*_):
+        pass
+
+    state["extra_request_reply"] = reply
+    report = await assess_process_quality(trace, Settings(data_dir=tmp_path, base_url=url, model="fixture",
+                                                          prompt_language="zh"), progress)
+    requests = [call["request"]["messages"] for call in calls]
+    repairs = [json.loads(user["content"]) for system, user in requests if "上一次输出" in system["content"]]
+    assert len(repairs) == 1 and set(repairs[0]["recovery_candidates"]) == {"T1", "T2"}
+    assert {fields["error_code"] for event, fields in events if event == "model.response_rejected"} == {
+        "invalid_evidence", "missing_recovery",
+    }
+    recovery = report["process_quality"]["recovery"]
+    assert (recovery["status"], recovery["assessed_errors"], recovery["score"], recovery["model_unassessed"]) == ("partial", 23, None, 1)
+    unassessed, = [row for row in recovery["assessments"] if row["verdict"] == "not_assessed"]
+    assert unassessed["evidence"][0]["span_id"] == "tool1"
+    assert report["process_quality"]["efficiency"]["assessed_calls"] == 32
+    assert report["usage"]["requests"] == len(calls) and not cacheable(report, "trace", trace)
+
+
+async def test_malformed_output_after_retry_preserves_no_unsupported_result(tmp_path, provider):
+    from tracelens.model_runtime.errors import ModelError
+
+    url, calls, state = provider
+    state["extra_reply"] = lambda _: '{"efficiency": ['
+    trace, = parse_upload(deepagent_pass(), "pass.json", workbench=True)
+
+    async def progress(*_):
+        pass
+
+    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture")
+    with pytest.raises(ModelError, match="证据引用") as failed:
+        await assess_process_quality(trace, settings, progress)
+    assert failed.value.usage["requests"] == len(calls) == 2
 
 
 async def test_otel_pass_reports_no_recorded_exception_without_scoring_recovery(tmp_path, provider):
@@ -234,8 +299,11 @@ def test_mixed_task_runs_trace_only_for_pass_and_exports_grounded_result(tmp_pat
         assert evidence["recovery_candidates"]["T3"] == ["T5", "delivery"]
         assert "DO_NOT_SEND" not in user
         response_attempts.append(system)
+        if len(response_attempts) == 2:
+            assert not evidence["efficiency_candidates"]
         return {
-            "efficiency": [{"invocation_id": "T2", "related_ids": ["T1"], "reason": "Repeated lookup", "suggestion": "Reuse the result"}],
+            "efficiency": ([{"invocation_id": "T2", "related_ids": ["T1"], "reason": "Repeated lookup",
+                             "suggestion": "Reuse the result"}] if "T2" in evidence["efficiency_candidates"] else []),
             "recovery": [{"failure_id": "T3", "related_ids": ["T4" if len(response_attempts) == 1 else "T5"],
                           "verdict": "appropriate", "reason": "Retried the timed out request", "suggestion": ""}],
         }
@@ -274,7 +342,7 @@ def test_mixed_task_runs_trace_only_for_pass_and_exports_grounded_result(tmp_pat
         job = client.get(job_path).json()
         assert job["review_status"] == "not_applicable" and job["feedback"] is None
         report = job["result"]
-        assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v1"
+        assert report["provenance"]["prompt_profile"] == f"trace-s-{language}-v2"
         assert "attribution" not in report
         assert report["usage"] == {"requests": 2, "prompt_tokens": 20, "completion_tokens": 10}
         quality = report["process_quality"]

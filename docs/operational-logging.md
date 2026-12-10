@@ -34,6 +34,8 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 CHIEF-S 阶段编号依次对应任务分解、子任务因果关系、Agent 与步骤数据流、Agent 因果关系、候选失败步骤和关键失败归因。看到 HTTP 413 时，可结合 `stage`、`request_bytes`、`response_type` 和 `provider_request_id` 定位网关或模型服务的拒绝记录。
 
+TRACE-S 用 `stage=trace_batch_<序号>` 关联同批请求和纠正请求。`engine.assessment_batch` 记录证据 JSON 字节数、待评估对象数及纠正次数。`model.response_rejected` 区分 `invalid_json`、`schema_error`、`unknown_subject`、`duplicate_subject`、`invalid_evidence` 和 `missing_recovery`，并提供本次校验的期望数、已确认数和异常计数。完整 HTTP 请求体大小在 `model.request.started` 查看。
+
 ## 查询示例
 
 从仓库根目录、使用服务对应的环境配置运行。查询器会扫描当前文件和已保留的归档，多个条件取交集，也可以通过 `--log-dir` 指定其他目录。

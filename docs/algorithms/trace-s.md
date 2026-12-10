@@ -18,10 +18,11 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 | 新增步骤 | 处理方式 | 模型调用 |
 | --- | --- | --- |
 | 评估前的最终交付识别 | GDEClaw 优先从根 Agent 的 `trace.completed.data.messages` 回查本轮 assistant 消息，也可使用完成事件的显式 `output` 或 `structured_output`。DeepAgent 和 OTel 优先使用根 Agent 的显式输出。回退到模型或 assistant 输出时，核对当前轮次和后续工具活动。 [交付识别](../../backend/tracelens/diagnosis/engines/trace/delivery.py) | 无。 |
-| 模型结果的格式与引用校验 | 校验 JSON 结构、候选范围及引用关系。空内容、截断或校验失败时，使用同一份证据加纠正提示。 [模型评审与校验](../../backend/tracelens/diagnosis/engines/trace/runner.py) | 必要时发一次纠正请求。 |
-| 评估后的覆盖与证据投影 | 报告区分已评估、证据不足和未纳入的异常。缺少交付或完整工具报文时仍返回覆盖信息。发现可跳回原始调用。 [报告输出](../../backend/tracelens/diagnosis/engines/trace/runner.py) | 无。 |
+| 评估前的证据分批 | 证据 JSON 超过 16 KiB 或评估对象超过 6 个时，将异常恢复和执行效率分别分批。每批最多 6 个对象，继续按字节数分拆，直到单对象批次。恢复优先保留同工具后续动作、其他后续动作及有时序关系的交付，每个异常最多 4 条候选引用。效率批次携带目标、交付和预算内的前序同工具调用。原始轨迹选样仍最多 32 条工具调用。 [分批实现](../../backend/tracelens/diagnosis/engines/trace/assessment.py) | 单批评估一次。 |
+| 模型结果的格式与引用校验 | 分别记录 JSON 解析、结构、候选、引用和恢复覆盖问题。有效条目直接保留，只针对尚未核验的对象补评。整批响应为空、截断或无法解析时，重发该批。 [逐项核验](../../backend/tracelens/diagnosis/engines/trace/assessment.py) | 每批最多追加一次格式纠正请求。 |
+| 评估后的覆盖与证据投影 | 报告区分已评估、证据不足、选样未纳入和模型未返回有效结论。覆盖不足时不计算总体分数。所有已请求的对象都无有效结果时，作业失败以支持重试。有有效结果时保留证据链接和使用量。 [报告输出](../../backend/tracelens/diagnosis/engines/trace/runner.py) | 无。 |
 
 ## 运行、结果与验证
 
-- 至少有一个维度存在合格候选时，用同一次中英文 JSON 评审处理可评估维度。过程报告保存覆盖情况、交付来源、建议和模型消耗。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)
-- 回归覆盖长轨迹异常取样、恢复状态、交付归属、工具之后仍继续执行、归档引用和证据覆盖，验证范围为功能行为。 [过程评估回归](../../backend/tests/test_trace_quality.py) · [GDEClaw ZIP 回归](../../backend/tests/test_gdeclaw_archive.py)
+- `trace-s-v4` 使用中英文 v2 提示词。小批证据可一次评估两个维度。模型每次生成的输出上限仍取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)
+- 回归覆盖 1021 步合成长轨迹的分批预算、只补漏项和错引、保留已验证结果与部分报告不缓存，也覆盖短轨迹、交付归属、归档引用和证据覆盖。 [过程评估回归](../../backend/tests/test_trace_quality.py) · [GDEClaw ZIP 回归](../../backend/tests/test_gdeclaw_archive.py)

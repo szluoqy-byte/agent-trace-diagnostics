@@ -32,7 +32,7 @@ NUMBERS = {
     "worker_pid", "worker_slot", "exit_code", "attempt", "retry_index", "active_jobs",
     "input_tokens", "output_tokens", "total_tokens", "reasoning_tokens", "cached_input_tokens",
     "request_count", "step_count", "file_count", "trace_count", "invalid_file_count",
-    "engine_count", "completed_count", "failed_count", "cached_count", "recovered_jobs",
+    "engine_count", "completed_count", "failed_count", "expected_count", "invalid_count", "cached_count", "recovered_jobs",
     "recovered_feedback", "recovered_improvements", "workers",
 }
 IDENTIFIERS = {name for name in LABELS if name.endswith("_id")} - {"provider_request_id"}

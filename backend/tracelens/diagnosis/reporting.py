@@ -174,10 +174,14 @@ def quality_markdown(trace, report):
                 "insufficient": "证据不足", "not_applicable": "未记录工具异常"}
     verdicts = {"appropriate": "恢复合理", "needs_improvement": "可改进",
                 "insufficient": "证据不足", "not_assessed": "未纳入评估"}
+    efficiency_label = ("模型评估未完成" if efficiency.get("model_unassessed") and not efficiency["assessed_calls"]
+                        else statuses[efficiency["status"]])
     lines = [f"# 天罗智能轨迹诊断 · {trace['title']}", "",
              "业务结果：成功", f"过程质量评估：{report['algorithm']}", f"评估模型：{report['model']}", "",
-             "## 执行效率", "", f"{statuses[efficiency['status']]} · "
+             "## 执行效率", "", f"{efficiency_label} · "
              f"已评估 {efficiency['assessed_calls']} / {efficiency['tool_calls']} 次已采集工具调用"]
+    if count := efficiency.get("model_unassessed"):
+        lines.append(f"{count} 次调用未获得可核验的模型评估。")
     if efficiency["score"] is not None:
         lines.append(f"已采集工具调用效率：{efficiency['score']:.0%}")
     if delivery_detail := efficiency.get("delivery"):
@@ -203,6 +207,8 @@ def quality_markdown(trace, report):
         lines.append("本次评估范围内未发现明确可避免的调用。")
     lines.extend(quality_evidence_lines(efficiency["findings"], verdicts))
     label = "仅评估部分异常" if recovery["status"] == "partial" else statuses[recovery["status"]]
+    if recovery.get("model_unassessed") and not recovery["assessed_errors"]:
+        label = "模型评估未完成"
     lines.extend(["", "## 异常恢复", "", f"{label} · "
                   f"已评估 {recovery['assessed_errors']} / {recovery['error_calls']} 次已记录工具异常"])
     if recovery["error_calls"]:

@@ -122,11 +122,13 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
       {efficiency && recovery ? <>
         <section aria-label="执行效率">
           <div className="section-title"><h3>执行效率</h3>
-            <span className={'status-tag' + (efficiency.status === 'completed' ? ' green' : '')}>{statuses[efficiency.status]}</span></div>
+            <span className={'status-tag' + (efficiency.status === 'completed' ? ' green' : '')}>
+              {efficiency.model_unassessed && !efficiency.assessed_calls ? '模型评估未完成' : statuses[efficiency.status]}</span></div>
           <p className="muted">已评估 {efficiency.assessed_calls} / {efficiency.tool_calls} 次已采集工具调用
             {efficiency.score != null ? ` · 调用效率 ${Math.round(efficiency.score * 100)}%` : ''}</p>
           <DeliveryEvidence efficiency={efficiency} onJump={onJump}/>
           <EfficiencyEvidence efficiency={efficiency}/>
+          {efficiency.model_unassessed ? <p className="muted">{efficiency.model_unassessed} 次调用未获得可核验的模型评估。</p> : null}
           {efficiency.findings.map(item => <Finding key={item.evidence[0].span_id} item={item} onJump={onJump}/>)}
           {!efficiency.findings.length && (efficiency.status === 'completed' || efficiency.status === 'partial')
             ? <p>本次评估范围内未发现明确可避免的调用。</p> : null}
@@ -134,7 +136,8 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
         <section aria-label="异常恢复">
           <div className="section-title"><h3>异常恢复</h3>
             <span className={'status-tag' + (recovery.status === 'completed' ? ' green' : '')}>
-              {recovery.status === 'partial' ? '仅评估部分异常' : statuses[recovery.status]}</span></div>
+              {recovery.model_unassessed && !recovery.assessed_errors ? '模型评估未完成' :
+                recovery.status === 'partial' ? '仅评估部分异常' : statuses[recovery.status]}</span></div>
           <p className="muted">已评估 {recovery.assessed_errors} / {recovery.error_calls} 次已记录工具异常
             {recovery.score != null ? ` · 恢复合理率 ${Math.round(recovery.score * 100)}%` : ''}</p>
           <RecoveryResults key={job.id} recovery={recovery} onJump={onJump}/>

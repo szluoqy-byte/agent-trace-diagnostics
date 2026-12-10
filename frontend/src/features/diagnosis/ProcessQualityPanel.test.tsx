@@ -52,6 +52,20 @@ it('identifies missing assessments in an older result', () => {
   expect(screen.getByText('历史报告未保存证据缺口明细。重新评估后可查看缺失项目。')).toBeTruthy()
 })
 
+it('distinguishes a model assessment gap from missing trace evidence', () => {
+  const quality:ProcessQuality = {efficiency:{...efficiency, coverage:undefined, model_unassessed:5},
+    recovery:{status:'partial', error_calls:2, assessed_errors:1, score:null, model_unassessed:1,
+      assessments:[recoveryItem(1,'appropriate','可核对的重试'),
+        recoveryItem(2,'not_assessed','模型未返回可核验的评估结论。')]}}
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  const efficiencyRegion = within(screen.getByRole('region',{name:'执行效率'}))
+  expect(efficiencyRegion.getByText('模型评估未完成')).toBeTruthy()
+  expect(efficiencyRegion.getByText('5 次调用未获得可核验的模型评估。')).toBeTruthy()
+  const recoveryRegion = within(screen.getByRole('region',{name:'异常恢复'}))
+  expect(recoveryRegion.getByText('模型未返回可核验的评估结论。')).toBeTruthy()
+  expect(recoveryRegion.getByText('恢复合理 · 1 次')).toBeTruthy()
+})
+
 it.each([
   ['completion_reference', 'available', '已识别', '查看交付来源'],
   ['external_reference', 'missing', '待补充', '查看相关调用'],
