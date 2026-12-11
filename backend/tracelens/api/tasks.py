@@ -8,7 +8,7 @@ from tracelens.contracts import Contract
 from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
-from tracelens.trajectories.ingest import WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
+from tracelens.trajectories.ingest import GDECLAW_ZIP_REQUIRED, WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.observability import log_event
@@ -260,6 +260,8 @@ def attach_task_routes(app, store, settings, job_view):
                     if trajectory_format(value) == 'messages' and not (settings.enable_validation_data and file['id'] == 'official'):
                         raise HTTPException(422, WORKBENCH_FORMAT_ERROR)
                     t = Trajectory.model_validate(value)
+                    if t.gdeclaw and not t.gdeclaw.archive:
+                        raise HTTPException(422, GDECLAW_ZIP_REQUIRED)
                     if t.outcome=='unknown' and body.unknown_outcome:
                         t.outcome = body.unknown_outcome
                         t.outcome_deviation = body.unknown_outcome_deviation

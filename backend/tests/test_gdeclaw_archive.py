@@ -17,6 +17,7 @@ from tracelens.diagnosis.evidence import locate_quote
 from tracelens.diagnosis.gdeclaw_input import project_failure_trace
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
+from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import archived_event_packet
 from tracelens.trajectories.ingest import parse_upload
@@ -370,7 +371,7 @@ def test_tool_projection_reuses_identical_payloads_only_within_the_same_call():
             event("tool.queued", 1, tool), event("tool.started", 2, tool),
             event("tool.completed", 3, {**tool, "response": {"order": "confirmed"}, "state": "completed"}),
             event("tool.started", 4, tool)]
-    trace, = parse_upload(b"\n".join(map(encode, rows)), "tool.jsonl", workbench=True)
+    trace, = convert_gdeclaw(rows, "tool.jsonl")
     projected, _ = project_failure_trace(trace)
     assert '{"id":42}' in projected.messages[1].content
     assert all("Repeated captured input from step #1" in projected.messages[step].content for step in (2, 3))
@@ -572,12 +573,14 @@ def test_playground_uses_the_captured_messages_before_and_after_compaction(tmp_p
         }, call="after"),
         event("model.call.completed", 6, {"response": {"role": "assistant", "content": "压缩后输出"}}, call="after"),
     ]
-    raw = b"\n".join(map(encode, records))
-    if file_type == "zip":
-        raw = packed([("events.jsonl", raw)])
     app = create_app(Settings(data_dir=tmp_path))
     client = TestClient(app)
-    trace_id, = client.post("/api/import", files={"files": (f"compaction.{file_type}", raw)}).json()["trace_ids"]
+    if file_type == "zip":
+        raw = packed([("events.jsonl", b"\n".join(map(encode, records)))])
+        trace_id, = client.post("/api/import", files={"files": ("compaction.zip", raw)}).json()["trace_ids"]
+    else:
+        trace, = convert_gdeclaw(records, "compaction.jsonl")
+        trace_id = app.state.store.add_trace(trace)["id"]
     endpoint = f"/api/playground/traces/{trace_id}"
     first = client.get(endpoint, params={"span_id": "gdeclaw-2"}).json()
     assert first["parameters"]["messages"] == [developer, initial_system, old_turn]
@@ -669,17 +672,19 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     from tracelens.workflows.queue import JobQueue
 
     raw, records, _ = archive
-    filename = "bundle.zip"
     if not use_archive:
         records[4]["data"]["response"]["output"][0]["text"] = "订单已送达"
-        raw = b"\n".join(map(encode, records))
-        filename = "events.jsonl"
     settings = Settings(data_dir=tmp_path, base_url="http://127.0.0.1", model="test-model")
     app = create_app(settings)
     client = TestClient(app)
-    trace_id, = client.post("/api/import", files={"files": (filename, raw)},
-                            data={"outcome": "failed"}).json()["trace_ids"]
     store = app.state.store
+    if use_archive:
+        trace_id, = client.post("/api/import", files={"files": ("bundle.zip", raw)},
+                                data={"outcome": "failed"}).json()["trace_ids"]
+    else:
+        trace, = convert_gdeclaw(records, "events.jsonl")
+        trace.outcome = "failed"
+        trace_id = store.add_trace(trace)["id"]
     job = store.enqueue(trace_id, "live", config={"diagnosis_mode": "fast"})
 
     async def fake_diagnosis(trace, settings, progress):

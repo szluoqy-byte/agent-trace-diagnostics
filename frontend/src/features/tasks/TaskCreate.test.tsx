@@ -42,6 +42,8 @@ it('accepts DeepAgent and OTel through the shared uploader', async () => {
   expect(screen.queryByRole('link',{name:'JSONL 批量'})).toBeNull()
   expect(screen.getByRole('link',{name:'OTel GenAI'}).getAttribute('href')).toBe('/templates/otel-genai-template.json')
   expect(screen.getByRole('link',{name:'OTel GenAI 批量'}).getAttribute('href')).toBe('/templates/otel-genai-batch-template.json')
+  expect(screen.getByRole('link',{name:'GDEClaw ZIP'}).getAttribute('href')).toBe('/templates/gdeclaw-template.zip')
+  expect(screen.queryByRole('link',{name:'GDEClaw JSONL'})).toBeNull()
   expect(screen.queryByRole('button',{name:/样例|示例|演示/})).toBeNull()
   const files = [new File(['{}'], 'genai.json'), new File(['{}'], 'deepagent.json')]
   fireEvent.change(screen.getByLabelText('选择轨迹文件'), {target:{files}})

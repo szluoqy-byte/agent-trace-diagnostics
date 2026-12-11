@@ -1,6 +1,8 @@
 from copy import deepcopy
+from io import BytesIO
 import json
 from time import monotonic, sleep
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,8 +13,9 @@ from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
+from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
 from tracelens.trajectories.execution_view import execution_view
-from tracelens.trajectories.ingest import parse_upload
+from tracelens.trajectories.ingest import GDECLAW_ZIP_REQUIRED, parse_upload
 
 from test_chief import chief_answer
 from test_trajdebug import provider  # noqa: F401
@@ -53,8 +56,15 @@ def encode(records):
     return "\n".join(json.dumps(row, ensure_ascii=False) for row in records).encode()
 
 
+def pack_events(content):
+    output = BytesIO()
+    with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("events.jsonl", content)
+    return output.getvalue()
+
+
 def test_event_order_provenance_and_failure_engine_inputs(records):
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     assert trace.outcome == "unknown"
     assert trace.task_description == "查询订单"
     assert trace.agent_identity.name == "order-agent"
@@ -91,7 +101,7 @@ def test_event_order_provenance_and_failure_engine_inputs(records):
 
 
 def test_trace_s_uses_captured_recovery_without_inventing_time(records):
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     trace.outcome = "succeeded"
     evidence, refs, metrics = build_evidence(trace)
     assert evidence["efficiency_candidates"] == ["T2"]
@@ -106,7 +116,7 @@ def test_completion_reference_keeps_delivery_after_cleanup_activity(records):
     records.insert(-1, event("tool.completed", 14, {
         "tool_call_id": "audit", "tool_name": "audit", "response": {"output": {"recorded": True}},
     }))
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     evidence, refs, stats = build_evidence(trace)
     assert evidence["final_delivery"]["text"] == "订单已发出"
     assert stats["delivery"] == {"reason": "completion_reference", "evidence": refs["delivery"]}
@@ -134,7 +144,7 @@ def test_delivery_declines_unverifiable_or_intermediate_candidates(records, vari
     if variant == "late_tool":
         records.insert(-1, event("tool.started", 14, {"tool_call_id": "late", "tool_name": "lookup"}))
         completion["data"]["messages"] = []
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     evidence, refs, stats = build_evidence(trace)
     assert evidence["final_delivery"] is None and "delivery" not in refs
     assert stats["efficiency_coverage"]["delivery"] == "missing"
@@ -146,14 +156,14 @@ def test_fallback_stays_with_the_newest_gdeclaw_turn(records):
         event("message.observed", 16, {"message": {"role": "user", "content": "修改配送地址"}}, id="new-turn"),
         event("trace.completed", 17, {"messages": [{"message_event_id": "new-turn"}]}),
     ])
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     evidence, _, stats = build_evidence(trace)
     assert evidence["final_delivery"] is None and stats["delivery"]["reason"] == "no_candidate"
 
 
 def test_inline_root_result_can_supply_delivery_when_message_reference_is_missing(records):
     records[-1]["data"].update(messages=[{"message_event_id": "missing"}], structured_output={"done": True})
-    [trace] = parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(records, "gdeclaw.jsonl")
     evidence, refs, stats = build_evidence(trace)
     assert json.loads(evidence["final_delivery"]["text"]) == {"done": True}
     assert stats["delivery"]["reason"] == "agent_output"
@@ -167,7 +177,7 @@ def test_reused_call_id_preserves_each_invocation_and_its_children(records):
         event("model.call.completed", 9, {"response": {"content": "second response"}}),
     ]
     log = [*records[:3], *first_model_call, *records[5:7], *second_model_call, *records[9:]]
-    [trace] = parse_upload(encode(log), "gdeclaw.jsonl", workbench=True)
+    [trace] = convert_gdeclaw(log, "gdeclaw.jsonl")
     calls = execution_view(trace.model_dump())["calls"]
     models = [call for call in calls if call["kind"] == "LLM"]
     tools = [call for call in calls if call["kind"] == "TOOL"]
@@ -178,12 +188,12 @@ def test_reused_call_id_preserves_each_invocation_and_its_children(records):
 def test_gdeclaw_library_preview_and_original_reloads(tmp_path, records, deepagent_template):
     app = create_app(Settings(data_dir=tmp_path, base_url="http://127.0.0.1:9/v1", model="fixture"))
     client = TestClient(app)
-    log = ("files", ("gdeclaw.jsonl", encode(records), "application/x-ndjson"))
+    log = ("files", ("gdeclaw.zip", pack_events(encode(records)), "application/zip"))
     [trace_id] = client.post("/api/import", files=[log]).json()["trace_ids"]
     assert client.post("/api/import", files=[log]).json()["trace_ids"] == [trace_id]
     mutated_records = deepcopy(records)
     mutated_records[0]["chat_id"] = "another-local-chat"
-    updated = ("files", ("gdeclaw.jsonl", encode(mutated_records), "application/x-ndjson"))
+    updated = ("files", ("gdeclaw.zip", pack_events(encode(mutated_records)), "application/zip"))
     [different_id] = client.post("/api/import", files=[updated]).json()["trace_ids"]
     assert different_id != trace_id
     rows = client.get("/api/trace-library", params={"input_format": "gdeclaw"}).json()["items"]
@@ -193,14 +203,14 @@ def test_gdeclaw_library_preview_and_original_reloads(tmp_path, records, deepage
     assert detail["gdeclaw"]["record_count"] == len(records) and "records" not in detail["gdeclaw"]
     assert detail["outcome"] == "unknown"
 
-    template = (ROOT / "frontend/public/templates/gdeclaw-template.jsonl").read_bytes()
-    [example] = parse_upload(template, "template.jsonl", workbench=True)
+    template = (ROOT / "frontend/public/templates/gdeclaw-template.zip").read_bytes()
+    [example] = parse_upload(template, "template.zip", workbench=True)
     model = next(call for call in execution_view(example.model_dump())["calls"] if call["kind"] == "LLM")
     assert (model["start_offset_us"], model["end_offset_us"], model["duration_us"]) == (100000, 350000, 250000)
     deepagent_template["outcome"] = "succeeded"
     otel = (ROOT / "examples/otel-genai.json").read_bytes()
     preview = client.post("/api/import/preview", files=[
-        log, ("files", ("deepagent.json", json.dumps(deepagent_template))), ("files", ("otel.json", otel)),
+        log, ("files", ("deepagent.json", json.dumps(deepagent_template))), ("files", ("otel.jsonl", otel)),
     ]).json()
     assert {row["input_format"] for row in preview["rows"]} == {"gdeclaw", "deepagent", "otel_genai"}
     task = client.post("/api/tasks", json={"name": "mixed formats", "preview_id": preview["id"],
@@ -212,13 +222,36 @@ def test_gdeclaw_library_preview_and_original_reloads(tmp_path, records, deepage
     assert [json.loads(line) for line in source.text.split("\n") if line] == records
 
 
+def test_standalone_gdeclaw_uploads_and_old_uncommitted_previews_are_rejected(tmp_path, records):
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    raw = encode(records)
+    with pytest.raises(ValueError, match="仅支持 ZIP 导入"):
+        parse_upload(json.dumps(records).encode(), "events.json")
+    files = {"files": ("gdeclaw.jsonl", raw, "application/x-ndjson")}
+    imported = client.post("/api/import", files=files)
+    assert imported.status_code == 422 and imported.json()["detail"] == GDECLAW_ZIP_REQUIRED
+    preview = client.post("/api/import/preview", files=files).json()
+    assert preview["rows"] == [] and preview["files"][0]["errors"] == [GDECLAW_ZIP_REQUIRED]
+
+    trace, = convert_gdeclaw(records, "gdeclaw.jsonl")
+    store = app.state.store
+    old_preview = store.save_preview([{"id": "0", "errors": [], "traces": [trace.model_dump()]}])
+    staged = client.post("/api/tasks", json={"name": "legacy preview", "preview_id": old_preview, "unknown_outcome": "failed"})
+    assert staged.status_code == 422 and staged.json()["detail"] == GDECLAW_ZIP_REQUIRED
+    trace.outcome = "failed"
+    saved = store.add_trace(trace)
+    reused = client.post("/api/tasks", json={"name": "historical trajectory", "trace_ids": [saved["id"]]})
+    assert reused.status_code == 200
+
+
 def test_ambiguous_and_malformed_records_are_rejected(records):
     duplicate = encode(records).replace(b'"duration_ms": 12.5', b'"duration_ms": 10, "duration_ms": 12.5')
     with pytest.raises(ValueError, match="重复字段名"):
-        parse_upload(duplicate, "gdeclaw.jsonl", workbench=True)
+        parse_upload(pack_events(duplicate), "gdeclaw.zip", workbench=True)
     records[-1]["seq"] = "unknown"
     with pytest.raises(ValueError, match="非负整数 seq"):
-        parse_upload(encode(records), "gdeclaw.jsonl", workbench=True)
+        parse_upload(pack_events(encode(records)), "gdeclaw.zip", workbench=True)
 
 
 def test_gdeclaw_task_runs_failure_engines_and_exports_source(tmp_path, provider):
@@ -231,8 +264,9 @@ def test_gdeclaw_task_runs_failure_engines_and_exports_source(tmp_path, provider
         event("trace.completed", 3, {"status": "completed"}),
     ]
     settings = Settings(data_dir=tmp_path, base_url=endpoint, model="fixture", api_key="", timeout=5, max_retries=0)
+    archive = pack_events(encode(records))
     with TestClient(create_app(settings)) as client:
-        [trace_id] = client.post("/api/import", files={"files": ("gdeclaw.jsonl", encode(records))},
+        [trace_id] = client.post("/api/import", files={"files": ("gdeclaw.zip", archive)},
                                  data={"outcome": "failed"}).json()["trace_ids"]
         task = client.post("/api/tasks", json={"name": "GDEClaw diagnosis", "trace_ids": [trace_id],
                                                "start": True, "prompt_language": "en", "diagnosis_mode": "deep"})
@@ -251,4 +285,5 @@ def test_gdeclaw_task_runs_failure_engines_and_exports_source(tmp_path, provider
         }
         assert {call["stage"] for call in calls} >= {"agentdebugx", "detection"}
         report = client.get(f"/api/jobs/{job['id']}/export?format=json").json()
-        assert report["trace"]["data"]["gdeclaw"]["records"] == records
+        assert report["trace"]["data"]["gdeclaw"]["archive"]["event_path"] == "events.jsonl"
+        assert client.get(f"/api/traces/{trace_id}/gdeclaw", params={"archive": True}).content == archive

@@ -4,7 +4,7 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 ## 原始阶段与服务侧改动
 
-引擎适配层将公共消息转成 `AgentTrajectory` 和 `step-N` 事件，保留 Agent 名、来源标识和已采集的父级关系，并映射 GDEClaw 事件类型。GDEClaw ZIP 和 JSONL 在事件适配前完成失败证据投影。 [公共输入](shared.md#2-任务分流与分析输入) · [事件适配](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py)
+引擎适配层将公共消息转成 `AgentTrajectory` 和 `step-N` 事件，保留 Agent 名、来源标识和已采集的父级关系，并映射 GDEClaw 事件类型。GDEClaw ZIP 和已入库的历史 JSONL 在事件适配前完成失败证据投影。 [公共输入](shared.md#2-任务分流与分析输入) · [事件适配](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py)
 
 | 阶段 | 原始算法 | AgentDebugX-S 当前实现 |
 | --- | --- | --- |

@@ -3,7 +3,7 @@ import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.adapters.deepagent import convert_deepagent, is_deepagent
-from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw, is_gdeclaw
+from tracelens.trajectories.adapters.gdeclaw import is_gdeclaw
 from tracelens.trajectories.adapters.gdeclaw_archive import parse_gdeclaw_archive
 from tracelens.trajectories.models import Message, Trajectory
 from tracelens.trajectories.adapters.otel_genai import convert_envelopes, is_otlp
@@ -70,18 +70,8 @@ def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:
                       agent_framework_description=str(extra.get("agent_framework_description", "")))
 
 
-WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent JSON、OTel GenAI 和 GDEClaw ZIP / JSONL 轨迹"
-
-
-def unambiguous_object(pairs):
-    record = dict(pairs)
-    if len(record) != len(pairs):
-        raise ValueError("GDEClaw JSONL 含有重复字段名，重新导出后再导入以免覆盖原值")
-    return record
-
-
-def invalid_constant(value):
-    raise ValueError(f"GDEClaw JSONL 含有非标准 JSON 数值：{value}")
+WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent JSON、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP 轨迹"
+GDECLAW_ZIP_REQUIRED = "GDEClaw 轨迹仅支持 ZIP 导入，请上传包含事件文件及相关正文的 ZIP 归档"
 
 
 def parse_upload_item(data, filename: str, *, workbench=False) -> list[Trajectory]:
@@ -101,22 +91,17 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
         text = content.decode(encoding)
     except UnicodeDecodeError as exc:
         raise ValueError("轨迹文件请保存为 UTF-8 或带 BOM 的 UTF-16 编码") from exc
-    jsonl = False
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        jsonl = True
         try:
             data = [json.loads(line) for line in text.split("\n") if line.strip()]
         except json.JSONDecodeError as e:
             raise ValueError(f"无效 JSON / JSONL：第 {e.lineno} 行") from e
     if is_otlp(data):
         return convert_envelopes([data], filename)
-    if is_gdeclaw(data):
-        # Refuse ambiguous source records instead of silently overwriting values.
-        options = {"object_pairs_hook": unambiguous_object, "parse_constant": invalid_constant}
-        records = [json.loads(line, **options) for line in text.split("\n") if line.strip()] if jsonl else json.loads(text, **options)
-        return convert_gdeclaw(records, filename)
+    if is_gdeclaw(data if isinstance(data, list) else [data]):
+        raise ValueError(GDECLAW_ZIP_REQUIRED)
     if isinstance(data, list):
         if data and all(isinstance(x, dict) and "role" in x for x in data):
             data = [{"messages": data}]
