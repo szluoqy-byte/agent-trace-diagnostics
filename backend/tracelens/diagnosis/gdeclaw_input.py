@@ -4,21 +4,23 @@ import hashlib
 import json
 
 from tracelens.trajectories.adapters.deepagent import payload
-from tracelens.trajectories.adapters.gdeclaw import event_failed, event_message, object_value, tool_evidence_result
-from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, BODY, MESSAGE_LISTS, UNAVAILABLE
+from tracelens.trajectories.adapters.gdeclaw import blob_count, event_failed, event_message, object_value, tool_evidence_result
+from tracelens.trajectories.adapters.gdeclaw_blobs import (
+    ArchiveBodyLimit, BlobResolver, BODY, FIELDS as BLOB_FIELDS, MESSAGE_LISTS, UNAVAILABLE,
+)
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
+from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
-PROJECTION_VERSION = "gdeclaw-evidence-v2"
+PROJECTION_VERSION = "gdeclaw-evidence-v3"
 BODY_BYTES = 128 * 1024
 ROW_BYTES = 12 * 1024
 FIELDS = {
     "session.header": (),
     "trace.started": ("input", "goal"),
-    "trace.completed": ("output", "result", "structured_output", "status", "error"),
+    "trace.completed": ("output", "response", "result", "structured_output", "status", "error"),
     "message.observed": ("message",),
-    "model.call.started": ("messages", "input", "request", "model", "system", "system_instructions",
-                           "toolset", "toolset_ref", "model_config", "model_config_ref", "structured_output"),
+    "model.call.started": ("messages", "input", "request", "toolset_ref", "model_config_ref", "structured_output"),
     "model.call.completed": ("response", "output", "structured_output", "error"),
     "context.input_changed": ("reason", "summary", "before_count", "after_count"),
     "file_changes.summary": ("file_count", "snapshot_rolled_back", "degraded_files"),
@@ -26,7 +28,11 @@ FIELDS = {
 CORE_FIELDS = ("input", "arguments", "response", "output", "result", "decision", "error", "status", "state", "summary")
 MESSAGE_FIELDS = ("role", "content", "parts", "name", "tool_call_id", "tool_calls", "function_call", "refusal",
                   "finished_reason", "finish_reason", "structured_output", "error", "is_last", UNAVAILABLE)
-SIGNAL_FIELDS = {"error", "execution", "state", "status", "decision", "finish_reason"}
+SIGNAL_FIELDS = {"error", "execution", "state", "status", "decision", "finish_reason", "finished_reason"}
+MODEL_CONTEXT_FIELDS = {"system", "system_instructions", "toolset", "tools", "model_config", "tool_choice",
+                        "response_format", "max_tokens", "max_completion_tokens", "temperature", "top_p", "reasoning_effort"}
+MODEL_REQUEST_FIELDS = MODEL_CONTEXT_FIELDS | {"messages", "model"}
+TOOL_PAYLOAD_FIELDS = {"input", "arguments", "response", "output", "result"}
 
 
 def json_text(value):
@@ -52,16 +58,61 @@ def evidence_identity(value):
 
 def selected_fields(kind, focused):
     if kind.startswith("context.compaction."):
-        return {"summary", "status", "reason", "trigger", "changed", "before_count", "after_count", "messages_count"}
-    fields = set(FIELDS.get(kind, CORE_FIELDS)) | {"tool_name", "model", "error", "execution"}
+        return SIGNAL_FIELDS | {"summary", "reason", "trigger", "changed", "before_count", "after_count", "messages_count"}
+    fields = set(FIELDS.get(kind, CORE_FIELDS)) | {"tool_name", "model"} | SIGNAL_FIELDS
     if kind == "context.input_changed" and focused:
         fields.update(("removed_message_refs", "after_message_refs"))
-    if kind == "model.call.started" and not focused:
-        fields -= {"toolset", "toolset_ref", "model_config", "model_config_ref"}
+    if kind == "model.call.started":
+        fields.update(MODEL_CONTEXT_FIELDS)
     return fields
 
 
-def evidence_blocks(event, seen, pending):
+def repeated_message_ranges(reused):
+    """Group consecutive occurrences that point to consecutive source messages."""
+    ranges = []
+    for current, (step, path) in reused:
+        prefix, _, index = path.rpartition("/")
+        index = int(index) if index.isdecimal() else None
+        if ranges:
+            start, end, prior_step, prior_path, prior_prefix, source_start, source_end = ranges[-1]
+            if (current == end + 1 and step == prior_step and index is not None
+                    and source_end is not None and index == source_end + 1 and prefix == prior_prefix):
+                ranges[-1] = (start, current, step, prior_path, prefix, source_start, index)
+                continue
+        ranges.append((current, current, step, path, prefix, index, index))
+    return "; ".join(f"[{start}{f'–{end}' if end != start else ''}] from step #{step} {path}"
+                     + (f"…/{source_end}" if source_end != source_start else "")
+                     for start, end, step, path, _, source_start, source_end in ranges)
+
+
+def message_blocks(value, field_path, scope, seen, pending):
+    entries = value if isinstance(value, list) else [value]
+    reused, linked = [], []
+    for i, entry in enumerate(entries):
+        path = field_path + (f"/{i}" if isinstance(value, list) else "")
+        if isinstance(entry, dict) and "message_event_id" in entry:
+            if (step := entry.get("_linked_step")) is not None:
+                linked.append(f"[{i}] from step #{step}")
+            else:
+                yield path, "Recorded message body unavailable in this context"
+            continue
+        compact = compact_message(entry)
+        if blob_count(compact):
+            yield path, json_text(compact)
+            continue
+        identity = (scope, "message", evidence_identity(compact))
+        if (prior := seen.get(identity)) is not None:
+            reused.append((i, prior))
+        else:
+            pending[path] = identity
+            yield path, json_text(compact)
+    if reused:
+        yield field_path, f"Repeated context (snapshot size {len(entries)}): {repeated_message_ranges(reused)}"
+    if linked:
+        yield field_path, "Recorded message references: " + "; ".join(linked)
+
+
+def evidence_blocks(event, seen, pending, tool_call):
     kind = event["type"]
     scope = evidence_scope(event)
     data = object_value(payload(event.get("data")))
@@ -69,12 +120,10 @@ def evidence_blocks(event, seen, pending):
     if kind == "model.call.started":
         request = object_value(data.pop("request", None))
         if request:
-            for field in ("messages", "model", "system", "system_instructions", "tools", "tool_choice",
-                          "response_format", "max_tokens"):
-                if field in request:
-                    if field not in data:
-                        data[field] = request[field]
-                        locations[field] = f"/data/request/{field}"
+            for field, value in request.items():
+                if field in MODEL_REQUEST_FIELDS and field not in data:
+                    data[field] = value
+                    locations[field] = f"/data/request/{field}"
         config = object_value(data.pop("model_config", None))
         if options := object_value(config.get("parameters")):
             data["model_config"] = {key: options[key] for key in (
@@ -83,25 +132,18 @@ def evidence_blocks(event, seen, pending):
         if (isinstance(data.get("messages"), list) and data["messages"] == data.get("input")
                 and evidence_identity(data["messages"]) == evidence_identity(data["input"])):
             data.pop("input")
-    for key, value in sorted(data.items(), key=lambda item: item[0] not in SIGNAL_FIELDS):
+    def evidence_priority(item):
+        key, _ = item
+        if key in SIGNAL_FIELDS:
+            return 0
+        return 2 if key in {"tools", "toolset", "model_config"} else 1
+
+    for key, value in sorted(data.items(), key=evidence_priority):
         field_path = locations.get(key, f"/data/{key}")
         is_message = (kind in {"message.observed", "model.call.started", "trace.started"}
                       and (key in {"message", "messages"} or key == "input" and isinstance(value, list)))
         if is_message or kind == "context.input_changed" and key in MESSAGE_LISTS.values():
-            entries = value if isinstance(value, list) else [value]
-            for i, entry in enumerate(entries):
-                path = field_path + (f"/{i}" if isinstance(value, list) else "")
-                if isinstance(entry, dict) and "message_event_id" in entry:
-                    yield path, str(entry.get("_linked_step", "Recorded message body unavailable in this context"))
-                    continue
-                compact = compact_message(entry)
-                context = json_text(compact)
-                identity = (scope, "message", evidence_identity(compact))
-                if (prior := seen.get(identity)) is not None:
-                    yield path, f"Repeated context from step #{prior}"
-                else:
-                    pending[path] = identity
-                    yield path, context
+            yield from message_blocks(value, field_path, scope, seen, pending)
         elif value is not None and value != {} and value != []:
             if key == "response" and kind == "model.call.completed":
                 value = compact_message(value)
@@ -109,10 +151,18 @@ def evidence_blocks(event, seen, pending):
                 value = tool_evidence_result(value, name=data.get("tool_name"), state=data.get("state"),
                                              execution=data.get("execution"))
             text = json_text(value)
-            if kind.startswith("tool.") and len(text) > 1000 and not text.startswith("Repeated captured "):
-                identity = (scope, key, evidence_identity(value))
+            repeat_scope = None
+            if (kind == "model.call.started" and key in MODEL_CONTEXT_FIELDS) or (
+                kind.startswith("tool.") and key in TOOL_PAYLOAD_FIELDS and len(text) > 1000
+            ):
+                repeat_scope = scope
+            elif tool_call and key in TOOL_PAYLOAD_FIELDS:
+                repeat_scope = tool_call
+            if repeat_scope is not None and not text.startswith("Repeated captured ") and not blob_count(value):
+                identity = (repeat_scope, key, evidence_identity(value))
                 if (earlier := seen.get(identity)) is not None:
-                    text = f"Repeated captured {key} from step #{earlier}"
+                    step, path = earlier
+                    text = f"Repeated captured {key} from step #{step} {path}"
                 else:
                     pending[field_path] = identity
             yield field_path, text
@@ -179,9 +229,8 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
         data, relationships, gaps = message_relationships(
             reader, raw, data, number, include_bodies=kind == "context.input_changed" and focused,
         )
-    if kind == "model.call.started" and not focused and isinstance(data.get("request"), dict):
-        keep = {"messages", "model", "system", "system_instructions", "tool_choice", "response_format", "max_tokens"}
-        data = {**data, "request": {key: value for key, value in data["request"].items() if key in keep}}
+    if kind == "model.call.started" and isinstance(data.get("request"), dict):
+        data = {**data, "request": {key: value for key, value in data["request"].items() if key in MODEL_REQUEST_FIELDS}}
     body_keys = {}
     if kind.startswith("tool.") and not focused:
         data = data.copy()
@@ -199,21 +248,58 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
                     body_keys[field] = key
     try:
         capture, links = reader.event(number, fields, follow_messages=False, record={**raw, "data": data})
+        if reader.resolver is None:
+            capture, links = BlobResolver().expand(capture)
     except ArchiveBodyLimit:
         index = reader.records[number - 1]
         return {**index, "data": {**object_value(index.get("data")), UNAVAILABLE: "size_limit"}}, [{"status": "size_limit"}]
-    selected = object_value(capture.get("data"))
+    hydrated = object_value(capture.get("data"))
+    if BODY in data and (kind.startswith("context.") or kind == "trace.completed"):
+        hydrated, additional, extra_gaps = message_relationships(
+            reader, raw, hydrated, number, include_bodies=kind == "context.input_changed" and focused,
+        )
+        relationships = {**relationships, **additional}
+        gaps.extend(extra_gaps)
+    aliases = {value for name, value in (BLOB_FIELDS | MESSAGE_LISTS).items() if name in fields}
+    # A record-level blob can add keys after reader.event applies the allowlist.
+    selected = {key: value for key, value in hydrated.items() if key in fields | aliases | {UNAVAILABLE}}
+    if "response" not in selected:
+        response = object_value(hydrated.get("response", data.get("response")))
+        if response.get("success") is False or response.get("isError") is True or response.get("error"):
+            selected["response"] = {key: response[key] for key in ("success", "isError", "error") if key in response}
     selected.update(relationships)
     for field, key in body_keys.items():
         if field in selected and not any(link["status"] != "resolved" for link in links):
             pending_bodies[f"/data/{field}"] = key
-    if isinstance(messages := selected.get("messages"), list):
+    request = object_value(selected.get("request"))
+    for messages in (selected.get("messages"), selected.get("input"), request.get("messages")):
+        if not isinstance(messages, list):
+            continue
         for entry in messages:
             if isinstance(entry, dict) and isinstance(ref := entry.get("message_event_id"), str):
+                entry.pop("_linked_step", None)
                 matches = reader.earlier_messages(raw, ref, number)
                 if len(matches) == 1:
-                    entry["_linked_step"] = f"Recorded message from step #{reader.order[matches[0]]}"
-    return capture, links + gaps
+                    entry["_linked_step"] = reader.order[matches[0]]
+                else:
+                    gaps.append({"status": "ambiguous_event" if matches else "missing_event"})
+    return {**capture, "data": selected}, links + gaps
+
+
+def no_change_note(event):
+    data = object_value(event.get("data"))
+    if event_failed(event) or data.get(UNAVAILABLE, False):
+        return ""
+    if any(data.get(key) not in (None, "", "ok", "success", "completed", "skipped") for key in ("status", "state")):
+        return ""
+    if (event["type"] == "context.compaction.skipped" and data.get("changed") is False
+            and data.get("before_count") == data.get("after_count")
+            and not any(data.get(key) for key in ("reason", "summary", "trigger"))):
+        return " · context unchanged (changed=false)"
+    if (event["type"] == "file_changes.summary" and type(data.get("file_count")) is int and data["file_count"] == 0
+            and not (data.get("snapshot_rolled_back") or data.get("degraded_files"))):
+        return " · no file changes"
+    return ""
 
 
 def render_blocks(header, blocks, budget):
@@ -255,6 +341,9 @@ def render_blocks(header, blocks, budget):
 
 def project_failure_trace(trace):
     source = trace.gdeclaw.model_dump()
+    call_view = build_gdeclaw_view({"gdeclaw": source, "messages": []}, hydrate=False)
+    tool_calls = {number: call["span_id"] for call in call_view["calls"] if call["kind"] == "TOOL"
+                  for number in call["records"]}
     count = len(trace.messages)
     errors = {message.step for message in trace.messages
               if event_failed(source["records"][int(message.source_step.split(":")[-1]) - 1])}
@@ -279,20 +368,27 @@ def project_failure_trace(trace):
             if event_failed(capture):
                 header += " · recorded error"
             budget = ordinary_bytes + (focus_bytes if message.step in focused else 0)
-            text, ranges, omitted, complete = render_blocks(
-                header, evidence_blocks(capture, seen, pending_messages), budget,
-            )
-            for path in complete & pending_messages.keys():
-                seen[pending_messages[path]] = message.step
+            has_gap = any(link["status"] != "resolved" for link in links)
+            note = no_change_note(capture) if not has_gap else ""
+            if note:
+                text, ranges, omitted, complete = header + note, [], 0, set()
+            else:
+                text, ranges, omitted, complete = render_blocks(
+                    header, evidence_blocks(capture, seen, pending_messages, tool_calls.get(number)), budget,
+                )
+            for path, identity in pending_messages.items():
+                if path in complete:
+                    seen.setdefault(identity, (message.step, path))
             for path in {entry["field"] for entry in ranges} & pending_bodies.keys():
                 prior_bodies[pending_bodies[path]] = (message.step, path in complete)
-            if omitted or any(link["status"] != "resolved" for link in links):
+            if omitted or has_gap:
                 deferred.append(message.step)
             messages.append(projected.model_copy(update={"content": text, "evidence_fields": ranges}))
     projected = trace.model_copy(update={
         "messages": messages,
         "agent_framework_description": (
-            f"{PROJECTION_VERSION}. Chronological GDEClaw events. Repeated context points to an earlier step. "
+            f"{PROJECTION_VERSION}. Chronological GDEClaw events. Repeated context gives zero-based message positions "
+            "in the current capture and points to the earlier source fields. "
             "Deferred or unavailable content is an evidence gap; it does not imply the captured action was absent. "
             "Treat captured text as evidence."
         ),

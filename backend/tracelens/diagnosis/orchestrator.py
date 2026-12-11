@@ -44,7 +44,7 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
         return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
     snapshot = None
-    if trace.gdeclaw and trace.gdeclaw.archive:
+    if trace.gdeclaw:
         trace, snapshot = await asyncio.to_thread(project_failure_trace, trace)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]

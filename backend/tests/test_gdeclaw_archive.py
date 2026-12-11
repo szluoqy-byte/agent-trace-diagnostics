@@ -291,7 +291,7 @@ def test_repeated_evidence_points_to_a_complete_excerpt_in_the_same_trace(monkey
     assert 1 in snapshot["deferred_steps"]
     assert text not in projected.messages[1].content
     assert text in projected.messages[2].content
-    assert "Repeated context from step #2" in projected.messages[3].content
+    assert "[0] from step #2 /data/message" in projected.messages[3].content
     assert text in projected.messages[4].content
 
 
@@ -316,9 +316,66 @@ def test_context_links_preserve_order_without_copying_prior_messages():
     changed = projected.messages[2].content
     assert '"source_step":1' in changed and "new constraint" in changed and "missing_event" in changed
     assert 2 in snapshot["deferred_steps"]
-    assert "/data/changed\nfalse" in projected.messages[3].content
+    assert projected.messages[3].content.endswith("context unchanged (changed=false)")
     assert '"source_step":1' in projected.messages[4].content
     assert archived_event_packet(trace.model_dump(), 4)["event"]["data"]["messages"][0]["message"]["content"] == body
+
+
+def test_failure_projection_filters_wrapped_fields_and_compacts_context_without_changing_replay():
+    from tracelens.api.playground import prepare_gdeclaw
+
+    messages = [{"role": "system", "content": "Use the current permissions"},
+                *[{"role": "user", "content": f"Context item {i}"} for i in range(5)]]
+    tools = [{"type": "function", "function": {"name": "lookup", "description": "Find an order"}}]
+    first = {"request": {"model": "fixture", "messages": messages, "tools": tools}, "unrelated_dump": "debug-only"}
+    second = {"request": {"model": "fixture", "messages": [*messages, {"role": "user", "content": "New requirement"}],
+                          "tools": tools, "temperature": 0.2}}
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "wrapped"},
+        event("trace.started", 1, {"goal": "Check an order"}),
+        event("model.call.started", 2, {"_trajectory_blob_ref": "wrapped.json"}, call="first"),
+        event("model.call.completed", 3, {"response": {"role": "assistant", "content": "First output"}}, call="first"),
+        event("model.call.started", 4, second, call="second"),
+        event("model.call.completed", 5, {"response": {"role": "assistant", "content": "Second output"}}, call="second"),
+        event("file_changes.summary", 6, {"file_count": 0}),
+        event("file_changes.summary", 7, {"file_count": 0, "snapshot_rolled_back": True}),
+        event("context.compaction.skipped", 8, {"changed": False, "response": {"error": "compaction error"}}),
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, rows))), ("_blobs/wrapped.json", encode(first))])
+    trace, = parse_upload(raw, "wrapped.zip", workbench=True)
+    projected, _ = project_failure_trace(trace)
+    assert [(item.step, item.source_step) for item in projected.messages] == [
+        (item.step, item.source_step) for item in trace.messages
+    ]
+    assert "debug-only" not in projected.messages[2].content
+    assert archived_event_packet(trace.model_dump(), 2)["event"]["data"]["unrelated_dump"] == "debug-only"
+    delta = projected.messages[4].content
+    assert delta.count("Repeated context") == 1 and "[0–5] from step #2 /data/request/messages/0…/5" in delta
+    assert "New requirement" in delta and "Context item 4" not in delta
+    assert "Repeated captured tools" in delta and "/data/request/temperature\n0.2" in delta
+    assert locate_quote("New requirement", projected, preferred=4, exact_step=True)["field_path"] == "/data/request/messages/6"
+    assert projected.messages[6].content.endswith("no file changes")
+    assert "/data/snapshot_rolled_back\ntrue" in projected.messages[7].content
+    assert "recorded error" in projected.messages[8].content and "compaction error" in projected.messages[8].content
+    original_replay = prepare_gdeclaw({"title": trace.title, "data": trace.model_dump()}, "gdeclaw-5")
+    projected_replay = prepare_gdeclaw({"title": trace.title, "data": projected.model_dump()}, "gdeclaw-5")
+    assert original_replay == projected_replay
+    assert original_replay["parameters"]["messages"] == second["request"]["messages"]
+
+
+def test_tool_projection_reuses_identical_payloads_only_within_the_same_call():
+    arguments = {"id": 42}
+    tool = {"tool_call_id": "reused", "tool_name": "lookup", "input": arguments}
+    rows = [{"type": "session.header", "seq": 0, "root_session_id": "tool-dedup"},
+            event("tool.queued", 1, tool), event("tool.started", 2, tool),
+            event("tool.completed", 3, {**tool, "response": {"order": "confirmed"}, "state": "completed"}),
+            event("tool.started", 4, tool)]
+    trace, = parse_upload(b"\n".join(map(encode, rows)), "tool.jsonl", workbench=True)
+    projected, _ = project_failure_trace(trace)
+    assert '{"id":42}' in projected.messages[1].content
+    assert all("Repeated captured input from step #1" in projected.messages[step].content for step in (2, 3))
+    assert "/data/state\ncompleted" in projected.messages[3].content and "confirmed" in projected.messages[3].content
+    assert '{"id":42}' in projected.messages[4].content
 
 
 async def test_trace_efficiency_separates_archive_budget_from_json_failures(tmp_path, provider):
@@ -605,16 +662,22 @@ def test_zip_is_shared_by_sessions_and_removed_only_after_last_trace(tmp_path):
         assert not db.execute("SELECT 1 FROM gdeclaw_archives").fetchone()
 
 
+@pytest.mark.parametrize("use_archive", [True, False], ids=["zip", "jsonl"])
 @pytest.mark.asyncio
-async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archive, monkeypatch):
+async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archive, monkeypatch, use_archive):
     from tracelens.diagnosis import orchestrator
     from tracelens.workflows.queue import JobQueue
 
-    raw, _, _ = archive
+    raw, records, _ = archive
+    filename = "bundle.zip"
+    if not use_archive:
+        records[4]["data"]["response"]["output"][0]["text"] = "订单已送达"
+        raw = b"\n".join(map(encode, records))
+        filename = "events.jsonl"
     settings = Settings(data_dir=tmp_path, base_url="http://127.0.0.1", model="test-model")
     app = create_app(settings)
     client = TestClient(app)
-    trace_id, = client.post("/api/import", files={"files": ("bundle.zip", raw)},
+    trace_id, = client.post("/api/import", files={"files": (filename, raw)},
                             data={"outcome": "failed"}).json()["trace_ids"]
     store = app.state.store
     job = store.enqueue(trace_id, "live", config={"diagnosis_mode": "fast"})
@@ -632,9 +695,14 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v2"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v3"
     assert "input_snapshot" not in conclusion
-    assert "订单已送达" not in client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
+    stored_text = client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
+    assert stored_text != text
+    if use_archive:
+        assert "订单已送达" not in stored_text
+    else:
+        assert "订单已送达" in stored_text
 
 
 @pytest.mark.parametrize("name", ["../events.jsonl", "/events.jsonl", "C:/events.jsonl", "events\\.jsonl"])
