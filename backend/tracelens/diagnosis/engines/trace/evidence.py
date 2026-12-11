@@ -16,7 +16,7 @@ from .delivery import AGENT_KINDS, observed_delivery, tool_kind
 
 MIN_TOOL_CALL_BUDGET = 32
 MAX_EVIDENCE_BYTES = 16 * 1024
-GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v4"
+GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v5"
 TOOL_PAYLOAD_FIELDS = {"input", "arguments", "response", "output", "result"}
 EXECUTION_SIGNALS = ("status", "timed_out", "exit_code", "signal")
 

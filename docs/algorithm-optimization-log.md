@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### GDEClaw 消息块取证（2026-12-10）
+
+- Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/diagnosis/gdeclaw_input.py) 使用 v5。共用的归档读取器按原位置展开已采集的消息块，记录缺失块并保留证据步骤号。
+- [归档回归](../backend/tests/test_gdeclaw_archive.py) 核对消息顺序、引用状态、失败诊断输入与 Playground 回放。此次验证针对输入和证据映射。
+- 如需回滚可恢复 v4 和原归档读取规则。已保存的输入快照和原始 ZIP 可用于对照。
+
 ### GDEClaw 分离性能指标与业务证据（2026-12-10）
 
 - 在 Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/diagnosis/gdeclaw_input.py) 启用 `gdeclaw-evidence-v4`。采集性能指标供单步查看，同一步重复的操作名和相同工具报文副本只提供一次，保留业务报文、异常状态、原步骤号和字段引用。

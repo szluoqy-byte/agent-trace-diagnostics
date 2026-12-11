@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from tracelens.config import ROOT, Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
+from tracelens.diagnosis.engines.trace.assessment import Assessment
 from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.evidence import locate_quote
@@ -18,6 +19,7 @@ from tracelens.diagnosis.gdeclaw_input import project_failure_trace
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
+from tracelens.trajectories.adapters.gdeclaw_blobs import BlobResolver
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.ingest import parse_upload
@@ -235,6 +237,161 @@ def test_import_joins_only_unique_earlier_messages_from_the_same_trace():
         {"message": {"role": "assistant", "content": "earlier"}},
     ]
     assert "earlier" not in trace.messages[3].content
+
+
+def snapshot_archive(content, *, model_response=None, trailing=(), status="completed", members=()):
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "snapshot"},
+        event("trace.started", 1, {"input": [{"role": "user", "content": "查询订单"}]}),
+        event("message.observed", 2, {"message": {"role": "user", "content": "查询订单"}}),
+        event("tool.started", 3, {"tool_call_id": "lookup", "tool_name": "lookup", "input": {"order": 42}}),
+        event("tool.completed", 4, {"tool_call_id": "lookup", "response": {"status": "delivered"}}),
+    ]
+    if model_response is not None:
+        rows.extend((event("model.call.started", 5, {"model": "fixture"}, call="llm"),
+                     event("model.call.completed", 6, {"response": model_response}, call="llm")))
+    message = {"role": "assistant", "content": content}
+    rows.append(event("message.observed", 7, {"message": message}, id="snapshot-answer"))
+    rows.extend(trailing)
+    rows.append(event("trace.completed", 12, {"status": status, "messages": [
+        {"message_event_id": "event-2"}, {"message_event_id": "snapshot-answer"},
+    ]}))
+    return packed([("run/events.jsonl", b"\n".join(map(encode, rows))),
+                   *((f"run/_blobs/{name}", data) for name, data in members)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_kind", ["tool_call", "tool_call_response"])
+async def test_trace_reads_only_delivery_tail_from_completed_snapshot(tmp_path, monkeypatch, tool_kind):
+    old = "message-block-" + "a" * 64 + ".json.gz"
+    tool = "message-block-" + "b" * 64 + ".json.gz"
+    final = "message-block-" + "c" * 64 + ".json.gz"
+    raw = snapshot_archive([{"_trajectory_block_ref": old}] * 200 + [
+        {"_trajectory_block_ref": tool},
+        {"_trajectory_block_ref": final, "type": "text", "text": "预览"},
+    ], members=(
+        (old, b"invalid history gzip"),
+        (tool, compress(encode({"type": tool_kind, "name": "lookup"}))),
+        (final, compress(encode({"type": "text", "text": "订单 42 已送达"}))),
+    ))
+    trace, = parse_upload(raw, "snapshot.zip", workbench=True)
+    trace.outcome = "succeeded"
+    reads = []
+    original_read = BlobResolver.read
+
+    def track_read(self, member):
+        reads.append(member)
+        return original_read(self, member)
+
+    async def assess(evidence, references, settings, language, usage):
+        assert evidence["final_delivery"]["text"] == "订单 42 已送达"
+        assert evidence["efficiency_candidates"] == ["T1"]
+        assert references["delivery"]["step"] == 5
+        return Assessment(assessed_calls={"T1"})
+
+    async def progress(*args):
+        pass
+
+    monkeypatch.setattr(BlobResolver, "read", track_read)
+    monkeypatch.setattr("tracelens.diagnosis.engines.trace.runner.assess", assess)
+    settings = Settings(data_dir=tmp_path, base_url="http://offline.test", api_key="unused-key", model="fixture")
+    report = await assess_process_quality(trace, settings, progress)
+    efficiency = report["process_quality"]["efficiency"]
+    assert (efficiency["status"], efficiency["candidate_calls"], efficiency["assessed_calls"]) == ("completed", 1, 1)
+    assert efficiency["delivery"]["reason"] == "completion_reference"
+    assert reads == [f"run/_blobs/{final}", f"run/_blobs/{tool}"]
+
+    packet = archived_event_packet(trace.model_dump(), 5)["event"]["data"]["message"]["content"]
+    assert packet[0] == {"_gdeclaw_unavailable": "invalid_gzip"}
+    assert packet[-2] == {"type": tool_kind, "name": "lookup"}
+    assert packet[-1] == {"type": "text", "text": "订单 42 已送达",
+                          "_gdeclaw_captured_fields": {"text": "预览"}}
+    with read_gdeclaw(trace.model_dump()["gdeclaw"]) as reader:
+        assert reader.raw(6)["data"]["message"]["content"][-1]["_trajectory_block_ref"] == final
+
+
+@pytest.mark.parametrize(("tail", "finish", "later", "root_status", "reason"), [
+    ("missing", "stop", "", "completed", "model_output"),
+    ("missing", None, "", "completed", "external_reference"),
+    ("missing", "length", "", "completed", "external_reference"),
+    ("missing", "tool_calls", "", "completed", "external_reference"),
+    ("missing", "stop", "tool", "completed", "external_reference"),
+    ("missing", "stop", "unfinished_tool", "completed", "external_reference"),
+    ("missing", "stop", "user", "completed", "no_candidate"),
+    ("missing", "stop", "model", "completed", "external_reference"),
+    ("missing", "length", "child_model", "completed", "external_reference"),
+    ("missing", "stop", "", "failed", "failed_output"),
+    ("tool_request", "stop", "", "completed", "intermediate"),
+    ("inline", "stop", "tool", "completed", "completion_reference"),
+    ("inline", "stop", "", "completed", "completion_reference"),
+])
+def test_trace_only_falls_back_to_a_verified_current_turn_model_terminal(tail, finish, later, root_status, reason):
+    tool_request = {"type": "tool_call", "name": "lookup"}
+    parts = [tool_request, {"type": "reasoning", "text": "查找订单"}]
+    if tail == "missing":
+        parts.append({"_trajectory_block_ref": "missing-block.json.gz"})
+    elif tail == "inline":
+        parts.append({"type": "text", "text": "来自快照的最终答复"})
+    response = {"choices": [{"message": {"role": "assistant", "content": "来自模型的最终答复"}, "finish_reason": finish}]}
+    trailing = {
+        "tool": [event("tool.started", 8, {"tool_call_id": "verify"}),
+                 event("tool.completed", 9, {"tool_call_id": "verify", "response": "done"})],
+        "unfinished_tool": [event("tool.started", 8, {"tool_call_id": "verify"})],
+        "user": [event("message.observed", 8, {"message": {"role": "user", "content": "再查询另一笔订单"}})],
+        "model": [event("model.call.started", 8, {"model": "fixture"}, call="unfinished")],
+        "child_model": [
+            event("trace.started", 8, {}, trace="child", parent_trace="agent-run"),
+            event("model.call.started", 9, {"model": "fixture"}, trace="child", call="child-model"),
+            event("model.call.completed", 10, {"response": {"role": "assistant", "content": "子 Agent 输出",
+                                                           "finish_reason": "stop"}}, trace="child", call="child-model"),
+        ],
+    }.get(later, [])
+    raw = snapshot_archive(parts, model_response=response, trailing=trailing, status=root_status)
+    trace, = parse_upload(raw, "snapshot.zip", workbench=True)
+    evidence, _, stats = build_evidence(trace.model_copy(update={"outcome": "succeeded"}))
+    assert stats["delivery"]["reason"] == reason
+    if reason == "model_output":
+        assert evidence["final_delivery"]["text"] == "来自模型的最终答复"
+        assert stats["delivery"]["evidence"]["step"] == 6
+    elif reason == "completion_reference":
+        assert evidence["final_delivery"]["text"] == "来自快照的最终答复"
+    else:
+        assert evidence["final_delivery"] is None
+
+
+def test_message_block_references_keep_original_positions_in_replay_and_diagnosis():
+    from tracelens.api.playground import prepare_gdeclaw
+
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "message-blocks"},
+        event("model.call.started", 1, {"model": "fixture", "messages": [
+            {"role": "user", "content": [{"_trajectory_block_ref": "question.json.gz"}]},
+        ]}, call="llm"),
+        event("model.call.completed", 2, {"response": {"role": "assistant", "content": [
+            {"_trajectory_block_ref": "answer.json.gz"}, {"_trajectory_block_ref": "not-a-block.json"},
+            {"_trajectory_block_ref": "cycle.json"},
+        ]}}, call="llm"),
+    ]
+    raw = packed([
+        ("events.jsonl", b"\n".join(map(encode, rows))),
+        ("_blobs/question.json.gz", compress(encode("请查询订单"))),
+        ("_blobs/answer.json.gz", compress(encode({"type": "text", "text": "查询完成"}))),
+        ("_blobs/not-a-block.json", encode(["not a single block"])),
+        ("_blobs/cycle.json", encode({"_trajectory_block_ref": "cycle.json"})),
+    ])
+    trace, = parse_upload(raw, "blocks.zip", workbench=True)
+    data = trace.model_dump()
+    replay = prepare_gdeclaw({"title": trace.title, "data": data}, "gdeclaw-2")
+    assert replay["parameters"]["messages"] == [{"role": "user", "content": [{"type": "text", "text": "请查询订单"}]}]
+    response = archived_event_packet(data, 2)["event"]["data"]["response"]["content"]
+    assert response == [{"type": "text", "text": "查询完成"}, {"_gdeclaw_unavailable": "invalid_block"},
+                        {"_gdeclaw_unavailable": "nested_reference"}]
+    assert [link["path"][-2:] for link in trace.gdeclaw.records[2]["_content_refs"]] == [
+        [0, "_trajectory_block_ref"], [1, "_trajectory_block_ref"], [2, "_trajectory_block_ref"],
+    ]
+    trace.outcome = "failed"
+    projected, _ = project_failure_trace(trace)
+    assert projected.messages[2].step == 2 and "查询完成" in projected.messages[2].content
 
 
 def test_non_recoverable_blob_positions_are_marked_without_file_locators():
@@ -779,7 +936,7 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v4"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v5"
     assert "input_snapshot" not in conclusion
     stored_text = client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
     assert stored_text != text

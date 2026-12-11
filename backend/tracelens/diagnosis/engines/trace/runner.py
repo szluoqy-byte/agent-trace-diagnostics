@@ -10,7 +10,7 @@ from .assessment import Assessment, assess
 from .evidence import build_evidence
 
 
-ENGINE_VERSION = "trace-s-v7"
+ENGINE_VERSION = "trace-s-v8"
 REFERENCE = "https://arxiv.org/abs/2510.02837"
 
 

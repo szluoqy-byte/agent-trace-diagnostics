@@ -7,7 +7,7 @@ from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.adapters.deepagent import payload
 from tracelens.trajectories.models import AgentIdentity, GDEClawProvenance, Message, Trajectory
 from ..gdeclaw_performance import without_performance
-from .gdeclaw_blobs import BODY, FIELDS, MAX_BLOB_TOTAL, UNAVAILABLE
+from .gdeclaw_blobs import BLOCK, BODY, FIELDS, MAX_BLOB_TOTAL, UNAVAILABLE
 
 
 HEADER = "session.header"
@@ -136,7 +136,7 @@ def message_text(content):
 
 def blob_count(value):
     if isinstance(value, dict):
-        return len(value.keys() & {BODY, UNAVAILABLE, *FIELDS}) + sum(blob_count(item) for item in value.values())
+        return len(value.keys() & {BODY, BLOCK, UNAVAILABLE, *FIELDS}) + sum(blob_count(item) for item in value.values())
     if isinstance(value, list):
         return sum(blob_count(item) for item in value)
     return 0

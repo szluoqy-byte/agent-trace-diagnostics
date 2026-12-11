@@ -13,7 +13,7 @@ from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
-PROJECTION_VERSION = "gdeclaw-evidence-v4"
+PROJECTION_VERSION = "gdeclaw-evidence-v5"
 BODY_BYTES = 128 * 1024
 ROW_BYTES = 12 * 1024
 FIELDS = {

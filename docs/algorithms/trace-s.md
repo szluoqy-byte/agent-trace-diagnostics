@@ -17,12 +17,12 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 | 新增步骤 | 处理方式 | 模型调用 |
 | --- | --- | --- |
-| 评估前的最终交付识别 | GDEClaw 优先从根 Agent 的 `trace.completed.data.messages` 回查本轮 assistant 消息，也可使用完成事件的显式 `output` 或 `structured_output`。DeepAgent 和 OTel 优先使用根 Agent 的显式输出。回退到模型或 assistant 输出时，核对当前轮次和后续工具活动。 [交付识别](../../backend/tracelens/diagnosis/engines/trace/delivery.py) | 无。 |
+| 评估前的最终交付识别 | GDEClaw 优先从根 Agent 的 `trace.completed.data.messages` 核验本轮唯一的 assistant 消息。对于累积快照，从尾部按需展开消息块，使用最后一次工具请求或结果之后的正文和交付件。完成事件也可提供显式 `output` 或 `structured_output`。交付缺失或无法读取时，可从本轮最近的模型终态回退，并核对结束原因、后续动作和工具状态。DeepAgent 和 OTel 优先使用根 Agent 的显式输出。 [交付识别](../../backend/tracelens/diagnosis/engines/trace/delivery.py) | 无。 |
 | 评估前的证据分批 | 证据 JSON 超过 16 KiB 或评估对象超过 6 个时，将异常恢复和执行效率分别分批。每批最多 6 个对象，继续按字节数分拆，直到单对象批次。效率候选可携带完整的长入参和返回，只要单对象加任务目标和最终交付后仍在证据预算内。预算外的正文保留预览供定位。恢复和前序对照可使用标明截断的短片段。 [分批实现](../../backend/tracelens/diagnosis/engines/trace/assessment.py) | 单批评估一次。 |
 | 模型结果的格式与引用校验 | 接受裸 JSON 或完整包在单个 Markdown 围栏中的 JSON，随后校验结构、候选及证据引用。有效条目保留，只补评待核验对象。首次响应仍无法解析且含多个对象时，将该批拆成两半分别补评。空响应、截断和其余校验失败沿用一次纠正请求。 [逐项核验](../../backend/tracelens/diagnosis/engines/trace/assessment.py) | 拆批时最多追加两次生成，各补评批次执行一次。 |
 | 评估后的覆盖与证据投影 | 效率报告分别展示全轨迹覆盖率和本轮候选完成率，记录尝试读取、预算未读、预览截断、归档正文或引用不可用，以及模型未核验和补评后仍无法解析的对象数。正文不可用与预览截断同时出现时归入正文不可用。覆盖不足时不计算总体分数。全无有效评估时标记作业失败，有有效结果时保留证据链接和使用量。 [报告输出](../../backend/tracelens/diagnosis/engines/trace/runner.py) | 无。 |
 
 ## 运行、结果与验证
 
-- `trace-s-v7` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。新增回归核对性能字段分离后工具报文、最终交付和恢复候选的内容。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+- `trace-s-v8` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。交付回归覆盖累积快照、外置消息块、受控模型回退、跨轮和后续工具活动。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 - 回归覆盖档位边界、1021 步合成长轨迹的定向补评，以及 114 次调用的 GDEClaw 归档。归档测试核对读取 64 次正文、完整保留可装入批次的长报文、解析有效引用，以及区分缺失引用和超预算正文。 [过程评估回归](../../backend/tests/test_trace_quality.py) · [GDEClaw ZIP 回归](../../backend/tests/test_gdeclaw_archive.py)

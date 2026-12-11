@@ -65,13 +65,13 @@ class GDEClawReader:
         return [candidate for candidate in self.observed.get((self.scope(record), reference), [])
                 if self.order[candidate] < self.order[number]]
 
-    def event(self, number, fields=None, *, follow_messages=True, record=None):
+    def event(self, number, fields=None, *, follow_messages=True, expand_blocks=True, record=None):
         record = self.raw(number) if record is None else record
         if fields is not None:
             data = object_value(record.get("data"))
             record = {**record, "data": {key: value for key, value in data.items() if key in fields or key == BODY}}
         if not follow_messages:
-            return self.resolver.expand(record) if self.resolver else (record, [])
+            return self.resolver.expand(record, expand_blocks=expand_blocks) if self.resolver else (record, [])
 
         resolver = self.resolver or BlobResolver()
         links = []
@@ -86,7 +86,7 @@ class GDEClawReader:
             if reference not in messages:
                 source = object_value(self.raw(sources[0]).get("data"))
                 expanded, nested = resolver.expand({key: value for key, value in source.items()
-                                                    if key in {"message", BODY}})
+                                                    if key in {"message", BODY}}, expand_blocks=expand_blocks)
                 links.extend(nested)
                 message = object_value(expanded).get("message")
                 messages[reference] = message, len(json.dumps(message, ensure_ascii=False).encode())
@@ -98,7 +98,7 @@ class GDEClawReader:
                 raise ArchiveBodyLimit("GDEClaw 单条事件展开后的消息正文超过大小上限")
             return message, None
 
-        expanded, direct = resolver.expand(record, message_lookup=lookup)
+        expanded, direct = resolver.expand(record, message_lookup=lookup, expand_blocks=expand_blocks)
         return expanded, direct + links
 
 

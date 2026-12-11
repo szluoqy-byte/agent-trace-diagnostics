@@ -13,6 +13,7 @@ from zlib import error as CompressionError
 MAX_BLOB_BYTES = 20 * 1024 * 1024
 MAX_BLOB_TOTAL = 40 * 1024 * 1024
 BODY = "_trajectory_blob_ref"
+BLOCK = "_trajectory_block_ref"
 FIELDS = {"toolset_ref": "toolset", "model_config_ref": "model_config"}
 MESSAGE_LISTS = {"removed_message_refs": "removed_messages", "after_message_refs": "after_messages"}
 UNAVAILABLE = "_gdeclaw_unavailable"
@@ -138,7 +139,7 @@ class BlobResolver:
             if isinstance(value, dict):
                 for key, child in value.items():
                     location = path + [key]
-                    if key == BODY or key in FIELDS:
+                    if key in {BODY, BLOCK} or key in FIELDS:
                         append(child, location)
                     elif key in MESSAGE_LISTS and isinstance(child, list):
                         for index, reference in enumerate(child):
@@ -181,8 +182,8 @@ class BlobResolver:
         self.cache[member] = result
         return result
 
-    def expand(self, value, *, message_lookup=None):
-        """Replace archive locators with captured values and track resolution separately."""
+    def expand(self, value, *, message_lookup=None, expand_blocks=True, stop_at=None):
+        """Expand archive locators, optionally walking a list tail to a resolved boundary."""
         links = []
         expanded_bytes = 0
 
@@ -230,6 +231,23 @@ class BlobResolver:
                 return [walk(value, stack) for value in item]
             if not isinstance(item, dict):
                 return item
+            if BLOCK in item:
+                if not expand_blocks:
+                    return item
+                link_index = len(links)
+                found, block = resolve(item[BLOCK], stack)
+                if not found or isinstance(block, dict) and UNAVAILABLE in block:
+                    return block
+                if isinstance(block, str):
+                    block = {"type": "text", "text": block}
+                if isinstance(block, dict):
+                    if isinstance(block.get("type"), str) and block["type"]:
+                        return merge_fields({key: child for key, child in item.items() if key != BLOCK}, block)
+                    if isinstance(text := block.get("text", block.get("content")), str):
+                        return merge_fields({key: child for key, child in item.items() if key != BLOCK},
+                                            {**block, "type": "text", "text": text})
+                links[link_index]["status"] = "invalid_block"
+                return {UNAVAILABLE: "invalid_block"}
             output = {key: walk(value, stack) for key, value in item.items()
                       if key != BODY and key not in FIELDS}
             for key, field in MESSAGE_LISTS.items():
@@ -263,6 +281,14 @@ class BlobResolver:
                         output.setdefault(field, body)
             return output
 
+        if stop_at is not None:
+            tail = []
+            for item in reversed(value):
+                block = walk(item, ())
+                tail.append(block)
+                if stop_at(block):
+                    break
+            return list(reversed(tail)), links
         return walk(value, ()), links
 
 

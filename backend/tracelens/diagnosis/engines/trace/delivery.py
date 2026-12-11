@@ -13,7 +13,11 @@ from tracelens.trajectories.gdeclaw_replay import stream_response
 
 AGENT_KINDS = {"AGENT", "INVOKE_AGENT", "AGENT_TASK"}
 TOOL_REQUESTS = {"tool_call", "tool_calls", "tool_use", "function_call"}
+TOOL_RESULTS = {"tool_result", "tool_results", "tool_call_response", "tool_output", "function_result", "function_call_output"}
+TOOL_BOUNDARIES = TOOL_REQUESTS | TOOL_RESULTS
 STOP_REASONS = TOOL_REQUESTS | {"length", "timeout", "cancelled", "incomplete", "max_tokens", "refusal"}
+MODEL_TERMINALS = {"stop", "end_turn", "stop_sequence", "complete", "completed", "success", "finished"}
+UNAVAILABLE_DELIVERY = {"external_reference", "missing_reference", "ambiguous_reference", "empty"}
 ARTIFACT_FIELDS = ("name", "filename", "path", "file_id", "artifact_id", "id", "media_type")
 
 
@@ -98,13 +102,18 @@ def content_text(content):
     return ""
 
 
+def finish_reasons(call, message, finish_reason=None):
+    finish = str(finish_reason or message.get("finished_reason") or message.get("finish_reason")
+                 or call.get("finish_reason") or "")
+    return {reason.strip().lower().replace("-", "_") for reason in finish.split(",") if reason.strip()}
+
+
 def candidate(call, message, method, *, step=None, explicit=False, finish_reason=None):
     if isinstance(message, str):
         message = {"content": message}
     message = obj(message)
     result = Delivery(source=call, step=step)
-    finish = str(finish_reason or message.get("finished_reason") or call.get("finish_reason") or "")
-    reasons = {reason.strip().lower().replace("-", "_") for reason in finish.split(",")}
+    reasons = finish_reasons(call, message, finish_reason)
     if (any(failed_finish(reason) for reason in reasons)
             or str(call.get("status_code")).lower() in {"error", "failed", "status_code_error", "2"}
             or message.get("error") or message.get("refusal")):
@@ -114,20 +123,23 @@ def candidate(call, message, method, *, step=None, explicit=False, finish_reason
         return replace(result, reason="intermediate")
     content = message.get("parts", message.get("content"))
     structured_output = message.get("structured_output")
+    pending_tool = False
     if explicit and content is None and structured_output is None:
         structured_output = message.get("output", message.get("result"))
     if isinstance(content, list):
-        requests = [index for index, part in enumerate(content) if isinstance(part, dict)
-                    and isinstance(part.get("type"), str) and part["type"] in TOOL_REQUESTS]
-        if requests:
+        boundaries = TOOL_BOUNDARIES if method == "completion_reference" else TOOL_REQUESTS
+        last_tool = next((index for index in reversed(range(len(content))) if isinstance(part := content[index], dict)
+                          and isinstance(kind := part.get("type"), str) and kind in boundaries), None)
+        if last_tool is not None:
             if not explicit:
                 return replace(result, reason="intermediate")
-            # A root Agent may aggregate progress and tool requests. Use only
-            # its delivered blocks after the last recorded tool request.
-            content = content[requests[-1] + 1:]
+            pending_tool = obj(content[last_tool])["type"] in TOOL_REQUESTS
+            content = content[last_tool + 1:]
     if blob_count(content) or blob_count(structured_output) or "_trajectory_blob_ref" in message:
         return replace(result, reason="external_reference")
     text = content_text(content)
+    if pending_tool and method == "completion_reference" and not text and not structured_output:
+        return replace(result, reason="intermediate")
     if not text:
         if isinstance(structured_output, (dict, list)) and structured_output:
             text = structured(structured_output)
@@ -147,14 +159,14 @@ def gdeclaw_order(call):
     return call["end_order"] if call["end_order"] is not None else call["start_order"] if call["start_order"] is not None else -1
 
 
-def gdeclaw_output(call, reader):
+def gdeclaw_output(call, reader, *, expand_blocks=True):
     if reader is None:
         return call["output"]
     fields = {"LLM": {"response", "output"}, "message.observed": {"message"}}[call["kind"]]
     for number in reversed(call["records"]):
         if reader.records[number - 1]["type"] in {"message.observed", "model.call.completed"}:
             try:
-                event, _ = reader.event(number, fields, follow_messages=False)
+                event, _ = reader.event(number, fields, follow_messages=False, expand_blocks=expand_blocks)
             except ArchiveBodyLimit:
                 return {"content": {UNAVAILABLE: "size_limit"}}
             data = obj(event.get("data"))
@@ -171,12 +183,31 @@ def gdeclaw_output(call, reader):
     return None
 
 
-def completed_message(root, messages, scoped, turn, reader=None):
+def snapshot_output(call, reader):
+    output = gdeclaw_output(call, reader, expand_blocks=False)
+    message = obj(output)
+    field = "parts" if "parts" in message else "content"
+    if reader is None or not reader.resolver or not isinstance(content := message.get(field), list):
+        return output
+
+    def boundary(block):
+        kind = block.get("type") if isinstance(block, dict) else None
+        return blob_count(block) or isinstance(kind, str) and kind in TOOL_BOUNDARIES
+
+    try:
+        tail, _ = reader.resolver.expand(content, stop_at=boundary)
+    except ArchiveBodyLimit:
+        tail = [{UNAVAILABLE: "size_limit"}]
+    return {**message, field: tail}
+
+
+def completed_message(root, messages, scoped, roles, turn, reader=None):
     observed = defaultdict(list)
     end = gdeclaw_order(root)
+    root_trace = (gdeclaw_record(root, resolved=False) or {}).get("trace")
     for call in scoped:
-        if call["kind"] == "message.observed" and gdeclaw_order(call) <= end:
-            if (record := gdeclaw_record(call)) and isinstance(record.get("id"), str):
+        if call["kind"] == "message.observed" and gdeclaw_order(call) < end:
+            if (record := gdeclaw_record(call)) and record.get("trace") == root_trace and isinstance(record.get("id"), str):
                 observed[record["id"]].append(call)
     responses, unresolved = [], []
     for index, item in enumerate(messages):
@@ -184,20 +215,82 @@ def completed_message(root, messages, scoped, turn, reader=None):
         if not isinstance(reference, str) or not reference:
             continue
         prior = observed.get(reference, [])
-        matches = [call for call in prior if gdeclaw_order(call) >= turn]
-        if not prior or len(matches) > 1:
-            unresolved.append((index, "ambiguous_reference" if matches else "missing_reference"))
-        elif matches and obj(matches[0]["output"]).get("role") in {"assistant", None}:
-            output = gdeclaw_output(matches[0], reader)
-            if obj(output).get("role") == "assistant":
-                responses.append((index, matches[0], output))
+        if len(prior) != 1:
+            unresolved.append((index, "ambiguous_reference" if prior else "missing_reference"))
+        elif gdeclaw_order(call := prior[0]) > turn and roles.get(call["span_id"]) == "assistant":
+            responses.append((index, call))
     chosen = max(responses, key=lambda entry: gdeclaw_order(entry[1]), default=None)
     if unresolved and (chosen is None or unresolved[-1][0] > chosen[0]):
         return Delivery(unresolved[-1][1], root, step=end)
     if chosen:
-        _, call, output = chosen
-        return candidate(call, output, "completion_reference", step=gdeclaw_order(call))
+        _, call = chosen
+        return candidate(call, snapshot_output(call, reader), "completion_reference", explicit=True, step=gdeclaw_order(call))
     return None
+
+
+def gdeclaw_activity_candidate(call, reader, turn, last_tool, *, require_terminal=False):
+    order = gdeclaw_order(call)
+    is_model = call["kind"] == "LLM"
+    if is_model and call.get("start_order") is not None and call["start_order"] <= turn:
+        return Delivery("prior_turn", call, step=order)
+    output = gdeclaw_output(call, reader)
+    finish = None
+    if is_model and (choice := model_choice(obj(output))):
+        envelope = obj(output)
+        output = {**obj(choice.get("message")), **{key: envelope[key] for key in ("error", "refusal") if key in envelope}}
+        finish = choice.get("finish_reason")
+    method = "model_output" if is_model else "assistant_event"
+    result = candidate(call, output, method, step=order, finish_reason=finish)
+    if not result.text:
+        return result
+    if require_terminal:
+        reasons = finish_reasons(call, obj(output), finish)
+        if not reasons or not reasons <= MODEL_TERMINALS:
+            return replace(result, reason="intermediate", text="")
+    if last_tool > order:
+        return replace(result, reason="later_tool", text="")
+    return result
+
+
+def root_completion_delivery(root, completion, scoped, roles, turn, reader):
+    end = gdeclaw_order(root)
+    data = obj(completion.get("data"))
+    original = gdeclaw_record(root, resolved=False)
+    if reader is not None:
+        number = next(number for number in reversed(root["records"])
+                      if reader.records[number - 1]["type"] == "trace.completed")
+        original = reader.raw(number)
+        try:
+            resolved, _ = reader.event(number, {"output", "structured_output", "messages", "status", "error"},
+                                       follow_messages=False, expand_blocks=False, record=original)
+            data = obj(resolved.get("data"))
+        except ArchiveBodyLimit:
+            data = {"output": {UNAVAILABLE: "size_limit"}}
+    status = str(data.get("status") or root.get("status_code") or "").strip().lower().replace("-", "_")
+    if status in {"2", "timed_out", "aborted"} or failed_finish(status) or status in STOP_REASONS or data.get("error"):
+        return Delivery("failed_output", root, step=end)
+    if status in {"running", "in_progress", "pending", "queued"}:
+        return Delivery("intermediate", root, step=end)
+    # Message IDs must be checked against the original capture before block expansion.
+    messages = obj(original.get("data")).get("messages", data.get("messages"))
+    reference = completed_message(root, messages, scoped, roles, turn, reader) if isinstance(messages, list) else None
+    if reference and reference.text:
+        return reference
+    if data.get("output") is None and data.get("structured_output") is None:
+        return reference
+    if reader and reader.resolver:
+        try:
+            data, _ = reader.resolver.expand({key: data[key] for key in ("output", "structured_output") if key in data})
+        except ArchiveBodyLimit:
+            data = {"output": {UNAVAILABLE: "size_limit"}}
+    output = data.get("output")
+    message = output if isinstance(output, dict) and any(
+        key in output for key in ("content", "parts", "structured_output", "role", "tool_calls")
+    ) else {"content": output, "structured_output": data.get("structured_output")}
+    if obj(message).get("role", "assistant") != "assistant":
+        return reference
+    result = candidate(root, message, "agent_output", explicit=True, step=end)
+    return result if result.text else reference or result
 
 
 def gdeclaw_delivery(calls, by_span, scopes, reader=None):
@@ -214,56 +307,35 @@ def gdeclaw_delivery(calls, by_span, scopes, reader=None):
         if call["kind"] != "message.observed":
             continue
         role = obj(call["output"]).get("role")
-        roles[call["span_id"]] = role or obj(gdeclaw_output(call, reader)).get("role")
+        roles[call["span_id"]] = role or obj(gdeclaw_output(call, reader, expand_blocks=False)).get("role")
     turn = max((gdeclaw_order(call) for call in scoped if roles.get(call["span_id"]) == "user"), default=-1)
-    if root and (completion := gdeclaw_record(root)) and gdeclaw_order(root) > turn:
-        data = obj(completion.get("data"))
-        # Validate native message IDs against the original capture. The normalized
-        # completion supplies inline bodies for display and the explicit output.
-        original = gdeclaw_record(root, resolved=False)
-        if reader is not None:
-            number = next(number for number in reversed(root["records"])
-                          if reader.records[number - 1]["type"] == "trace.completed")
-            original = reader.raw(number)
-            try:
-                resolved, _ = reader.event(number, {"output", "structured_output", "messages"}, follow_messages=False)
-                data = obj(resolved.get("data"))
-            except ArchiveBodyLimit:
-                data = {"output": {"content": {UNAVAILABLE: "size_limit"}}}
-        messages = obj(original.get("data")).get("messages", data.get("messages"))
-        reference = completed_message(root, messages, scoped, turn, reader) if isinstance(messages, list) else None
-        if reference and reference.text:
-            return reference
-        if data.get("output") is not None or data.get("structured_output") is not None:
-            output = data.get("output")
-            message = output if isinstance(output, dict) and any(
-                key in output for key in ("content", "parts", "structured_output", "role", "tool_calls")
-            ) else {"content": output, "structured_output": data.get("structured_output")}
-            if not isinstance(message, dict) or message.get("role", "assistant") == "assistant":
-                result = candidate(root, message, "agent_output", explicit=True, step=gdeclaw_order(root))
-                if result.text:
-                    return result
-                reference = reference or result
-        if reference:
-            return reference
-
-    activity = [call for call in scoped if gdeclaw_order(call) > turn and (
-        call["kind"] == "LLM" or roles.get(call["span_id"]) == "assistant"
-    )]
+    completion = gdeclaw_record(root) if root and gdeclaw_order(root) > turn else None
+    reference = root_completion_delivery(root, completion, scoped, roles, turn, reader) if completion else None
+    if reference and reference.reason not in UNAVAILABLE_DELIVERY:
+        return reference
+    activity = [call for call in scoped if gdeclaw_order(call) > turn
+                and (not completion or gdeclaw_order(call) < gdeclaw_order(root))
+                and (call["kind"] == "LLM" or roles.get(call["span_id"]) == "assistant")]
     last = max(activity, key=gdeclaw_order, default=None)
     if last is None:
-        return Delivery()
-    order = gdeclaw_order(last)
-    if last["kind"] == "LLM" and last.get("start_order") is not None and last["start_order"] <= turn:
-        return Delivery("prior_turn", last, step=order)
-    method = "assistant_event" if last["kind"] == "message.observed" else "model_output"
-    result = candidate(last, gdeclaw_output(last, reader), method, step=order)
-    if not result.text:
+        return reference or Delivery()
+    tools = [call for call in calls if tool_kind(call) and is_descendant(call, owner, by_span)]
+    last_tool = max((gdeclaw_order(call) for call in tools), default=-1)
+    result = reference or gdeclaw_activity_candidate(last, reader, turn, last_tool)
+    if not completion or result.reason not in UNAVAILABLE_DELIVERY:
         return result
-    if any(tool_kind(call) and is_descendant(call, owner, by_span) and gdeclaw_order(call) > order
-           for call in calls):
-        return replace(result, reason="later_tool", text="")
-    return result
+    # A verified model terminal can replace an unreadable delivery, but not
+    # a newer unrelated assistant action or an unfinished tool in this turn.
+    if last["kind"] == "message.observed" and last is not result.source:
+        if gdeclaw_activity_candidate(last, reader, turn, last_tool).reason not in UNAVAILABLE_DELIVERY:
+            return result
+    if any(call["end_order"] is None and gdeclaw_order(call) > turn for call in tools):
+        return result
+    model = max((call for call in activity if call["kind"] == "LLM"), key=gdeclaw_order, default=None)
+    if model is None:
+        return result
+    fallback = gdeclaw_activity_candidate(model, reader, turn, last_tool, require_terminal=True)
+    return fallback if fallback.text else result
 
 
 def span_delivery(trace, calls, by_span, scopes):
