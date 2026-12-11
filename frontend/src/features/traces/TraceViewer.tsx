@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, ChevronDown } from 'lucide-react'
 import type { Evidence, Message, OTelProvenance, OTelSpan } from '../../types'
 import GDEClawPacket from './GDEClawPacket'
+import GDEClawPerformance from './GDEClawPerformance'
 import { revealTraceItem } from './revealTraceItem'
 
 function MessageSources({message, spans}: {message:Message; spans:Map<string,OTelSpan>}) {
@@ -19,10 +20,13 @@ interface Props {
   otel?: OTelProvenance | null
   gdeclaw?: boolean
   gdeclawArchiveId?:string
+  performanceTraceId?: string
+  performanceSteps?: ReadonlySet<number>
   sourceCalls?: ReadonlyMap<number, string>
   onOpenCall?: (spanId: string) => void
 }
-export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId, sourceCalls, onOpenCall}: Props) {
+export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId,
+  performanceTraceId, performanceSteps, sourceCalls, onOpenCall}: Props) {
   const [query, setQuery] = useState('')
   const [role, setRole] = useState('all')
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -64,6 +68,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
       <pre>{renderContent(m)}</pre>{m.content.length > 900 ? <button className="text-button expand-button" aria-expanded={expanded.has(m.step)} onClick={() => setExpanded(old => {const next=new Set(old); if(next.has(m.step)) next.delete(m.step); else next.add(m.step); return next})}><ChevronDown size={13}/>{expanded.has(m.step) ? '收起内容' : `展开完整内容 (${m.content.length.toLocaleString()} 字符)`}</button> : null}
       {sourceCalls?.has(m.step) && onOpenCall ? <button type="button" className="text-button" onClick={() => onOpenCall(sourceCalls.get(m.step)!)}>查看来源调用</button> : null}
       {selection?.step === m.step && selection.field_path ? <p className="muted">来源字段 <code>{selection.field_path}</code></p> : null}
+      {performanceTraceId && performanceSteps?.has(m.step) ? <GDEClawPerformance traceId={performanceTraceId} step={m.step}/> : null}
       {gdeclawArchiveId ? <GDEClawPacket traceId={gdeclawArchiveId} steps={[m.step]}/> : null}
       {m.source_refs?.length ? <MessageSources message={m} spans={spans}/> : null}</div>
     </article>) : <div className="empty">没有匹配的消息<button className="secondary small" onClick={()=>{setQuery('');setRole('all')}}>清除搜索和筛选</button></div>}</div>

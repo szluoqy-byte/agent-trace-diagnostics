@@ -6,6 +6,7 @@ from pathlib import Path
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.adapters.deepagent import payload
 from tracelens.trajectories.models import AgentIdentity, GDEClawProvenance, Message, Trajectory
+from ..gdeclaw_performance import without_performance
 from .gdeclaw_blobs import BODY, FIELDS, MAX_BLOB_TOTAL, UNAVAILABLE
 
 
@@ -48,10 +49,10 @@ def object_value(value):
 
 
 def tool_evidence_result(value, *, name=None, state=None, execution=None):
-    """Remove verified repeats from the evidence view of a tool response."""
+    """Keep tool evidence while removing capture metrics and verified repeats."""
     if not isinstance(value, dict):
         return value
-    result = value.copy()
+    result = without_performance(value) if value.get("type") == "tool_result" else value.copy()
     if value.get("type") == "tool_result" and "output" in value:
         for key, recorded in (("name", name), ("state", state)):
             if isinstance(recorded, str) and result.get(key) == recorded:
@@ -74,11 +75,16 @@ def tool_evidence_result(value, *, name=None, state=None, execution=None):
             metadata["gdeclaw_skill_invocation_origin"] = origin
         else:
             metadata.pop("gdeclaw_skill_invocation_origin")
+    if value.get("type") == "tool_result":
+        metadata = without_performance(metadata)
+        if "shell_execution" in metadata:
+            metadata["shell_execution"] = without_performance(metadata["shell_execution"])
+        execution = without_performance(execution)
     if isinstance(execution, dict) and execution and metadata.get("shell_execution") == execution and (
         json.dumps(metadata["shell_execution"], sort_keys=True) == json.dumps(execution, sort_keys=True)
     ):
         metadata = {key: item for key, item in metadata.items() if key != "shell_execution"}
-    if metadata is not original_metadata:
+    if metadata != original_metadata:
         if metadata:
             result["metadata"] = metadata
         else:
@@ -98,15 +104,20 @@ def ordered_records(records):
     return sorted(enumerate(records, 1), key=lambda item: (item[1]["seq"], item[0]))
 
 
+def execution_failed(execution):
+    return (str(execution.get("status")).lower() in {"error", "failed", "timeout", "timed_out"}
+            or execution.get("timed_out") is True
+            or (type(execution.get("exit_code")) is int and execution["exit_code"] != 0))
+
+
 def event_failed(record):
     data = object_value(record.get("data"))
     execution = object_value(data.get("execution"))
     return (
         record["type"].endswith((".error", ".failed", ".timeout"))
         or any(str(status).lower() in {"error", "failed", "timeout", "timed_out"}
-               for status in (data.get("status"), data.get("state"), execution.get("status")))
-        or execution.get("timed_out") is True
-        or (type(execution.get("exit_code")) is int and execution["exit_code"] != 0)
+               for status in (data.get("status"), data.get("state")))
+        or execution_failed(execution)
         or bool(data.get("error"))
         or object_value(data.get("response")).get("success") is False
         or object_value(data.get("response")).get("isError") is True
@@ -144,7 +155,9 @@ def event_message(record, record_number, step, *, content=None):
     if content is None:
         data_for_diagnosis = {key: value for key, value in record.items()
                               if key not in {"chat_id", "user_id", "_source_range", "_has_input", "_has_output",
-                                             "_has_request", "_content_refs"}}
+                                             "_has_request", "_has_performance", "_content_refs"}}
+        if "data" in data_for_diagnosis:
+            data_for_diagnosis["data"] = without_performance(data_for_diagnosis["data"])
         content = json.dumps(payload(data_for_diagnosis), ensure_ascii=False, indent=2)
     operation = data.get("tool_name") or data.get("model") or kind
     return Message(step=step, role=role, content=content, name=str(operation),

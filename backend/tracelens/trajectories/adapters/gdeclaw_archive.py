@@ -12,8 +12,9 @@ from zlib import error as CompressionError
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from tracelens.trajectories.models import GDEClawArchive
 
+from ..gdeclaw_performance import capture_performance
 from .gdeclaw import ArchiveExpansionBudget, convert_gdeclaw, is_gdeclaw, object_value, task_goal
-from .gdeclaw_blobs import BlobResolver, JSON_OPTIONS, open_archive
+from .gdeclaw_blobs import BODY, BlobResolver, JSON_OPTIONS, open_archive
 
 
 MAX_ARCHIVE_MEMBERS = 2000
@@ -45,8 +46,9 @@ def event_index(event, offset, length, resolver):
     indexed["_has_input"] = any(data.get(key) is not None for key in ("input", "arguments", "messages"))
     indexed["_has_output"] = any(data.get(key) is not None for key in ("response", "output", "result", "message", "summary"))
     indexed["_has_request"] = (
-        any(key in data for key in ("messages", "request", "input")) or "_trajectory_blob_ref" in data
+        any(key in data for key in ("messages", "request", "input")) or BODY in data
     )
+    indexed["_has_performance"] = bool(capture_performance(data) or BODY in data)
     if references := resolver.index(event):
         indexed["_content_refs"] = references
     return indexed

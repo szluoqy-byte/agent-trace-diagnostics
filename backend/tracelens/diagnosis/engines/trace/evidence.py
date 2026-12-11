@@ -3,7 +3,7 @@
 import json
 
 from tracelens.trajectories.adapters.deepagent import decoded, obj, payload
-from tracelens.trajectories.adapters.gdeclaw import blob_count, tool_evidence_result
+from tracelens.trajectories.adapters.gdeclaw import blob_count, execution_failed, tool_evidence_result
 from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.execution_view import execution_view
@@ -16,8 +16,9 @@ from .delivery import AGENT_KINDS, observed_delivery, tool_kind
 
 MIN_TOOL_CALL_BUDGET = 32
 MAX_EVIDENCE_BYTES = 16 * 1024
-GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v3"
+GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v4"
 TOOL_PAYLOAD_FIELDS = {"input", "arguments", "response", "output", "result"}
+EXECUTION_SIGNALS = ("status", "timed_out", "exit_code", "signal")
 
 
 def tool_call_budget(total):
@@ -40,7 +41,7 @@ def tool_attributes(call, *, otel):
     return _attributes(raw.get("attributes") or []) if otel else obj(raw.get("attributes"))
 
 
-def tool_failed(call, attrs, output):
+def tool_failed(call, attrs, output, execution=None):
     response = output if isinstance(output, dict) else {}
     http_status = attrs.get("http.response.status_code", attrs.get("http.status_code", ""))
     return (
@@ -49,6 +50,7 @@ def tool_failed(call, attrs, output):
         or attrs.get("success") is False or bool(attrs.get("error.type") or attrs.get("error.message"))
         or (str(http_status).isdigit() and int(http_status) >= 400)
         or response.get("success") is False or response.get("isError") is True or bool(response.get("error"))
+        or execution_failed(execution or {})
     )
 
 
@@ -78,12 +80,13 @@ def assessment_input(goal, delivery, calls, *, efficiency=(), recovery=None):
             "efficiency_candidates": list(efficiency), "recovery_candidates": recovery or {}}
 
 
-def tool_row(key, call, name, args, result_evidence, failed, *, context, gdeclaw):
+def tool_row(key, name, args, result_evidence, failed, *, context, gdeclaw, execution):
     arguments, result = (payload_text(payload(value)) for value in (args, result_evidence))
     unavailable = bool(gdeclaw and (blob_count(args) or blob_count(result_evidence)))
-    row = {"tool": str(name)[:160], "arguments": arguments, "result": result, "error_recorded": failed,
-           "duration_ms": round(call["duration_us"] / 1000, 2) if call["duration_us"] is not None else None,
-           "content_truncated": unavailable}
+    row = {"tool": str(name)[:160], "arguments": arguments, "result": result,
+           "error_recorded": failed, "content_truncated": unavailable}
+    if execution:
+        row["execution"] = execution
     if arguments is not None and result is not None and not unavailable:
         goal, delivery = context
         if len(arguments) + len(result) <= MAX_EVIDENCE_BYTES and evidence_bytes(
@@ -100,6 +103,11 @@ def build_evidence(trace):
         with read_gdeclaw(source) as reader:
             return build_from_calls(trace, build_gdeclaw_view(data, hydrate=False), reader)
     return build_from_calls(trace, execution_view(data))
+
+
+def execution_signals(execution):
+    data = obj(execution)
+    return {key: data[key] for key in EXECUTION_SIGNALS if type(data.get(key)) in (str, int, bool)}
 
 
 def gdeclaw_tool_selection(tools, scopes, budget):
@@ -122,7 +130,7 @@ def gdeclaw_tool_selection(tools, scopes, budget):
 
 
 def tool_payload(call, reader):
-    fields = TOOL_PAYLOAD_FIELDS | {"tool_name", "state"}
+    fields = TOOL_PAYLOAD_FIELDS | {"tool_name", "state", "execution"}
     captured = []
     try:
         for number in call["records"]:
@@ -136,15 +144,17 @@ def tool_payload(call, reader):
     except ArchiveBodyLimit:
         missing = {UNAVAILABLE: "size_limit"}
         output = missing if call["has_output"] else None
-        return missing if call["has_input"] else None, output, output
+        return missing if call["has_input"] else None, output, output, None
     args = decoded(payload_field(captured, "input", "arguments"))
+    execution = execution_signals(payload_field(reversed(captured), "execution"))
     for record in reversed(captured):
         value = payload_field((record,), "response", "output", "result")
         if value is not None:
             output = decoded(value)
             data = obj(record.get("data"))
-            return args, output, tool_evidence_result(output, name=data.get("tool_name"), state=data.get("state"))
-    return args, None, None
+            result = tool_evidence_result(output, name=data.get("tool_name"), state=data.get("state"), execution=execution)
+            return args, output, result, execution
+    return args, None, None, execution
 
 
 def build_from_calls(trace, view, reader=None):
@@ -194,20 +204,22 @@ def build_from_calls(trace, view, reader=None):
             if failed:
                 failures.append(key)
             records[key] = call
-            rows[key] = {"tool": str(name)[:160], "arguments": None, "result": None, "error_recorded": failed,
-                         "duration_ms": None, "content_truncated": True}
+            rows[key] = {"tool": str(name)[:160], "arguments": None, "result": None,
+                         "error_recorded": failed, "content_truncated": True}
             coverage["missing_arguments"] += not call["has_input"]
             coverage["missing_result"] += not call["has_output"]
             coverage["unexpanded_payload"] += 1
             continue
         if reader is not None:
-            args, output, result_evidence = tool_payload(call, reader)
+            args, output, result_evidence, execution = tool_payload(call, reader)
         else:
             args, output = map(decoded, (call["input"], call["output"]))
-            result_evidence = tool_evidence_result(output) if trace.gdeclaw else output
-        failed = tool_failed(call, attrs, output)
-        row, is_complete, unavailable = tool_row(key, call, name, args, result_evidence, failed,
-                                                 context=(goal, final_delivery), gdeclaw=trace.gdeclaw is not None)
+            execution = execution_signals(payload_field(reversed(call["raw"]["records"]), "execution")) if trace.gdeclaw else None
+            result_evidence = tool_evidence_result(output, execution=execution) if trace.gdeclaw else output
+        failed = tool_failed(call, attrs, output, execution)
+        row, is_complete, unavailable = tool_row(key, name, args, result_evidence, failed,
+                                                 context=(goal, final_delivery), gdeclaw=trace.gdeclaw is not None,
+                                                 execution=execution)
         partial = row["content_truncated"]
         coverage["missing_arguments"] += row["arguments"] is None
         coverage["missing_result"] += row["result"] is None

@@ -32,12 +32,12 @@ flowchart LR
 
 **适用范围为四个引擎。** DeepAgent、OTel GenAI 和 GDEClaw 导入统一的轨迹模型，并保存原始 span 或会话事件。轨迹模型保留诊断步骤号、采集来源及可用的 Agent 和父子关系。调用视图服务于时序展示和过程评估。需要回查证据时，步骤号与调用编号通过来源映射关联。 [接入契约](../../backend/tracelens/trajectories/ingest.py) · [轨迹模型](../../backend/tracelens/trajectories/models.py) · [调用视图](../../backend/tracelens/trajectories/execution_view.py)
 
-**GDEClaw 归档读取。** ZIP 原样保存，索引记录事件位置与引用。失败诊断、TRACE-S 和 Playground 使用同一个归档读取器，按各自用途读取需要的正文。三个失败引擎与 TRACE-S 共享同一工具报文内的字段去重规则，经核对相同的字段只保留一份，调用记录与异常状态仍可追溯。 [归档读取](../../backend/tracelens/trajectories/gdeclaw_reader.py) · [工具证据归并](../../backend/tracelens/trajectories/adapters/gdeclaw.py)
+**GDEClaw 归档读取。** ZIP 原样保存，索引记录事件位置与引用。失败诊断、TRACE-S 和 Playground 使用同一个归档读取器，按各自用途读取需要的正文。四个引擎精简已识别采集封装中的性能字段，并共享工具报文的去重规则。耗时、首 Token 时间、速率、请求次数和 Token 用量可从步骤按需查看。工具业务入参和返回值中的同名字段仍可举证。执行状态、退出码和调用先后关系用于归因及恢复核验。 [归档读取](../../backend/tracelens/trajectories/gdeclaw_reader.py) · [性能指标](../../backend/tracelens/trajectories/gdeclaw_performance.py) · [工具证据归并](../../backend/tracelens/trajectories/adapters/gdeclaw.py)
 
 ## 2. 任务分流与分析输入
 
 1. **任务配置与分流。** 队列读取任务保存的模型连接、提示词语言和运行参数。任务在首次启动时固定业务结果与验收说明，任务内重试和重新分析沿用这份输入。轨迹库中修改的业务结果用于后续新任务。业务失败时 Fast 运行 AgentDebugX-S，Standard 加入 CHIEF-S，Deep 再加入 TrajDebug-S。业务成功时运行 TRACE-S。 [队列](../../backend/tracelens/workflows/queue.py) · [任务存储](../../backend/tracelens/storage/tasks.py) · [执行快照](../../backend/tracelens/model_runtime/execution.py) · [引擎编排](../../backend/tracelens/diagnosis/orchestrator.py)
-2. **新增 · GDEClaw 失败证据投影。** ZIP 和已入库的历史 JSONL 在三个失败引擎启动前使用 `gdeclaw-evidence-v3`，无模型调用。按事件类型筛选字段，归档展开后再次筛选正文。重复上下文按连续位置合并为来源引用，保留新增正文和发生的上下文变更。同一次工具调用可回指已完整纳入的相同报文，保留状态与终态。无异常的空操作使用简短记录。沿用原步骤号、证据字段和缺失标记。报告保存本次诊断输入的快照。Playground 通过原始调用索引和归档还原已采集报文。 [投影与回查](../../backend/tracelens/diagnosis/gdeclaw_input.py)
+2. **新增 · GDEClaw 失败证据投影。** ZIP 和已入库的历史 JSONL 在三个失败引擎启动前使用 `gdeclaw-evidence-v4`，无模型调用。按事件类型筛选字段，归档展开后再次筛选正文。重复上下文按连续位置合并为来源引用，保留新增正文和发生的上下文变更。同一次工具调用可回指已完整纳入的相同报文。同一步只显示一次相同的工具入参或出参副本，标题已展示的操作名无需再写入正文。无异常的空操作使用简短记录。沿用原步骤号、证据字段和缺失标记。报告保存本次诊断输入的快照。Playground 通过原始调用索引和归档还原已采集报文。 [投影与回查](../../backend/tracelens/diagnosis/gdeclaw_input.py)
 3. **失败引擎公共输入。** 三路共用 `to_unified`，保留消息顺序与诊断标记，按 Agent 首次可见的步骤加入运行时输入。TrajDebug-S 直接使用统一消息格式，AgentDebugX-S 和 CHIEF-S 各自转成事件流或任务执行历史。 [统一输入](../../backend/tracelens/diagnosis/input.py)
 4. **新增 · 事后验收上下文。** 失败轨迹的 `outcome_deviation` 是用户补充的验收观察，最多 2,000 字符，与任务描述和运行时输入分别保存。轨迹内容去重忽略说明。三个失败引擎在诊断提示词里使用所选语言的独立段落，说明用于确定待解释的偏差，步骤与原文引用仍按执行记录核验。报告与复核引用分析请求中的业务结果和说明。修改后按新说明区分引擎缓存。留空时保留原请求、缓存键和诊断路径。此步骤复用已有模型请求。 [公共上下文](../../backend/tracelens/diagnosis/acceptance.py) · [报告编排](../../backend/tracelens/diagnosis/orchestrator.py)
 5. **过程评估输入。** TRACE-S 从调用视图生成工具证据库，对 GDEClaw ZIP 先按索引选取候选，再展开所需正文。它在自己的评估流程中处理最终交付、覆盖和异常恢复。 [TRACE-S 引擎流程](trace-s.md#原始阶段与服务侧改动)

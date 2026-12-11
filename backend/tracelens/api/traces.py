@@ -17,7 +17,7 @@ from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
 from tracelens.trajectories.execution_view import execution_view
-from tracelens.trajectories.gdeclaw_view import archived_event_packet
+from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
@@ -77,6 +77,8 @@ def attach_trace_routes(app, store, settings):
     def trace_execution(trace_id: str):
         data = require_trace(store, trace_id)["data"]
         view = execution_view(data)
+        if data.get("gdeclaw"):
+            view["performance_steps"] = performance_steps(data)
         if (data.get("gdeclaw") or {}).get("archive"):
             for call in view["calls"]:
                 call.pop("raw", None)
@@ -177,6 +179,17 @@ def attach_trace_routes(app, store, settings):
         filename = quote(PurePosixPath(info.filename).name, safe="")
         return Response(content, media_type="application/octet-stream",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+
+    @app.get("/api/traces/{trace_id}/gdeclaw/events/{step}/performance")
+    def gdeclaw_event_performance(trace_id: str, step: int):
+        data = require_trace(store, trace_id, with_archive=True)["data"]
+        try:
+            metrics = step_performance(data, step)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if metrics is None:
+            raise HTTPException(404, "该步骤没有 GDEClaw 事件")
+        return metrics
 
     @app.get("/api/traces/{trace_id}/gdeclaw/events/{step}")
     def gdeclaw_event(trace_id: str, step: int, offset: int | None = Query(None, ge=0), download: bool = False):

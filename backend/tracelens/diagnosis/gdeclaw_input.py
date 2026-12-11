@@ -3,16 +3,17 @@
 import hashlib
 import json
 
-from tracelens.trajectories.adapters.deepagent import payload
+from tracelens.trajectories.adapters.deepagent import decoded, payload
 from tracelens.trajectories.adapters.gdeclaw import blob_count, event_failed, event_message, object_value, tool_evidence_result
 from tracelens.trajectories.adapters.gdeclaw_blobs import (
     ArchiveBodyLimit, BlobResolver, BODY, FIELDS as BLOB_FIELDS, MESSAGE_LISTS, UNAVAILABLE,
 )
+from tracelens.trajectories.gdeclaw_performance import without_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
-PROJECTION_VERSION = "gdeclaw-evidence-v3"
+PROJECTION_VERSION = "gdeclaw-evidence-v4"
 BODY_BYTES = 128 * 1024
 ROW_BYTES = 12 * 1024
 FIELDS = {
@@ -112,7 +113,7 @@ def message_blocks(value, field_path, scope, seen, pending):
         yield field_path, "Recorded message references: " + "; ".join(linked)
 
 
-def evidence_blocks(event, seen, pending, tool_call):
+def evidence_blocks(event, seen, pending, tool_call, operation):
     kind = event["type"]
     scope = evidence_scope(event)
     data = object_value(payload(event.get("data")))
@@ -132,6 +133,19 @@ def evidence_blocks(event, seen, pending, tool_call):
         if (isinstance(data.get("messages"), list) and data["messages"] == data.get("input")
                 and evidence_identity(data["messages"]) == evidence_identity(data["input"])):
             data.pop("input")
+    if kind.startswith("tool."):
+        # These fields are aliases only when their captured values are identical.
+        for aliases in (("input", "arguments"), ("response", "output", "result")):
+            present = [key for key in aliases if data.get(key) is not None]
+            if len(present) < 2:
+                continue
+            seen_aliases = set()
+            for key in present:
+                identity = evidence_identity(data[key])
+                if identity in seen_aliases:
+                    data.pop(key)
+                else:
+                    seen_aliases.add(identity)
     def evidence_priority(item):
         key, _ = item
         if key in SIGNAL_FIELDS:
@@ -139,17 +153,29 @@ def evidence_blocks(event, seen, pending, tool_call):
         return 2 if key in {"tools", "toolset", "model_config"} else 1
 
     for key, value in sorted(data.items(), key=evidence_priority):
+        if key in {"tool_name", "model"} and value == operation:
+            continue
         field_path = locations.get(key, f"/data/{key}")
         is_message = (kind in {"message.observed", "model.call.started", "trace.started"}
                       and (key in {"message", "messages"} or key == "input" and isinstance(value, list)))
         if is_message or kind == "context.input_changed" and key in MESSAGE_LISTS.values():
             yield from message_blocks(value, field_path, scope, seen, pending)
         elif value is not None and value != {} and value != []:
-            if key == "response" and kind == "model.call.completed":
-                value = compact_message(value)
-            if key == "response" and kind.startswith("tool.") and isinstance(value, dict):
-                value = tool_evidence_result(value, name=data.get("tool_name"), state=data.get("state"),
-                                             execution=data.get("execution"))
+            if key in {"response", "output"} and kind.startswith("model.call."):
+                model_response = object_value(decoded(value))
+                if model_response and (key == "response" or {"role", "choices", "finish_reason"} & model_response.keys()):
+                    value = without_performance(model_response)
+                    if kind == "model.call.completed":
+                        value = compact_message(value)
+            if key == "execution":
+                value = without_performance(value)
+            if key in {"response", "output", "result"} and kind.startswith("tool."):
+                parsed = decoded(value)
+                if isinstance(value, dict) or object_value(parsed).get("type") == "tool_result":
+                    value = tool_evidence_result(parsed, name=data.get("tool_name"), state=data.get("state"),
+                                                 execution=data.get("execution"))
+            if value == {}:
+                continue
             text = json_text(value)
             repeat_scope = None
             if (kind == "model.call.started" and key in MODEL_CONTEXT_FIELDS) or (
@@ -252,7 +278,8 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
             capture, links = BlobResolver().expand(capture)
     except ArchiveBodyLimit:
         index = reader.records[number - 1]
-        return {**index, "data": {**object_value(index.get("data")), UNAVAILABLE: "size_limit"}}, [{"status": "size_limit"}]
+        available = {key: value for key, value in object_value(index.get("data")).items() if key in fields}
+        return {**index, "data": {**available, UNAVAILABLE: "size_limit"}}, [{"status": "size_limit"}]
     hydrated = object_value(capture.get("data"))
     if BODY in data and (kind.startswith("context.") or kind == "trace.completed"):
         hydrated, additional, extra_gaps = message_relationships(
@@ -374,7 +401,7 @@ def project_failure_trace(trace):
                 text, ranges, omitted, complete = header + note, [], 0, set()
             else:
                 text, ranges, omitted, complete = render_blocks(
-                    header, evidence_blocks(capture, seen, pending_messages, tool_calls.get(number)), budget,
+                    header, evidence_blocks(capture, seen, pending_messages, tool_calls.get(number), projected.name), budget,
                 )
             for path, identity in pending_messages.items():
                 if path in complete:

@@ -19,7 +19,7 @@ from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
-from tracelens.trajectories.gdeclaw_view import archived_event_packet
+from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.ingest import parse_upload
 
 from test_trajdebug import provider
@@ -484,6 +484,85 @@ def test_tool_evidence_removes_only_verified_wrapper_duplicates():
     assert tool_evidence_result(annotated, execution={**execution, "exit_code": True}) == annotated
 
 
+def test_gdeclaw_performance_is_available_per_step_and_separate_from_all_engine_inputs(tmp_path):
+    business_input = {"duration_ms": "customer field"}
+    execution = {"status": "error", "exit_code": 2, "timed_out": False, "duration_ms": 711}
+    result = {"type": "tool_result", "name": "lookup", "state": "failed", "duration_ms": 711,
+              "output": {"duration_ms": "business result"}, "metadata": {"shell_execution": execution,
+              "duration_ms": 711, "validation": {"warning": "source warning"}}}
+    records = [
+        {"type": "session.header", "seq": 0, "root_session_id": "performance"},
+        event("trace.started", 1, {"goal": "Look up the expected result"}),
+        event("model.call.started", 2, {"model": "example-model", "messages": [{"role": "user", "content": "Look up"}]},
+              call="model"),
+        event("model.call.completed", 3, {"_trajectory_blob_ref": "capture.json"}, call="model"),
+        event("tool.started", 4, {"tool_name": "lookup", "tool_call_id": "first", "queue_ms": 0,
+                                  "input": business_input, "arguments": business_input}),
+        event("tool.error", 5, {"tool_name": "lookup", "tool_call_id": "first", "state": "failed",
+                                "duration_ms": 711, "execution": execution, "response": result, "output": result}),
+        event("tool.started", 6, {"tool_name": "lookup", "tool_call_id": "retry", "input": business_input}),
+        event("tool.completed", 7, {"tool_name": "lookup", "tool_call_id": "retry", "response": "recovered"}),
+        event("trace.completed", 8, {"output": "final answer", "status": "completed"}),
+    ]
+    capture = {"duration_ms": 250, "ttft_ms": 40, "generation_ms": 210, "tps": 24.5,
+               "attempts": {"attempt_count": 2, "retry_count": 1, "attempt_duration_ms": 230},
+               "usage": {"input_tokens": 4, "total_input_tokens": 25, "cached_input_tokens": 21,
+                         "completion_tokens": 5, "total_tokens": 30},
+               "response": {"role": "assistant", "content": "Trying the lookup", "finish_reason": "tool_calls",
+                            "usage": {"total_tokens": 30}}}
+    raw = packed([("events.jsonl", b"\n".join(map(encode, records))), ("_blobs/capture.json", encode(capture))])
+    trace, = parse_upload(raw, "performance.zip", workbench=True)
+    trace.outcome = "failed"
+    projected, _ = project_failure_trace(trace)
+    unified = to_unified(projected)["messages"]
+    agentdebugx = to_agentdebugx(projected)["events"]
+    chief = to_chief(projected)["history"]
+    for contents in ([row["content"] for row in unified],
+                     [row.get("input", row.get("output")) for row in agentdebugx],
+                     [row["content"] for row in chief]):
+        assert len(contents) == len(records)
+        assert "example-model" in contents[2] and "/data/model\n" not in contents[2]
+        assert "Trying the lookup" in contents[3] and "finish_reason" in contents[3]
+        assert "tokens" not in contents[3] and "duration_ms" not in contents[3]
+        assert "customer field" in contents[4] and "/data/arguments" not in contents[4]
+        assert "lookup" in contents[5] and "/data/tool_name" not in contents[5]
+        assert "/data/output\n" not in contents[5] and "shell_execution" not in contents[5]
+        assert all(term in contents[5] for term in ("exit_code", "timed_out", "source warning", "business result"))
+        assert "711" not in contents[5]
+
+    evidence, _, _ = build_evidence(trace.model_copy(update={"outcome": "succeeded"}))
+    assert "T2" in evidence["recovery_candidates"]["T1"]
+    first = evidence["tool_calls"]["T1"]
+    assert "duration_ms" not in first
+    assert first["execution"] == {"status": "error", "exit_code": 2, "timed_out": False}
+    assert json.loads(first["arguments"]) == business_input
+    assert json.loads(first["result"])["output"] == result["output"]
+    assert json.loads(first["result"])["metadata"] == {"validation": {"warning": "source warning"}}
+    assert evidence["final_delivery"]["text"] == "final answer"
+
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    trace_id, = client.post("/api/import", files={"files": ("performance.zip", raw, "application/zip")}).json()["trace_ids"]
+    path = f"/api/traces/{trace_id}"
+    assert client.get(f"{path}/execution").json()["performance_steps"] == [3, 4, 5]
+    events = f"{path}/gdeclaw/events"
+    assert client.get(f"{events}/3/performance").json() == {
+        "duration_ms": 250, "ttft_ms": 40, "generation_ms": 210, "attempt_duration_ms": 230, "tps": 24.5,
+        "attempt_count": 2, "retry_count": 1, "input_tokens": 25, "output_tokens": 5, "cached_input_tokens": 21,
+        "total_tokens": 30,
+    }
+    assert client.get(f"{events}/4/performance").json() == {"queue_ms": 0}
+    assert client.get(f"{events}/5/performance").json() == {"duration_ms": 711}
+    assert client.get(f"{events}/8/performance").json() == {}
+    assert client.get(f"{events}/9/performance").status_code == 404
+    assert client.get(f"{events}/3").json()["event"]["data"] == capture
+    assert client.get(f"{path}/gdeclaw", params={"archive": True}).content == raw
+    older_index = trace.model_dump()
+    for record in older_index["gdeclaw"]["records"]:
+        record.pop("_has_performance")
+    assert 3 in performance_steps(older_index)
+    assert step_performance(older_index, 3)["ttft_ms"] == 40
+
+
 def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
     from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 
@@ -700,7 +779,7 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v3"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v4"
     assert "input_snapshot" not in conclusion
     stored_text = client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
     assert stored_text != text

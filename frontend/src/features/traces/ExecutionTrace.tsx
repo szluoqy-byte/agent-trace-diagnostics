@@ -28,6 +28,7 @@ interface Call {
 interface ExecutionView {
   calls: Call[]
   message_sources: {step: number; span_id: string; primary: boolean}[]
+  performance_steps?: number[]
 }
 
 const timelineTab = {id:'timeline', label:'调用时序'}
@@ -139,6 +140,7 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
       ? total : Math.max(total ?? 0, call.end_offset_us), null)
     return {calls, byId, byStep, stepsBySpan, totalUs}
   }, [data])
+  const performanceSteps = useMemo(() => new Set(data?.performance_steps), [data?.performance_steps])
   const criticalSpan = criticalStep == null ? undefined : byStep.get(criticalStep)
   const selectedCall = selection?.span_id ? byId.get(selection.span_id) : undefined
 
@@ -193,6 +195,7 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
       role={tabs.length > 1 ? 'tabpanel' : undefined} id={`${tabsId}-panel-steps`} aria-labelledby={tabs.length > 1 ? `${tabsId}-tab-steps` : undefined}>
       <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw}
         gdeclawArchiveId={gdeclaw?.archive && (gdeclaw.archive.indexed || !gdeclaw.archive.events_inlined) ? trace.id : undefined}
+        performanceTraceId={gdeclaw ? trace.id : undefined} performanceSteps={performanceSteps}
         sourceCalls={byStep} onOpenCall={openCall}/>
     </div> : null}
     {active !== 'steps' ? <>

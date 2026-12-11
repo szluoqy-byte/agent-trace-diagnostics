@@ -8,7 +8,8 @@ import math
 
 from .adapters.deepagent import payload
 from .adapters.gdeclaw import event_failed, object_value, ordered_records
-from .adapters.gdeclaw_blobs import BlobResolver, open_archive
+from .adapters.gdeclaw_blobs import BODY, BlobResolver, open_archive
+from .gdeclaw_performance import PERFORMANCE_FIELDS, capture_performance
 from .gdeclaw_reader import read_gdeclaw
 from .sources import span_display_layout
 
@@ -103,12 +104,49 @@ def build_gdeclaw_view(data, *, hydrate=True):
     return grouped_calls(data)
 
 
+def mapped_record_number(data, step):
+    source = data.get("gdeclaw")
+    if not source or not 0 <= step < len(data["messages"]):
+        return None
+    number = data["messages"][step]["source_step"].removeprefix("gdeclaw:")
+    return int(number) if number.isdecimal() and 1 <= int(number) <= len(source["records"]) else None
+
+
+def performance_steps(data):
+    source = data["gdeclaw"]
+    steps = []
+    for message in data["messages"]:
+        if not (number := mapped_record_number(data, message["step"])):
+            continue
+        record = source["records"][number - 1]
+        available = record.get("_has_performance")
+        if available is None:
+            # Older ZIP indexes only stored elapsed time.
+            available = capture_performance(object_value(record.get("data"))) or (
+                source.get("archive") and record["type"].startswith(("model.call.", "tool.", "trace.", "context.compaction."))
+            )
+        if available:
+            steps.append(message["step"])
+    return steps
+
+
+def step_performance(data, step):
+    if not (number := mapped_record_number(data, step)):
+        return None
+    with read_gdeclaw(data["gdeclaw"]) as reader:
+        raw = reader.raw(number)
+        body = object_value(raw.get("data"))
+        if BODY in body:
+            event, _ = reader.event(number, PERFORMANCE_FIELDS | {"response", "execution"}, follow_messages=False, record=raw)
+            body = object_value(event.get("data"))
+    return capture_performance(body)
+
+
 def archived_event_packet(data, step):
     """Resolve one displayed packet against its original archive."""
     source = data.get("gdeclaw")
-    if not source or not (archive := source.get("archive")) or not 0 <= step < len(data["messages"]):
+    if not source or not source.get("archive") or not (number := mapped_record_number(data, step)):
         return None
-    number = int(data["messages"][step]["source_step"].removeprefix("gdeclaw:"))
     with read_gdeclaw(source) as reader:
         event, _ = reader.event(number)
     return {"step": step, "event": payload({key: value for key, value in event.items() if key not in {"chat_id", "user_id"}})}

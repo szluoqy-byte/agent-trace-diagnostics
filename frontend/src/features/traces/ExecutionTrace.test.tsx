@@ -130,3 +130,24 @@ it('shows inlined GDEClaw content in diagnosis steps and complete call packets',
   expect(screen.queryByText('原始事件')).toBeNull()
   expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0?offset=0')
 })
+
+it('loads performance for the selected GDEClaw step independently of the raw packet', async () => {
+  vi.mocked(api).mockImplementation(path => Promise.resolve(path.endsWith('/performance')
+    ? {duration_ms:250, queue_ms:0, ttft_ms:40, input_tokens:1234}
+    : {...source, performance_steps:[0]}))
+  const data:Trace['data'] = {...trace.data, deepagent:undefined, input_format:'gdeclaw',
+    gdeclaw:{session_id:'session', record_count:2, warnings:[]},
+    messages:[{...trace.data.messages[0], source_step:'gdeclaw:1'},
+      {...trace.data.messages[0], step:1, content:'Another event', source_step:'gdeclaw:2'}]}
+  render(<ExecutionTrace trace={{...trace, data}} criticalStep={null} selection={null}/>)
+  fireEvent.click(await screen.findByRole('tab', {name:'诊断步骤'}))
+  expect(screen.getAllByText('性能指标')).toHaveLength(1)
+  expect(api).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByText('性能指标'))
+  expect(await screen.findByText('250 ms')).toBeTruthy()
+  expect(screen.getByText('0 ms')).toBeTruthy()
+  expect(screen.getByText('40 ms')).toBeTruthy()
+  expect(screen.getByText('1,234')).toBeTruthy()
+  expect(screen.queryByText('总 Token')).toBeNull()
+  expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0/performance')
+})

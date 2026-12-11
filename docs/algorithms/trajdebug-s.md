@@ -4,7 +4,7 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 
 ## 原始阶段与服务侧改动
 
-引擎直接使用上游统一消息结构。运行时输入拼接及 GDEClaw ZIP 和已入库的历史 JSONL 取证由失败诊断公共层处理。GDEClaw 投影在 Stage A 前完成，保留原步骤号和证据来源。 [公共输入与阶段标记](shared.md#2-任务分流与分析输入)
+引擎直接使用上游统一消息结构。运行时输入拼接及 GDEClaw ZIP 和已入库的历史 JSONL 取证由失败诊断公共层处理。GDEClaw 投影在 Stage A 前完成，移除采集性能字段和确认相同的副本，保留原步骤号和证据来源。回归核对了业务字段、错误证据和原始报文。 [公共输入与阶段标记](shared.md#2-任务分流与分析输入) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 
 | 阶段 | 原始算法 | TrajDebug-S 当前实现 |
 | --- | --- | --- |
