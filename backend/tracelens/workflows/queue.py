@@ -170,10 +170,11 @@ class JobQueue:
                     log_exception("improvement.group_failed", exc, level="WARNING")
                 self.store.update_task_improvement(report_id, results)
             completed = sum(result['status'] == 'completed' for result in results.values())
-            status = 'completed' if completed == len(results) else 'partial' if completed else 'failed'
+            partial = sum(result['status'] == 'partial' for result in results.values())
+            status = 'completed' if completed == len(results) else 'partial' if completed or partial else 'failed'
             self.store.update_task_improvement(report_id, results, status=status)
             log_event("improvement.groups_finished",
-                      completed_count=sum(result['status'] == 'completed' for result in results.values()),
+                      completed_count=completed, partial_count=partial,
                       failed_count=sum(result['status'] == 'failed' for result in results.values()))
             return status
         except asyncio.CancelledError:

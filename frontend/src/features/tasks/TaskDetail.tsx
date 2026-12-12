@@ -74,14 +74,15 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     <div id="task-stats"><TaskStats counts={run?.counts??task.counts}/></div>
   </div>
   <Tabs id="task" label="任务内容" className="ws-tabs" items={[{id:'data',label:'轨迹列表'},...(run?[{id:'improvements',label:'任务改进建议'}]:[]),{id:'config',label:'数据与配置'}]} active={tab} onChange={switchTab}/>
-  <div className={tab==='data'?'ws-fit-route':'ws-content-scroll'} role="tabpanel" key={tab}
+  <div className={tab==='config'?'ws-content-scroll':'ws-fit-route'} role="tabpanel" key={tab}
     id={`task-panel-${tab}`} aria-labelledby={`task-tab-${tab}`}>
   {tab==='data'?<>
     {!run?<div className="ws-surface ws-draft-banner"><div><h2>任务草稿</h2><p>首次启动前可核对轨迹和诊断模型。</p></div>
       <button className="primary" disabled={busy} onClick={openStart}><Play size={15}/>启动分析</button>
     </div>:null}
     <TraceTable key={`${id}/${run?.id??'draft'}`} task={task} run={run} params={query}/>
-  </>:tab==='improvements'&&run?<TaskImprovements key={run.id} taskId={id} runId={run.id}/>:<TaskConfig task={task} run={run}/>}</div>
+  </>:tab==='improvements'&&run?<TaskImprovements key={run.id} taskId={id} runId={run.id} params={params}
+      diagnosing={!!(task.counts.queued || task.counts.running)}/>:<TaskConfig task={task} run={run}/>}</div>
   {modal?<Dialog title={run?'重新分析':'启动首次分析'} onClose={close} busy={busy}>
     <div className="modal-body">
       <p>使用当前任务的 {task.input_count} 条轨迹。{run?'本次沿用任务的业务结果和偏差说明，并更新当前任务的分析结果。':''}</p>

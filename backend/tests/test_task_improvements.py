@@ -83,6 +83,10 @@ def test_library_outcome_edits_keep_task_diagnosis_and_suggestion_inputs(tmp_pat
                 'attribution': {'critical_step': 0, 'summary': '漏掉审批'},
                 'evidence': [{'step': 0, 'quote': 'Skipped approval', 'original_matched': True}]}
     store.update(old_job, status='completed', result=original)
+    before = client.get(base + '/improvements').json()
+    assert not before['stale'] and before['report'] is None
+    assert before['preview']['agents'][0]['sampled'] == 1
+    assert 'samples' not in before['preview']['agents'][0]
     report = client.post(base + '/improvements').json()
     assert store.claim_task_improvement()['snapshot']['included'] == 1
     store.update_task_improvement(report['id'], {}, status='completed')
@@ -100,7 +104,10 @@ def test_library_outcome_edits_keep_task_diagnosis_and_suggestion_inputs(tmp_pat
     library = client.get('/api/trace-library', params={'diagnosis': 'outdated'}).json()
     assert [item['id'] for item in library['items']] == [trace_id]
     assert library['items'][0]['critical_step'] is None
-    saved = client.get(base + '/improvements').json()['report']
+    current = client.get(base + '/improvements').json()
+    assert not current['stale'] and current['preview'] is None
+    saved = current['report']
+    assert saved['snapshot']['agents'][0]['samples'][0]['outcome_deviation'] == trace.outcome_deviation
     assert saved['id'] == report['id'] and saved['snapshot']['included'] == 1
     assert store.task_improvement_snapshot(run_id, '') == saved['snapshot']
     listing = client.get(base + '/traces').json()
@@ -114,11 +121,15 @@ def test_library_outcome_edits_keep_task_diagnosis_and_suggestion_inputs(tmp_pat
     assert client.get(base + '/export').json()['trajectories'][0]['trace']['data']['outcome'] == 'failed'
     review = {'decision': 'rejected', 'critical_step': None, 'summary': '驳回', 'category': ''}
     assert client.post(f'/api/jobs/{old_job}/reviews', json=review).status_code == 200
-    assert store.task_improvement_snapshot(run_id, '')['exclusions'] == {'rejected': 1}
+    stale = client.get(base + '/improvements').json()
+    assert stale['stale'] and stale['report'] == saved
+    assert stale['preview']['exclusions'] == {'rejected': 1} and stale['preview']['included'] == 0
     reviewed = client.post(base + '/reviews', json={'decision': 'confirmed', 'trace_ids': [trace_id]}).json()
     assert reviewed['updated'] == 1
     confirmed = store.task_improvement_snapshot(run_id, '')['agents'][0]['samples'][0]
-    assert confirmed['review_id'] and confirmed['step'] == 0
+    assert confirmed['review_id'] and confirmed['step'] == 0 and confirmed['source'] == 'confirmed'
+    refreshed = client.get(base + '/improvements').json()
+    assert refreshed['stale'] and refreshed['preview']['agents'][0]['human'] == 1
 
     launched = client.post(base + '/actions', json={'action': 'diagnose', 'trace_ids': [trace_id]})
     assert launched.json()['enqueued'] == 0
@@ -203,6 +214,9 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
         assert len(requests) == 3
         refund_requests = [call['request']['messages'] for call in requests
                            if json.loads(call['request']['messages'][1]['content'])['agent'] == 'refund-assistant']
+        sent = json.loads(refund_requests[0][1]['content'])['evidence']
+        assert {item['source'] for item in sent} == {'ai_agreed', 'ai_unsettled'}
+        assert all('trace_id' not in item and 'job_id' not in item for item in sent)
         assert len(refund_requests) == 2 and '上次包含无效引用' in refund_requests[-1][0]['content']
         allow_refund = True
         assert client.post(route).status_code == 200
@@ -221,6 +235,7 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
         corrected = next(sample for group in snapshot['agents'] for sample in group['samples']
                          if sample['trace_id'] == trace_ids[2])
         assert corrected['step'] == 0 and corrected['summary'] == '人工核对后修正结论'
+        assert corrected['source'] == 'modified' and corrected['quote_kind'] == 'step_excerpt'
         assert corrected['review_id'] and corrected['quote'] == pending.messages[0].content.strip()[:600]
         assert client.delete('/api/tasks/' + task_id).status_code == 200
 
@@ -287,3 +302,59 @@ def test_task_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp
     assert report['results'][group['key']]['usage'] == {
         'requests': len(requests), 'prompt_tokens': 20, 'completion_tokens': 10,
     }
+
+
+def test_sample_distribution_preserves_late_evidence_and_human_conclusions():
+    from tracelens.workflows.improvements.scope import sample_cases
+
+    case = dict(category='', summary='same', quote='same', source='ai', outcome_deviation='')
+    cases = [dict(case, trace_id=i) for i in range(40)]
+    cases.extend([dict(case, trace_id=40, outcome_deviation='missing output'),
+                  dict(case, trace_id=41, category='policy'),
+                  dict(case, trace_id=42, source='modified')])
+    selected = sample_cases(cases)
+    assert len(selected) == 12
+    assert [r['trace_id'] for r in selected[:3]] == [42, 41, 40]
+    assert [r['id'] for r in selected] == [f'E{i}' for i in range(1, 13)]
+    assert len({r['trace_id'] for r in selected}) == 12
+    varied = [dict(case, quote=f'error in request {i}') for i in range(24)]
+    varied.append(dict(case, summary='another failure'))
+    assert sample_cases(varied)[1]['summary'] == 'another failure'
+
+
+def test_partial_agent_keeps_only_grounded_items_and_can_retry(tmp_path, provider):
+    endpoint, requests, state = provider
+    app = create_app(Settings(data_dir=tmp_path, base_url=endpoint, model='fixture', max_retries=0))
+    trace = delegated_trace()
+    trace.task_description = '请审核' + 'x' * 700 + '并回复'
+    trace.outcome_deviation = '未收到审批结果'
+    trace_id = app.state.store.add_trace(trace)['id']
+    created = TestClient(app).post('/api/tasks', json={'name':'审批', 'trace_ids':[trace_id], 'start':True,
+                                                        'prompt_language':'en'}).json()
+    run_id = created['run_id']
+    route = f"/api/tasks/{created['task_id']}/runs/{run_id}/improvements"
+    job_id = app.state.store.run_rows(run_id)[0]['job_id']
+    report = {'schema_version':2, 'algorithm':'AgentDebugX', 'attribution':{'critical_step':0, 'summary':'漏审批'},
+              'input_snapshot':{'messages':[{'content':'来自诊断快照的原文'}]},
+              'evidence':[{'step':0, 'quote':'诊断快照', 'original_matched':True}]}
+    app.state.store.update(job_id, status='completed', result=report)
+    item = dict(priority='low', problem='审批遗漏', change='补审批', verification='收到结果', evidence_ids=['E1'])
+    valid = [item, dict(item, priority='medium', problem='未通知'), dict(item, priority='high')]
+    state['extra_request_reply'] = lambda *_: {'suggestions': valid + [
+        dict(item, evidence_ids=['E1', 'E2'], problem='越界'), dict(item, verification='')]}
+    with TestClient(app) as client:
+        assert client.post(route).status_code == 200
+        saved = wait_for_report(client, route, 'partial')
+        result, = saved['results'].values()
+        assert result['status'] == 'partial' and result['discarded'] == 2
+        assert [s['priority'] for s in result['suggestions']] == ['high', 'medium']
+        assert result['suggestions'][0]['trace_count'] == 1 and len(requests) == 2
+        system, user = requests[0]['request']['messages']
+        assert 'post-run feedback' in system['content']
+        sent, = json.loads(user['content'])['evidence']
+        assert sent['outcome_deviation'] == trace.outcome_deviation and sent['quote'] == '诊断快照'
+        assert sent['task_description'].endswith('并回复') and len(sent['task_description']) == 320
+        state['extra_request_reply'] = lambda *_: {'suggestions': [item]}
+        assert client.post(route).status_code == 200
+        wait_for_report(client, route, 'completed')
+        assert len(requests) == 3

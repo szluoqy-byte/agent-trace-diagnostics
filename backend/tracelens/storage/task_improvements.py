@@ -3,7 +3,7 @@
 import json
 import uuid
 
-from tracelens.workflows.improvements.task import snapshot_for_rows
+from tracelens.workflows.improvements.scope import PROMPT_VERSION, snapshot_for_rows, source_key, source_version
 
 
 class TaskImprovementStore:
@@ -21,15 +21,23 @@ class TaskImprovementStore:
                     WHERE status IN ('queued','running');
             ''')
 
-    def task_improvement_snapshot(self, run_id, goal):
-        outcome = "json_extract(COALESCE(j.business_input,x.business_input,t.data),'$.outcome')"
-        with self.connect() as db:
-            rows = db.execute(f'''SELECT x.trace_id,t.title,j.id job_id,j.status,j.mode,
-                {outcome} AS outcome,
-                CASE WHEN j.status='completed' AND j.mode='live' AND {outcome}='failed'
-                     THEN t.data END AS data,
-                CASE WHEN j.status='completed' AND j.mode='live' AND {outcome}='failed'
-                     THEN j.result END AS report, v.id AS review_id,v.data AS review
+    @staticmethod
+    def _improvement_rows(db, run_id, *, details):
+        business = "COALESCE(j.business_input,x.business_input,t.data)"
+        outcome = f"json_extract({business},'$.outcome')"
+        eligible = f"j.status='completed' AND j.mode='live' AND {outcome}='failed'"
+        # Never copy the raw archive or original spans into Python. Polling an existing
+        # report only needs attempt/review metadata, not the diagnostic messages.
+        fields = f''', t.title,v.data AS review,
+            CASE WHEN {eligible} THEN json_object(
+                'agent_identity',json_extract(t.data,'$.agent_identity'),
+                'task_description',json_extract(t.data,'$.task_description'),
+                'outcome_deviation',json_extract({business},'$.outcome_deviation'),
+                'messages',CASE WHEN json_type(j.result,'$.input_snapshot.messages') IS NULL
+                                THEN json_extract(t.data,'$.messages') END) END AS data,
+            CASE WHEN {eligible} THEN j.result END AS report''' if details else ''
+        return db.execute(f'''SELECT x.trace_id,j.id job_id,j.status,j.mode,
+                {outcome} AS outcome,v.id AS review_id {fields}
                 FROM run_items x JOIN traces t ON t.id=x.trace_id
                 LEFT JOIN jobs j ON j.id=(SELECT a.job_id FROM run_attempts a
                     WHERE a.run_id=x.run_id AND a.trace_id=x.trace_id ORDER BY a.attempt DESC LIMIT 1)
@@ -37,7 +45,10 @@ class TaskImprovementStore:
                     WHERE r.job_id=j.id ORDER BY r.created_at DESC,r.rowid DESC LIMIT 1)
                     AND json_extract(v.data,'$.decision') IS NOT 'reset'
                 WHERE x.run_id=? ORDER BY x.position''', (run_id,))
-            return snapshot_for_rows(rows, goal)
+
+    def task_improvement_snapshot(self, run_id, goal):
+        with self.connect() as db:
+            return snapshot_for_rows(self._improvement_rows(db, run_id, details=True), goal)
 
     def enqueue_task_improvement(self, task_id, run_id, model, snapshot):
         from tracelens.storage.sqlite import now
@@ -71,7 +82,21 @@ class TaskImprovementStore:
             selected_id = report_id or (reports[0]['id'] if reports else None)
             row = db.execute('SELECT * FROM task_improvements WHERE run_id=? AND id=?', (run_id, selected_id)).fetchone()
             report = self._improvement_record(row) if row else None
-            return {'reports': reports, 'report': report}
+            stale = False
+            preview = None
+            if report:
+                metadata = self._improvement_rows(db, run_id, details=False)
+                current = source_version(source_key(r) for r in metadata if r['outcome'] == 'failed')
+                saved = report['snapshot']
+                stale = saved.get('version') != PROMPT_VERSION or saved.get('source_version') != current
+            if not report or stale:
+                scope = snapshot_for_rows(self._improvement_rows(db, run_id, details=True), '')
+                preview = {k: scope[k] for k in ('total', 'failed', 'included', 'exclusions')}
+                preview['agents'] = [
+                    {'key': group['key'], 'name': group['agent']['name'], 'count': group['count'],
+                     'human': group['human'], 'sampled': len(group['samples'])} for group in scope['agents']
+                ]
+            return {'reports': reports, 'report': report, 'stale': stale, 'preview': preview}
 
     def claim_task_improvement(self):
         with self.connect() as db:
