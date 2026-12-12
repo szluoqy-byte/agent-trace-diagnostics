@@ -256,3 +256,66 @@ def test_mixed_frontend_upload_is_atomic_idempotent_and_persists_sources(tmp_pat
     broken = [files[0], ("files", ("bad.json", json.dumps({"resourceSpans": "invalid"})))]
     assert client.post("/api/import", files=broken).status_code == 422
     assert len(client.get("/api/traces").json()) == before
+
+
+def test_otel_finish_is_separate_from_snapshot_and_unchanged_schemas_are_linked(envelope):
+    from tracelens.diagnosis.orchestrator import refresh_span_input
+    from tracelens.diagnosis.engines.chief.runner import to_chief
+    from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
+    schema = [{"name": "read", "description": "Unique visible constraint"}]
+    first, _, last = spans(envelope)
+    for call in (first, last):
+        set_attribute(call, "gen_ai.tool.definitions", schema)
+    set_attribute(first, "gen_ai.response.finish_reasons", ["length"])
+    trace = parsed(envelope)
+    trace.outcome = "failed"
+    texts = [item["content"] for item in to_unified(trace)["messages"]]
+    assert "[Finish reason] length" in texts[1] and "length" not in texts[2]
+    assert "Unique visible constraint" in texts[1] and "Same tool definitions as step #1." in texts[3]
+    assert "Unique visible constraint" not in texts[3]
+    assert texts == [m["content"] for m in to_chief(trace)["history"]]
+    assert texts == [m.get("input", m.get("output")) for m in to_agentdebugx(trace)["events"]]
+    trace.otel.adapter_version = "otel-genai-v1"
+    trace.messages[1].content = "old"
+    updated, snapshot = refresh_span_input(trace)
+    assert trace.messages[1].content == "old" and updated.messages[1].content != "old"
+    assert snapshot["version"] == "otel-evidence-v2" and "length" in snapshot["messages"][1]["content"]
+    set_attribute(last, "gen_ai.tool.definitions", [{"name": "changed"}])
+    assert "changed" in parsed(envelope).runtime_inputs[-1].content
+
+
+def test_otel_chat_format_preserves_function_request_tool_id_and_refusal(envelope):
+    from tracelens.diagnosis.engines.trace.evidence import build_evidence
+    from tracelens.trajectories.adapters.otel_genai import _attributes
+    first, tool, last = spans(envelope)
+    attrs = _attributes(tool["attributes"])
+    key = attrs["gen_ai.tool.call.id"]
+    start = {"role": "user", "content": "check"}
+    action = {"role": "assistant", "content": None,
+              "tool_calls": [{"id": key, "function": {"name": "check", "arguments": "{}"}}]}
+    result = {"role": "tool", "tool_call_id": key, "content": "observed"}
+    set_attribute(first, "gen_ai.input.messages", [start])
+    set_attribute(first, "gen_ai.output.messages", [action])
+    set_attribute(tool, "gen_ai.tool.call.result", "observed")
+    set_attribute(last, "gen_ai.input.messages", [start, action, result])
+    set_attribute(last, "gen_ai.output.messages", [{"role": "assistant", "content": "partial", "refusal": "declined"}])
+    trace = parsed(envelope)
+    assert "check" in trace.messages[1].content and key in trace.messages[1].content
+    assert "tool_call_id: " + key in trace.messages[2].content and len(trace.messages[2].source_refs) == 2
+    assert "[refusal] declined" in trace.messages[3].content
+    assert build_evidence(trace)[0]["final_delivery"] is None
+
+
+def test_otel_trace_s_separates_error_attributes_from_actual_tool_result(envelope):
+    from tracelens.diagnosis.engines.trace.evidence import build_evidence
+    _, tool, last = spans(envelope)
+    tool["attributes"] += [{"key": "http.response.status_code", "value": {"intValue": "429"}},
+                           {"key": "error.type", "value": {"stringValue": "rate_limit"}}]
+    set_attribute(last, "gen_ai.response.finish_reasons", ["length"])
+    trace = parsed(envelope)
+    evidence, _, stats = build_evidence(trace)
+    record = evidence["tool_calls"]["T1"]
+    assert record["execution"] == {"http_status": 429, "error_type": "rate_limit"}
+    assert record["error_recorded"] and "rate_limit" not in record["result"]
+    assert "rate_limit" not in trace.messages[2].content
+    assert evidence["final_delivery"] is None and stats["delivery"]["reason"] == "intermediate"

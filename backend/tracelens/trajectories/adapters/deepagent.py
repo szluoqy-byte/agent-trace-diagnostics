@@ -6,6 +6,7 @@ from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
 from pathlib import Path
 
+from tracelens.trajectories.diagnostic_content import chat_body, http_status, text, tool_contracts
 from tracelens.trajectories.agent_identity import AgentOwnership, is_subagent
 from tracelens.trajectories.models import DeepAgentProvenance, Message, Trajectory
 
@@ -16,9 +17,11 @@ OBSERVATION_ATTRIBUTES = (
     "gen_ai.model_name", "gen_ai.tool.name", "tool.name", "tool.type", "skill.name",
     "http.status_code", "success", "operation", "error.type", "error.message",
 )
+PROJECTION_VERSION = 'deepagent-evidence-v3'
 FRAMEWORK = (
-    "DeepAgent evidence v2. POLICY_CHECK records decisions, not executions. GATEWAY records transport. "
+    f"{PROJECTION_VERSION}. POLICY_CHECK records decisions, not executions. GATEWAY records transport. "
     "Use the span kind to distinguish tool results from other observations carried by the tool role. "
+    "Unchanged context refers only to the preceding captured request in the same conversation. "
     "Each DeepAgent step records one completed span. Its Input and Output sections describe the request and result. "
     "The parent_span_id links the span to its caller. Calls can overlap, and steps are ordered by completion. "
     "Span status describes execution, while the task outcome describes business success or failure. "
@@ -55,13 +58,8 @@ def content_text(value):
 def chat_message(value):
     if not isinstance(value, dict) or value.get("role") not in ("system", "developer", "user", "assistant", "tool"):
         return None
-    role = "system" if value["role"] == "developer" else value["role"]
-    content = content_text(value.get("content"))
-    if value.get("tool_calls"):
-        content = "\n".join(filter(None, (content, content_text(value["tool_calls"]))))
-    call_id = value.get("tool_call_id")
-    if role == "tool" and isinstance(call_id, str) and call_id:
-        content = f"tool_call_id: {call_id}\n{content}"
+    role = value["role"]
+    content = chat_body(value, content_text(value.get("content")))
     return (role, content, content_text(value.get("name"))) if content else None
 
 
@@ -114,15 +112,6 @@ def span_title(span, kind):
     return f"DeepAgent {kind}"
 
 
-def http_status(attributes):
-    status = attributes.get("http.status_code")
-    if isinstance(status, float) and status.is_integer():
-        status = int(status)
-    if str(status).isdecimal() and len(str(status)) == 3:
-        return int(status)
-    return None
-
-
 def span_error(attributes, output):
     error = obj(output.get("info")).get("error") or output.get("error")
     recorded = decoded(attributes.get("error"))
@@ -169,7 +158,15 @@ def execution_payload(value):
 def agent_request(request):
     if not isinstance(request, dict):
         return request
-    result = {key: request[key] for key in ("message", "context") if present_value(request.get(key))}
+    result = {}
+    seen = set()
+    for key in ("message", "query", "task", "input", "context"):
+        value = request.get(key)
+        if present_value(value):
+            identity = json.dumps(value, sort_keys=True, ensure_ascii=False)
+            if identity not in seen:
+                result[key] = value
+                seen.add(identity)
     if files := file_metadata(request):
         result["files"] = files
     config = obj(request.get("deepagent_config"))
@@ -205,12 +202,26 @@ def agent_parts(output):
 
 def agent_text(raw_output):
     output = obj(raw_output)
-    if "parts" in output:
-        return "\n".join(part["text"] for part in agent_parts(output)
-                         if part.get("type") in ("text", "output_text") and isinstance(part.get("text"), str))
     if isinstance(raw_output, str):
         return raw_output
-    return content_text(payload(output.get("content") or output.get("output") or output.get("result")))
+    chunks = [part["text"] for part in agent_parts(output)
+              if part.get("type") in ("text", "output_text") and isinstance(part.get("text"), str)]
+    for key in ("content", "output", "result", "structured_output", "refusal"):
+        value = output.get(key)
+        if not present_value(value):
+            continue
+        rendered = content_text(payload(value))
+        if rendered not in chunks and rendered != "\n".join(chunks):
+            chunks.append(f"[{key}] {rendered}" if chunks or key in ("structured_output", "refusal") else rendered)
+    return "\n".join(chunks)
+
+
+def task_prompt(span):
+    request = decoded(span.get("span_input"))
+    if isinstance(request, str):
+        return request.strip()
+    return next((value for key in ("message", "query", "task", "input")
+                 if isinstance(value := obj(request).get(key), str) and value.strip()), "")
 
 
 def finish_reason(kind, attributes, output):
@@ -234,8 +245,8 @@ def span_message(span, kind, attributes, request, response, *, role, auxiliary, 
     metadata = {key: attributes[key] for key in OBSERVATION_ATTRIBUTES if present_value(attributes.get(key))}
     if kind == "GATEWAY":
         metadata.pop("gen_ai.tool.name", None)
-    if http_status(attributes) is not None:
-        metadata["http.status_code"] = http_status(attributes)
+    if (code := http_status(attributes)) is not None:
+        metadata["http.status_code"] = code
     if guard := span.get("guardrail_result") or attributes.get("gen_ai.guardrail.result"):
         metadata["guardrail_result"] = guard
     if finish:
@@ -246,6 +257,20 @@ def span_message(span, kind, attributes, request, response, *, role, auxiliary, 
     judgable = (role == "assistant" or error_signal(span, attributes, finish, error)
                 or (kind.startswith("TOOL") and present_value(request))
                 or (kind not in {"LLM", "AGENT"} and present_value(response)))
+    if details["parent_span_id"] is None:
+        details.pop("parent_span_id")
+    # Successful infrastructure spans still have a position and parent, but no diagnostic body.
+    if (kind in {"SPAN", "RISK_CHECK", "GATEWAY", "LLM_GATEWAY"} and not judgable
+            and not any(present_value(v) for v in (request, response, finish, error))):
+        header = f"[{kind}] {title} · id={span['span_id']}"
+        if span.get("parent_id"):
+            header += f" · parent={span['parent_id']}"
+        if present_value(status_code):
+            header += f" · status={status_code}"
+        if metadata:
+            header += " " + text(metadata)
+        return Message(step=0, role=role, content=header, name=title,
+                       source_step=f"{span['span_id']}:span", judgable=False)
     sections = [("Span", details), ("Input", request), ("Output", response), ("Span status code", status_code),
                 ("Finish reason", finish), ("Error", error), ("Attributes", metadata)]
     content = "\n\n".join(f"[{label}]\n{content_text(value)}" for label, value in sections if present_value(value))
@@ -253,19 +278,20 @@ def span_message(span, kind, attributes, request, response, *, role, auxiliary, 
                    source_step=f"{span['span_id']}:span", judgable=judgable)
 
 
-def overlap(recorded, incoming):
-    """Find the longest repeated prefix of a model's request history."""
-    # Requests can omit older context. Match the latest suffix first, then
-    # fall back to the shared prefix for a request that truncates the tail.
+def request_delta(previous, incoming):
+    """Compare adjacent snapshots in order, including system instructions and prior output."""
     prefix = 0
-    for old, new in zip(recorded, incoming):
+    for old, new in zip(previous, incoming):
         if old != new:
             break
         prefix += 1
-    for size in range(min(len(recorded), len(incoming)), prefix, -1):
-        if recorded[-size] == incoming[0] and recorded[-size:] == incoming[:size]:
-            return size
-    return prefix
+    lines = []
+    if prefix < len(previous):
+        lines.append(f"[Context changed] Retained prefix: {prefix} of {len(previous)} prior messages.")
+    for role, content, name in incoming[prefix:]:
+        label = f"{role} ({name})" if name else role
+        lines.append(f"{label}: {content}")
+    return "\n".join(lines) or ("Previously recorded conversation history." if incoming else "")
 
 
 def call_scope(span, spans_by_id, kinds):
@@ -333,19 +359,15 @@ def convert_trace(trace_id, spans, filename, outcome):
     agents_with_steps = {owner for owner, in_step in llm_scopes.values() if in_step}
     agents = [span for span in ordered if kinds[span["span_id"]] == "AGENT"]
     main_agents = [span for span in agents if not is_subagent(span) and not call_scope(span, spans_by_id, kinds)[0]]
-    task = next((message for span in (main_agents or agents)
-                 if isinstance(message := obj(span.get("span_input")).get("message"), str) and message.strip()), "")
+    task = next((message for span in (main_agents or agents) if (message := task_prompt(span))), "")
     terminal = max(main_agents, key=lambda span: timeline[span["span_id"], "end"], default=None)
 
     if not task:
         task = next((question for span in ordered if kinds[span["span_id"]] == "API"
                      and isinstance(question := obj(span.get("span_input")).get("AGENT_USER_QUESTION"), str)
                      and question.strip()), "")
-    histories = defaultdict(list)
-    requests_seen = {}
-    settings_seen = {}
+    conversations = {}
     policy_seen = {}
-    systems_by_agent = defaultdict(set)
     replies_by_agent = defaultdict(list)
     finishes_by_agent = {}
     completed = {}
@@ -374,57 +396,44 @@ def convert_trace(trace_id, spans, filename, outcome):
             else:
                 policy_seen[identity] = span_id
         elif kind == "LLM":
-            history, systems = histories[owner], systems_by_agent[owner]
-            request_messages = obj(request).get("messages")
-            settings = request_context(obj(request))
-            group = (owner or span_id, auxiliary)
-            repeated = None
-            if isinstance(request_messages, list):
-                digest = hashlib.sha256(json.dumps(request_messages, sort_keys=True, ensure_ascii=False).encode()).digest()
-                prior = requests_seen.get(group)
-                if prior and prior[0] == digest and timeline[prior[1], "end"] < timeline[span_id, "start"]:
-                    repeated = prior[1]
-                else:
-                    requests_seen[group] = (digest, span_id)
-            if repeated:
-                request = f"Same messages as span {repeated}."
-            elif isinstance(request_messages, list) and not auxiliary:
-                incoming, new_systems = [], []
-                for item in request_messages:
-                    message = chat_message(item)
-                    if message is None:
-                        continue
-                    if message[0] != "system":
-                        incoming.append(message)
-                    elif message not in systems:
-                        new_systems.append(message)
-                        systems.add(message)
-                start = timeline[span_id, "start"]
-                context = [message for position, message in sorted(history, key=lambda entry: entry[0]) if position < start]
-                additions = incoming[overlap(context, incoming):]
-                history.extend((start, message) for message in additions)
-                request = "\n".join(f"{message_role}: {content}" for message_role, content, _ in new_systems + additions)
-                if not request and incoming:
-                    request = "Previously recorded conversation history."
-                if not task:
-                    task = next((content for message_role, content, _ in incoming if message_role == "user"), "")
-            elif isinstance(request_messages, list):
-                request = request_messages
-            if isinstance(request_messages, list):
-                if settings and settings_seen.get(group) != settings:
-                    request = content_text(request) + "\nRequest settings: " + content_text(settings)
-                settings_seen[group] = settings
+            packet = obj(request)
+            request_messages = packet.get("messages")
             choice = model_choice(output)
+            group = (owner or span_id, auxiliary)
+            incoming = []
+            if isinstance(request_messages, list):
+                settings = request_context(packet)
+                digest = hashlib.sha256(json.dumps(request_messages, sort_keys=True, ensure_ascii=False).encode()).digest()
+                prior = conversations.get(group)
+                if prior and timeline[prior["span"], "end"] >= timeline[span_id, "start"]:
+                    prior = None  # Concurrent requests cannot depend on each other's replies.
+                incoming = [msg for item in request_messages if (msg := chat_message(item))]
+                if prior and prior["digest"] == digest:
+                    request = f"Same messages as span {prior['source']}."
+                else:
+                    request = request_delta(prior["context"] if prior else [], incoming)
+                if settings and (not prior or prior["settings"] != settings):
+                    request += "\nRequest settings: " + content_text(settings)
+                if contracts := tool_contracts(packet.get("tools"), choice.get("message")):
+                    request += "\nRequested tool constraints: " + text(contracts)
+                if not task and not auxiliary:
+                    task = next((content for role_name, content, _ in incoming if role_name == "user"), "")
+                conversations[group] = {
+                    "span": span_id, "digest": digest, "settings": settings, "context": incoming,
+                    "source": prior["source"] if prior and prior["digest"] == digest else span_id,
+                }
             if choice and choice.get("message") is not None:
                 response = payload(choice.get("message"))
             elif error and output.get("error") == error:
                 response = {k: v for k, v in obj(response).items() if k not in ("error", "type")}
+            if isinstance(response, dict) and choice and "role" not in response:
+                response = {"role": "assistant", **response}
             reply = chat_message(response)
             end = timeline[span_id, "end"]
             if not auxiliary and reply and reply[0] == "assistant":
                 role = "assistant"
                 response = reply[1]
-                history.append((end, reply))
+                incoming.append(reply)
                 replies_by_agent[owner].append((end, reply[1]))
             latest = finishes_by_agent.get(owner)
             if not auxiliary and (latest is None or end >= latest[0]):

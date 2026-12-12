@@ -16,14 +16,14 @@
 | 来源 | 转换规则 |
 |---|---|
 | `gen_ai.input.messages` | 从完整输入快照还原历史；后续调用必须保留已有历史作为前缀，只追加新消息，不全局删除相同文本。 |
-| `gen_ai.output.messages` | 追加一个已选中的 assistant 候选。 |
+| `gen_ai.output.messages` | 追加一个已选中的 assistant 候选。先核对历史，随后标注 length、content_filter 等异常结束原因。 |
 | `role`、`name` | 支持 system / user / assistant / tool；输出未指定 name 时使用 `gen_ai.agent.name`。 |
 | `gen_ai.agent.name`、`gen_ai.agent.id` | 识别 Agent，优先使用入口 `invoke_agent` span。建议归属读取关键步骤的来源 span 或其父链。存在稳定 ID 时用于区分同名 Agent。`service.name` 保留为资源属性。 |
-| `parts` | 支持 text、tool_call、tool_call_response；以确定性的 JSON 文本保留工具调用 ID、名称、参数和结果。也兼容文本 `content`。 |
+| `parts` | 支持 text、tool_call、tool_call_response；以确定性的 JSON 文本保留工具调用 ID、名称、参数和结果。也兼容文本 `content` 及同级的 `tool_calls`、`function_call`、`tool_call_id`、`refusal` 和 `structured_output`。 |
 | `gen_ai.system_instructions` | 转为 system 消息，与输入中相同的首条 system 消息合并来源。 |
-| `gen_ai.tool.definitions` | 通过已有 runtime_inputs 在该次模型决策步骤提供；后续才出现的定义不提升到全局任务描述。 |
+| `gen_ai.tool.definitions` | 通过已有 runtime_inputs 在该次模型决策步骤提供；后续才出现的定义不提升到全局任务描述。同一 Agent 连续使用相同定义时指回首次记录该定义的步骤。 |
 | `execute_tool` span | 原样保存。只有结果已出现在后续模型输入中，且 ID、结果和时间匹配时，才附加工具 span 引用；不假设工具执行结果已经被 Agent 看见。 |
-| 其他属性、状态、resource / scope | 保存供核对和导出，不作为额外提示上下文。 |
+| 其他属性、状态、resource / scope | 保存供核对和导出。TRACE-S 可单独读取工具失败 HTTP 状态和错误类型，未将其拼入 Agent 对话。 |
 
 支持 OTLP AnyValue 的 arrayValue / kvlistValue 结构，也兼容将消息属性编码为 JSON 字符串的 instrumentation。没有输出时仅保留真实输入并显示提示，不合成回答。
 
@@ -49,4 +49,4 @@ OTLP JSON / JSONL → GenAI 转换器 → 工作台轨迹与来源映射
 - 仅有耗时、token、模型名或外部内容引用的 trace 无法诊断；需要实际消息。应在原采集系统开启内容采集；本项目没有新增业务 SDK、Protobuf 或在线 OTLP 接收端。
 - 格式适配不扩展官方算法的并发因果建模能力，也不代表复现论文指标。
 
-字段参考 [GenAI 输入模型](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/gen-ai-input-messages.json) 和 [输出模型](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/gen-ai-output-messages.json)。约定仍在发展，当前适配器版本为 `otel-genai-v1`。
+字段参考 [GenAI 输入模型](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/gen-ai-input-messages.json) 和 [输出模型](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/gen-ai-output-messages.json)。约定仍在发展，当前适配器版本为 `otel-evidence-v2`。

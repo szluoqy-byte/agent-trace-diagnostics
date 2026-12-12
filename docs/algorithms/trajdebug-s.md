@@ -30,9 +30,11 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 | Phase 2 产物的生命周期投影 | 将上游字段映射为已恢复、仍活跃、探索或状态未知等报告状态，并挂接修复、状态引文。 [报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) |
 | Phase 3 之后的无效关键步骤回指 | 直接采用合法步骤。若上游步骤指向不可诊断消息或编号无法直接映射，报告尝试回查最近一条可诊断的非用户消息。找不到时显示未确定，回指时保留原始预测与映射告警。 [选步投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) |
 
-## DeepAgent 输入适配
+## 轨迹输入适配
 
-复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [代码入口](../../backend/tracelens/diagnosis/input.py) · [回归验证](../../backend/tests/test_deepagent.py)
+DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [代码入口](../../backend/tracelens/diagnosis/input.py) · [回归验证](../../backend/tests/test_deepagent.py)
+
+**改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在 Stage A 前核对统一正文、运行时输入的首次可见步骤和证据编号，后续检测和归因阶段保持原逻辑。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 
 ## 运行、结果与验证
 

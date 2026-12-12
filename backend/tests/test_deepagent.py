@@ -335,3 +335,46 @@ async def test_deepagent_legacy_run_keeps_saved_input_and_step_mapping(monkeypat
     report = await orchestrator.diagnose_trace(trace, None, None, mode="fast")
     assert "Reported failure" in report["input_snapshot"]["messages"][0]["content"]
     assert trace.messages[0].content == "old text"
+
+
+def test_deepagent_delta_preserves_changed_policy_and_tool_contracts():
+    tools = [{"function": {"name": "read", "description": "unused verbose documentation",
+                           "parameters": {"required": ["path"], "properties": {"path": {"type": "string"}}}}},
+             {"function": {"name": "unused", "parameters": {"required": ["noise"]}}}]
+    use = [{"id": "c1", "function": {"name": "read", "arguments": "{}"}}]
+    rows = [span("a", "AGENT", 0, 20)]
+    for i, policy in enumerate(("p1", "p2", "p1")):
+        request = {"messages": [{"role": "system", "content": policy}, {"role": "user", "content": "inspect"}],
+                   "tools": tools}
+        response = completion(None, "tool_calls", tool_calls=use) if not i else completion("partial", "length", refusal="denied")
+        rows.append(span(f"llm-{i}", "LLM", i*3+1, i*3+2, parent="a", request=request, response=response))
+    trace, = parse_upload(json.dumps(export(rows)).encode(), "agent.json", workbench=True)
+    start, changed, reverted, _ = trace.messages
+    assert '"required":["path"]' in start.content and 'noise' not in start.content
+    assert "unused verbose" not in start.content and "tool_calls" in start.content
+    assert "[Context changed]" in changed.content and "system: p2" in changed.content
+    assert "system: p1" in reverted.content and "[refusal] denied" in reverted.content
+    assert "[Finish reason]\nlength" in changed.content
+    assert trace.deepagent.spans == rows
+
+
+def test_deepagent_parallel_requests_keep_independent_contexts_and_infrastructure_ids():
+    request = {"messages": [{"role": "user", "content": "inspect"}]}
+    rows = [span("a", "AGENT", 0, 20), span("network", "SPAN", 1, 3, parent="a") | {"status_code": "0"},
+            span("first", "LLM", 2, 9, parent="a", request=request, response=completion("later", "stop")),
+            span("next", "LLM", 3, 8, parent="a", request=request, response=completion("earlier", "stop"))]
+    trace, = parse_upload(json.dumps(export(rows)).encode(), "agent.json", workbench=True)
+    infrastructure, first, second, _ = trace.messages
+    assert "id=network" in infrastructure.content and "parent=a" in infrastructure.content
+    assert "user: inspect" in first.content and "user: inspect" in second.content
+    assert "later" not in first.content
+
+
+def test_deepagent_structured_agent_result_is_not_hidden_by_empty_parts():
+    from tracelens.diagnosis.engines.trace.evidence import build_evidence
+    rows = [span("a", "AGENT", 0, 10, request={"query": "fetch report", "input": "fetch report"},
+                 response={"parts": "[]", "structured_output": {"file": "report.pdf"}})]
+    trace, = parse_upload(json.dumps(export(rows)).encode(), "agent.json", workbench=True)
+    assert trace.task_description == "fetch report" and trace.messages[0].content.count("fetch report") == 1
+    assert "report.pdf" in trace.messages[0].content
+    assert "report.pdf" in build_evidence(trace)[0]["final_delivery"]["text"]

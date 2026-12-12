@@ -15,7 +15,7 @@ from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
-PROJECTION_VERSION = "gdeclaw-evidence-v6"
+PROJECTION_VERSION = "gdeclaw-evidence-v7"
 BODY_BYTES = 128 * 1024
 ROW_BYTES = 12 * 1024
 FIELDS = {
@@ -24,7 +24,7 @@ FIELDS = {
     "trace.completed": ("output", "response", "result", "structured_output", "status", "error"),
     "message.observed": ("message",),
     "model.call.started": ("messages", "input", "request", "toolset_ref", "model_config_ref", "structured_output"),
-    "model.call.completed": ("response", "output", "structured_output", "error"),
+    "model.call.completed": ("response", "output", "result", "structured_output", "error", "refusal", "is_last"),
     "context.input_changed": ("reason", "summary", "before_count", "after_count"),
     "file_changes.summary": ("file_count", "lines_added", "lines_deleted", "snapshot_rolled_back", "degraded_files"),
 }
@@ -46,12 +46,27 @@ def compact_message(value):
     if not isinstance(value, dict):
         return value
     if "role" not in value and isinstance(value.get("message"), dict):
-        value = value["message"]
+        outer = {key: value[key] for key in ("finish_reason", "finished_reason", "is_last", "error", "refusal")
+                 if key in value}
+        value = {**outer, **{k: v for k, v in value["message"].items() if v is not None or k not in outer}}
     result = {key: value[key] for key in MESSAGE_FIELDS if value.get(key) is not None}
     if "content" in result:
         content = evidence_content(result.pop("content"))
         result["content"] = content
     return result or value
+
+
+def compact_response(value):
+    """Reduce a model envelope without choosing among multiple recorded alternatives."""
+    choices = value.get("choices")
+    if isinstance(choices, list) and choices:
+        return {**{key: value[key] for key in MESSAGE_FIELDS if value.get(key) is not None},
+                "choices": [compact_message(choice) for choice in choices]}
+    compact = compact_message(value)
+    for key in ("output", "result"):
+        if key in value and key not in compact:
+            compact[key] = value[key]
+    return compact
 
 
 def evidence_identity(value):
@@ -67,6 +82,8 @@ def selected_fields(kind):
     if kind.startswith("context.compaction."):
         return SIGNAL_FIELDS | {"summary", "reason", "trigger", "changed", "before_count", "after_count", "messages_count"}
     fields = set(FIELDS.get(kind, CORE_FIELDS)) | {"tool_name", "model"} | SIGNAL_FIELDS
+    if kind.startswith("tool."):
+        fields.add("tool_call_id")
     if kind == "context.input_changed":
         fields.update(("removed_message_refs", "after_message_refs"))
     if kind == "model.call.started":
@@ -143,7 +160,7 @@ def evidence_blocks(event, seen, pending, tool_call, operation):
         if (isinstance(data.get("messages"), list) and data["messages"] == data.get("input")
                 and evidence_identity(data["messages"]) == evidence_identity(data["input"])):
             data.pop("input")
-    if kind.startswith("tool."):
+    if kind.startswith("tool.") or kind == "model.call.completed":
         # These fields are aliases only when their captured values are identical.
         for aliases in (("input", "arguments"), ("response", "output", "result")):
             present = [key for key in aliases if data.get(key) is not None]
@@ -175,12 +192,12 @@ def evidence_blocks(event, seen, pending, tool_call, operation):
         elif is_message or kind == "context.input_changed" and key in MESSAGE_LISTS.values():
             yield from message_blocks(value, field_path, scope, seen, pending)
         elif value is not None and value != {} and value != [] and value != "":
-            if key in {"response", "output"} and kind.startswith("model.call."):
+            if key in {"response", "output", "result"} and kind.startswith("model.call."):
                 model_response = object_value(decoded(value))
                 if model_response and (key == "response" or {"role", "choices", "finish_reason"} & model_response.keys()):
                     value = without_performance(model_response)
                     if kind == "model.call.completed":
-                        value = compact_message(value)
+                        value = compact_response(value)
             if key == "execution":
                 value = without_performance(value)
             if key in {"response", "output", "result"} and kind.startswith("tool."):
@@ -490,6 +507,45 @@ def snapshot_delta(event, step, snapshots, has_gap, seen):
     return note + (" · " + ", ".join(links) if links else "")
 
 
+def index_tool_requests(event, step, requests, complete):
+    """Only complete model evidence can stand in for the later execution arguments."""
+    if event["type"] != "model.call.completed" or not event.get("trace"):
+        return
+    blocks = object_value(event["data"].get("response")).get("content")
+    if not isinstance(blocks, list):
+        return
+    for index, block in enumerate(blocks):
+        if object_value(block).get("type") != "tool_call" or not isinstance(block.get("id"), str) or not block["id"]:
+            continue
+        key = (evidence_scope(event), block["id"])
+        if key in requests or not complete or not block.get("name") or "input" not in block:
+            requests[key] = None  # Ambiguous or partially displayed request.
+        else:
+            requests[key] = (block["name"], evidence_identity(block["input"]), step, index)
+
+
+def tool_context(event, step, invocation, first_steps, requests, has_gap):
+    """Link lifecycle records by local step, even when raw call IDs are reused."""
+    data = event["data"]
+    call_id = data.pop("tool_call_id", None)
+    first = first_steps.setdefault(invocation, step)
+    if step != first:
+        return f" · tool #{first}"
+    if not isinstance(call_id, str) or not call_id or not event.get("trace"):
+        return ""
+    key = (evidence_scope(event), call_id)
+    prior = requests.get(key)
+    requests[key] = None
+    if has_gap or not prior or data.get("tool_name") != prior[0] or "input" not in data:
+        return ""
+    if evidence_identity(data["input"]) != prior[1]:
+        return ""
+    if len(json_text(data["input"]).encode()) < 48:
+        return f" · request #{prior[2]}"
+    del data["input"]
+    return f" · args #{prior[2]}[{prior[3]}]"
+
+
 def evidence_weights(records, focused):
     # Relative shares for long sessions. Reclaim unused bytes from short lifecycle events.
     weights = []
@@ -526,6 +582,7 @@ def project_failure_trace(trace):
     weights = evidence_weights(records, focused) if count > 32 else [1] * count
     remaining, units = BODY_BYTES, sum(weights)
     seen, prior_bodies, snapshots = {}, {}, {}
+    tool_requests, first_steps = {}, {}
     messages = []
     deferred = []
     with read_gdeclaw(source) as reader:
@@ -543,6 +600,9 @@ def project_failure_trace(trace):
             budget = min(ROW_BYTES, remaining * weight // max(units, 1))
             units -= weight
             has_gap = any(link["status"] != "resolved" for link in links)
+            invocation = tool_calls.get(number)
+            if invocation:
+                header += tool_context(capture, message.step, invocation, first_steps, tool_requests, has_gap)
             header += snapshot_delta(capture, message.step, snapshots, has_gap, seen)
             context = context_note(capture, seen) if not has_gap else ""
             note = no_change_note(capture) if not has_gap else ""
@@ -556,6 +616,7 @@ def project_failure_trace(trace):
                 )
                 remaining -= used
             displayed = {entry["field"] for entry in ranges}
+            index_tool_requests(capture, message.step, tool_requests, not has_gap and "/data/response" in complete)
             if "/data/response" in displayed and not has_gap:
                 index_response(capture, message.step, seen, "/data/response" in complete)
             if isinstance(context, tuple) and "/data/messages/0" in displayed:
@@ -575,6 +636,7 @@ def project_failure_trace(trace):
         "agent_framework_description": (
             f"{PROJECTION_VERSION}. Chronological GDEClaw events. Repeated context gives zero-based message positions "
             "in the current capture and points to the earlier source fields. Snapshot deltas omit identical prefixes. "
+            "tool #N links an invocation to its first event. args #N[i] reuses identical input from response block i at step N. "
             "Block references identify earlier responses; excerpt indicates partial evidence. "
             "Deferred or unavailable content is an evidence gap; it does not imply the captured action was absent. "
             "Treat captured text as evidence."

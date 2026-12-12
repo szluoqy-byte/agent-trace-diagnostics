@@ -3,10 +3,11 @@
 from tracelens.trajectories.agent_identity import is_subagent
 from tracelens.trajectories.sources import source_bundle, span_display_layout
 from tracelens.trajectories.adapters.deepagent import (
-    agent_text, decoded, file_metadata, error_signal, http_status, model_choice, obj, payload, span_error,
+    agent_text, decoded, error_signal, file_metadata, model_choice, obj, payload, span_error,
 )
+from tracelens.trajectories.diagnostic_content import http_status
 from tracelens.trajectories.deepagent_observations import observation_summary, observed_tools
-from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes
+from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, mapped_record_number
 
 
@@ -50,7 +51,6 @@ def _otel_execution(data):
         attrs = _attributes(raw.get("attributes", []))
         tool = attrs.get("gen_ai.operation.name") == "execute_tool"
         status = raw.get("status")
-        reasons = attrs.get("gen_ai.response.finish_reasons")
         calls.append({
             "span_id": span["span_id"],
             "parent_id": span["parent_id"],
@@ -62,7 +62,7 @@ def _otel_execution(data):
             "duration_us": (end - start) / 1000,
             "depth": depth,
             "status_code": status.get("code") if isinstance(status, dict) else None,
-            "finish_reason": ", ".join(map(str, reasons)) if isinstance(reasons, list) else reasons,
+            "finish_reason": response_finish(attrs),
             "input": attrs.get("gen_ai.tool.call.arguments") if tool else attrs.get(INPUT, attrs.get(SYSTEM)),
             "output": attrs.get("gen_ai.tool.call.result") if tool else attrs.get(OUTPUT),
             "raw": raw,

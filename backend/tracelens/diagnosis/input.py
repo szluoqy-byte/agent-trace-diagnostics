@@ -8,16 +8,17 @@ def to_unified(trace: Trajectory):
     if trace.outcome == "unknown":
         raise ValueError("请在导入时明确轨迹运行结果（失败或成功），再运行 TrajDebug")
     messages = []
+    visible = {}
+    for source in trace.runtime_inputs:
+        visible.setdefault(source.available_from, []).append(
+            f"\n\n[可见运行时输入 {source.source_id}]\n{source.content}"
+        )
     for message in trace.messages:
         item = message.model_dump(exclude={"source_step", "source_refs"}, exclude_none=True)
-        for source in trace.runtime_inputs:
-            if source.available_from == message.step and source.available_from > 0:
-                item["content"] += f"\n\n[可见运行时输入 {source.source_id}]\n{source.content}"
+        if message.step:
+            item["content"] += "".join(visible.get(message.step, ()))
         messages.append(item)
-    task = trace.task_description
-    for source in trace.runtime_inputs:
-        if source.available_from == 0:
-            task += f"\n\n[可见运行时输入 {source.source_id}]\n{source.content}"
+    task = trace.task_description + "".join(visible.get(0, ()))
     unified = {"messages": messages, "metadata": {
         "dataset": trace.dataset, "task_id": trace.task_id, "task_description": task,
         "reward": int(trace.outcome == "succeeded"), "annotation": {},

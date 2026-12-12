@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import json
 import re
 
+from tracelens.trajectories.diagnostic_content import chat_body
 from tracelens.trajectories.agent_identity import AgentOwnership
 from tracelens.trajectories.models import Message, OTelProvenance, OTelSource, RuntimeInput, Trajectory
 
@@ -15,7 +16,9 @@ from tracelens.trajectories.models import Message, OTelProvenance, OTelSource, R
 INPUT = "gen_ai.input.messages"
 OUTPUT = "gen_ai.output.messages"
 SYSTEM = "gen_ai.system_instructions"
+PROJECTION_VERSION = "otel-evidence-v2"
 FRAMEWORK = (
+    f"{PROJECTION_VERSION}. Finish reasons qualify a response, not a subsequent user instruction. "
     "A serial agent trajectory reconstructed from captured OpenTelemetry GenAI messages. "
     "Assistant messages are model decisions and tool-call requests; tool messages are "
     "results visible in a subsequent model input. Repeated input history is represented "
@@ -99,7 +102,7 @@ def _parts(parts):
         elif kind == "tool_call" and isinstance(part.get("name"), str):
             text.append(_json({k: part.get(k) for k in ("type", "id", "name", "arguments")}))
         elif kind == "tool_call_response" and "response" in part:
-            text.append(_json({k: part.get(k) for k in ("type", "id", "response")}))
+            text.append(_json({k: part[k] for k in ("type", "id", "name", "response", "is_error") if k in part}))
         else:
             # A text-only detector must not invent descriptions of media/opaque state.
             raise ValueError(f"OTel 暂不支持消息部分 {kind!r}，请提供文本及工具调用消息")
@@ -117,10 +120,39 @@ def _messages(value, field):
             content = _parts(raw["parts"])
         elif isinstance(raw.get("content"), str):
             content = raw["content"]
+        elif role == "assistant" and raw.get("content") is None and any(
+                raw.get(k) for k in ("tool_calls", "function_call", "refusal", "structured_output")):
+            content = ""
         else:
             raise ValueError("OTel 消息需要 parts 数组或文本 content")
+        # Some OTLP exporters retain OpenAI-style fields next to plain content.
+        content = chat_body(raw, content)
         result.append({"role": role, "content": content, "name": str(raw.get("name") or "")})
     return result
+
+
+def _tool_results(message):
+    if "parts" not in message:
+        key = message.get("tool_call_id")
+        if isinstance(key, str) and key:
+            yield key, message["content"]
+        return
+    for part in message["parts"]:
+        key = part.get("id")
+        if part["type"] == "tool_call_response" and isinstance(key, str) and key and part["response"] is not None:
+            yield key, part["response"]
+
+
+def response_finish(attrs):
+    reasons = attrs.get("gen_ai.response.finish_reasons")
+    if isinstance(reasons, str) and reasons.lstrip().startswith("["):
+        try:
+            reasons = json.loads(reasons)
+        except ValueError:
+            return None
+    if isinstance(reasons, list):
+        return ", ".join(item for item in reasons if isinstance(item, str) and item) or None
+    return reasons if isinstance(reasons, str) else None
 
 
 def _identity(message):
@@ -212,10 +244,15 @@ def _convert_trace(spans, filename):
     messages = []
     warnings = []
     runtime_inputs = []
+    finish_notes = {}
+    last_schema = None
+    history = []
+    observations = defaultdict(list)
 
     def append(item, span, field, index):
         if len(messages) >= 20000:
             raise ValueError("OTel 转换后消息数超过每条轨迹 20000 条上限")
+        history.append(_identity(item))
         ref = span.ref(field, index)
         messages.append(Message(step=len(messages), **item,
                                 source_step=f"{span.trace_id}/{span.id}/{field}/{index}", source_refs=[ref],
@@ -225,7 +262,8 @@ def _convert_trace(spans, filename):
     for call in calls:
         if INPUT not in call.attrs:
             raise ValueError("OTel GenAI 缺少输入消息，无法验证历史可见性；请启用输入和输出内容采集")
-        inputs = _messages(call.attrs[INPUT], INPUT)
+        raw_inputs = _structured(call.attrs[INPUT], INPUT)
+        inputs = _messages(raw_inputs, INPUT)
         if not inputs:
             raise ValueError("OTel GenAI 输入消息为空，无法还原任务上下文")
         system = call.attrs.get(SYSTEM)
@@ -235,38 +273,55 @@ def _convert_trace(spans, filename):
         duplicate_system = bool(instructions and inputs[0]["role"] == "system" and inputs[0]["content"] == instructions[0]["content"])
         snapshot = ([] if duplicate_system else instructions) + inputs
         refs = ([] if duplicate_system else [(SYSTEM, None)] * len(instructions)) + [(INPUT, i) for i in range(len(inputs))]
-        history = [_identity(m.model_dump()) for m in messages]
         incoming = [_identity(m) for m in snapshot]
         # Accept full growing snapshots. A truncated/changed history would falsely
         # expose discarded context to the detector, so reject instead of guessing.
         if history and incoming[:len(history)] != history:
             raise ValueError(f"OTel span {call.id} 的输入历史与前序消息不一致（可能截断、改写或跨会话）；请导出完整串行消息历史")
-        for i in range(min(len(history), len(snapshot))):
-            ref = call.ref(*refs[i])
-            if ref not in messages[i].source_refs:
-                messages[i].source_refs.append(ref)
+        # Each leaf has a unique span ID. Index each tool observation only on first visibility.
+        for i in range(len(history)):
+            messages[i].source_refs.append(call.ref(*refs[i]))
         for i in range(len(history), len(snapshot)):
             append(snapshot[i], call, *refs[i])
+            field, index = refs[i]
+            if field == INPUT and snapshot[i]["role"] == "tool":
+                for key, result in _tool_results(raw_inputs[index]):
+                    observations[key].append((i, call.start, _json(result)))
         if duplicate_system:
-            ref = call.ref(SYSTEM)
-            if ref not in messages[0].source_refs:
-                messages[0].source_refs.append(ref)
-        outputs = _messages(call.attrs.get(OUTPUT, []), OUTPUT)
+            messages[0].source_refs.append(call.ref(SYSTEM))
+        raw_outputs = _structured(call.attrs.get(OUTPUT, []), OUTPUT)
+        outputs = _messages(raw_outputs, OUTPUT)
         if len(outputs) > 1:
             raise ValueError("OTel GenAI 含多个输出候选，无法确定实际采用的分支；请导出已选中的一个候选")
         if outputs and "gen_ai.tool.definitions" in call.attrs:
             definitions = _structured(call.attrs["gen_ai.tool.definitions"], "gen_ai.tool.definitions")
+            schema = _json(definitions)
+            context = (call.attrs.get("gen_ai.agent.id"), call.attrs.get("gen_ai.agent.name"), schema)
+            if last_schema and last_schema[0] == context:
+                schema = f"Same tool definitions as step #{last_schema[1]}."
+            else:
+                last_schema = context, len(messages)
             runtime_inputs.append(RuntimeInput(
-                source_id=f"otel-tools-{call.id}", kind="tool_schema", content=_json(definitions),
+                source_id=f"otel-tools-{call.id}", kind="tool_schema", content=schema,
                 provenance=f"OTel {call.trace_id}/{call.id} gen_ai.tool.definitions",
                 available_from=len(messages), visibility="agent_visible"))
+        else:
+            last_schema = None
         for i, output in enumerate(outputs):
             if output["role"] != "assistant":
                 raise ValueError("OTel GenAI 输出消息必须是 assistant")
             output["name"] = output["name"] or str(call.attrs.get("gen_ai.agent.name") or "")
+            raw = raw_outputs[i]
+            finish = raw.get("finish_reason") or raw.get("finished_reason") or response_finish(call.attrs)
+            if isinstance(finish, str) and finish.strip() and finish.lower() not in {"stop", "end_turn", "tool_calls"}:
+                finish_notes[len(messages)] = finish
             append(output, call, OUTPUT, i)
         if not outputs:
             warnings.append(f"span {call.id} 未采集输出，仅保留已记录的输入；未合成错误回答。")
+
+    # Compare actual histories before adding capture-only annotations to the rendered turn.
+    for step, reason in finish_notes.items():
+        messages[step].content += f"\n[Finish reason] {reason}"
 
     # Tool execution is evidence, not proof that the agent observed its result.
     # Only results already present in a model input may gain a tool-span reference.
@@ -275,33 +330,22 @@ def _convert_trace(spans, filename):
         if span.attrs.get("gen_ai.operation.name") != "execute_tool":
             continue
         call_id = span.attrs.get("gen_ai.tool.call.id")
-        if not call_id or "gen_ai.tool.call.result" not in span.attrs:
+        raw = span.attrs.get("gen_ai.tool.call.result")
+        if not isinstance(call_id, str) or not call_id or raw is None:
             continue
+        accepted = {_json(raw)}
+        if isinstance(raw, str):
+            try:
+                accepted.add(_json(json.loads(raw)))
+            except json.JSONDecodeError:
+                pass
         matched = False
-        for message in messages:
-            if message.role != "tool":
-                continue
-            source = message.source_refs[0]
-            observed_at = spans[source.span_id].start
-            if span.end > observed_at:
-                continue
-            if source.attribute != INPUT:
-                continue
-            raw_inputs = _structured(spans[source.span_id].attrs[INPUT], INPUT)
-            raw_message = raw_inputs[source.message_index]
-            result = span.attrs["gen_ai.tool.call.result"]
-            if isinstance(result, str):
-                try:
-                    result = json.loads(result)
-                except json.JSONDecodeError:
-                    pass
-            for part in raw_message.get("parts", []):
-                if (part.get("type") == "tool_call_response" and part.get("id") == call_id
-                        and part.get("response") == result):
-                    ref = span.ref("gen_ai.tool.call.result")
-                    if ref not in tool_sources[message.step]:
-                        tool_sources[message.step].append(ref)
-                    matched = True
+        for step, observed_at, result in observations.get(call_id, ()):
+            if span.end <= observed_at and result in accepted:
+                ref = span.ref("gen_ai.tool.call.result")
+                if ref not in tool_sources[step]:
+                    tool_sources[step].append(ref)
+                matched = True
         if not matched:
             warnings.append(f"工具 span {span.id} 的结果未在已采集输入中确认可见，仅保留原始 span。")
     for step, refs in tool_sources.items():
@@ -312,7 +356,7 @@ def _convert_trace(spans, filename):
     if len(calls) < sum(INPUT in s.attrs or OUTPUT in s.attrs for s in spans.values()):
         warnings.append("外层 Agent span 与内层调用重复记录消息，已采用最内层调用；外层 span 保留供查阅。")
     trace_id = calls[0].trace_id
-    provenance = OTelProvenance(trace_id=trace_id, warnings=warnings, spans=[
+    provenance = OTelProvenance(trace_id=trace_id, adapter_version=PROJECTION_VERSION, warnings=warnings, spans=[
         {"span": s.raw, "resource": s.resource, "scope": s.scope, "location": s.location}
         for s in sorted(spans.values(), key=lambda s: (s.start, s.id))])
     task = next((m.content for m in messages if m.role == "user"), "")
@@ -320,6 +364,18 @@ def _convert_trace(spans, filename):
                       dataset="otel_genai", task_description=task, messages=messages, source=filename,
                       agent_framework_description=FRAMEWORK, runtime_inputs=runtime_inputs, otel=provenance,
                       agent_identity=AgentOwnership({'otel': {'spans': provenance.spans}}).entry())
+
+
+def rebuild_import(source, filename):
+    """Rebuild a prior projection from the saved spans, retaining their original locations."""
+    spans = {}
+    for entry in source.spans:
+        raw = entry["span"]
+        span = Span(raw, entry.get("resource", {}), entry.get("scope", {}), entry["location"],
+                    _attributes(raw.get("attributes", [])), _timestamp(raw["startTimeUnixNano"]),
+                    _timestamp(raw["endTimeUnixNano"]))
+        spans[span.id] = span
+    return _convert_trace(spans, filename)
 
 
 def convert_envelopes(envelopes, filename):

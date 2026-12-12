@@ -356,6 +356,8 @@ def span_delivery(trace, calls, by_span, scopes):
             # Some exporters encode parts as a JSON string, including the literal "[]".
             parts = decoded(output["parts"])
             output = {**output, "parts": parts if isinstance(parts, list) else []}
+            if not output["parts"]:
+                output.pop("parts")
         if trace.otel and isinstance(output, list):
             output = next(iter(reversed(output)), None)
         if not isinstance(output, dict) or output.get("role", "assistant") == "assistant":
@@ -363,7 +365,7 @@ def span_delivery(trace, calls, by_span, scopes):
             if root_result.text:
                 return root_result
     root_blocker = root_result if root_result.reason not in {"empty", "no_candidate"} else None
-    if trace.deepagent and root_blocker:
+    if (trace.deepagent or trace.otel) and root_blocker:
         return root_blocker
 
     is_model = otel_model_call if trace.otel else model_kind

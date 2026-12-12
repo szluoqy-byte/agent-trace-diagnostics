@@ -941,7 +941,7 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v6"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v7"
     assert "input_snapshot" not in conclusion
     stored_text = client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
     assert stored_text != text
@@ -1033,3 +1033,47 @@ def test_gdeclaw_sampling_preserves_recovery_and_spans_the_session():
     chosen = gdeclaw_tool_selection(tools, {c["span_id"]: "root" for c in tools}, 32)
     assert len(chosen) == 32 and {"0", "75", "76", "99"} <= chosen.keys()
     assert any(40 <= int(i) <= 60 for i in chosen)
+
+
+@pytest.mark.parametrize("variant", ["same", "different", "scope", "name", "partial", "duplicate", "reused"])
+def test_gdeclaw_reuses_arguments_only_from_verified_full_requests(variant, monkeypatch):
+    args = {"path": "long-source-" * 12, "version": 1}
+    part = {"id": "one", "type": "tool_call", "input": args, "name": "read"}
+    body = [part, part] if variant == "duplicate" else [part]
+    tool = {"tool_name": "other" if variant == "name" else "read", "tool_call_id": "one",
+            "input": {**args, "version": True} if variant == "different" else args}
+    rows = [{"type": "session.header", "seq": 0, "root_session_id": "session"},
+            event("model.call.completed", 1, {"response": {"content": body}}),
+            event("tool.queued", 2, tool),
+            event("tool.started", 3, {"tool_call_id": "one"}),
+            event("tool.completed", 4, {"tool_call_id": "one", "response": "result"})]
+    if variant == "scope":
+        rows[1]["trace"] = "different-agent"
+    if variant == "partial":
+        monkeypatch.setattr("tracelens.diagnosis.gdeclaw_input.ROW_BYTES", 100)
+    if variant == "reused":
+        rows.append(event("tool.queued", 5, tool))
+    trace, = convert_gdeclaw(rows, "events.jsonl")
+    projected, _ = project_failure_trace(trace)
+    texts = [m.content for m in projected.messages]
+    assert len(texts) == len(rows)
+    assert ("args #1[0]" in texts[2]) == (variant in ("same", "reused"))
+    if variant not in ("same", "reused"):
+        assert "/data/input" in texts[2]
+    else:
+        assert "long-source" in texts[1] and "long-source" not in texts[2]
+    assert "tool #2" in texts[3] and "result" in texts[4]
+    if variant == "reused":
+        assert "long-source" in texts[5] and "args #1" not in texts[5]
+
+
+def test_gdeclaw_nested_model_output_keeps_finish_and_refusal_and_drops_exact_alias():
+    response = {"choices": [{"message": {"role": "assistant", "content": "partial", "refusal": "declined"},
+                             "finish_reason": "length"}], "usage": {"total_tokens": 100}}
+    rows = [{"type": "session.header", "seq": 0, "root_session_id": "session"},
+            event("model.call.completed", 1, {"response": response, "output": response, "result": "different"})]
+    trace, = convert_gdeclaw(rows, "events.jsonl")
+    projected, _ = project_failure_trace(trace)
+    text = projected.messages[1].content
+    assert text.count("declined") == 1 and "length" in text and "different" in text
+    assert "total_tokens" not in text

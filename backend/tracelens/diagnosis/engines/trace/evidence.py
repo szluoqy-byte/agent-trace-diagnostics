@@ -3,6 +3,7 @@
 import json
 
 from tracelens.trajectories.adapters.deepagent import decoded, obj, payload
+from tracelens.trajectories.diagnostic_content import http_status
 from tracelens.trajectories.adapters.gdeclaw import blob_count, execution_failed, tool_evidence_result
 from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from tracelens.trajectories.adapters.otel_genai import _attributes
@@ -44,12 +45,11 @@ def tool_attributes(call, *, otel):
 
 def tool_failed(call, attrs, output, execution=None):
     response = output if isinstance(output, dict) else {}
-    http_status = attrs.get("http.response.status_code", attrs.get("http.status_code", ""))
     return (
         call.get("deepagent_error") or str(call["status_code"]).lower() in {"2", "error", "status_code_error", "failed"}
         or str(call["finish_reason"]).lower().replace("-", "_") in {"error", "failed", "timeout", "content_filter"}
         or attrs.get("success") is False or bool(attrs.get("error.type") or attrs.get("error.message"))
-        or (str(http_status).isdigit() and int(http_status) >= 400)
+        or (http_status(attrs) or 0) >= 400
         or response.get("success") is False or response.get("isError") is True or bool(response.get("error"))
         or execution_failed(execution or {})
     )
@@ -109,6 +109,15 @@ def build_evidence(trace):
 def execution_signals(execution):
     data = obj(execution)
     return {key: data[key] for key in EXECUTION_SIGNALS if type(data.get(key)) in (str, int, bool)}
+
+
+def span_execution(attrs):
+    """Keep execution signals separate from the result observed by the caller."""
+    code = http_status(attrs)
+    signals = {"http_status": code} if code is not None and code >= 400 else {}
+    if isinstance(kind := attrs.get("error.type"), str) and kind:
+        signals["error_type"] = kind[:120]
+    return signals
 
 
 def gdeclaw_tool_selection(tools, scopes, budget):
@@ -237,6 +246,8 @@ def build_from_calls(trace, view, reader=None):
             args, output = map(decoded, (call["input"], call["output"]))
             execution = execution_signals(payload_field(reversed(call["raw"]["records"]), "execution")) if trace.gdeclaw else None
             result_evidence = tool_evidence_result(output, execution=execution) if trace.gdeclaw else output
+        if trace.deepagent or trace.otel:
+            execution = span_execution(attrs)
         failed = tool_failed(call, attrs, output, execution)
         row, is_complete, unavailable = tool_row(key, name, args, result_evidence, failed,
                                                  context=(goal, final_delivery), gdeclaw=trace.gdeclaw is not None,
