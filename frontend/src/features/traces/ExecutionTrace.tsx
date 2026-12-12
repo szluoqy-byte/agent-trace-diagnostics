@@ -1,5 +1,5 @@
 import {useEffect, useId, useMemo, useRef, useState} from 'react'
-import type {Evidence, Trace} from '../../types'
+import type {Evidence, QualityEvidence, Trace} from '../../types'
 import {playgroundLink} from '../playground/replayRequest'
 import {useResource} from '../../workspace'
 import CallTimeline, {durationLabel} from './CallTimeline'
@@ -7,18 +7,15 @@ import Tabs from '../../components/Tabs'
 import TraceViewer from './TraceViewer'
 import GDEClawPacket from './GDEClawPacket'
 import {revealTraceItem} from './revealTraceItem'
+import {callCategory,callIssue,eventLabel,TraceRecordCategories,type CallFilter,type CallSummary,type StepSource,type TraceCategory} from './TraceRecordCategories'
 
-interface Call {
-  span_id: string
+interface Call extends CallSummary {
+  status_code: string | number | null
+  finish_reason: string | null
   parent_id: string | null
-  title: string
-  kind: string | number
-  duration_us: number | null
   start_offset_us: number | null
   end_offset_us: number | null
   depth: number
-  status_code: string | number | null
-  finish_reason: string | null
   input: unknown
   output: unknown
   raw: unknown
@@ -27,7 +24,7 @@ interface Call {
 
 interface ExecutionView {
   calls: Call[]
-  message_sources: {step: number; span_id: string; primary: boolean}[]
+  message_sources: StepSource[]
   performance_steps?: number[]
 }
 
@@ -56,37 +53,23 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, traceId, parentTitle, steps, critical, focused, selection, gdeclaw, hasArchive, indexed, onStep}: {
+function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep}: {
   traceId: string
-  call: Call & {number: number}; parentTitle?: string; steps: number[]; critical: boolean;
-  focused: boolean; selection?:Evidence | null; gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void
+  call: Call & {number: number}; parentTitle?: string; steps: number[]; sources:Map<number,StepSource>; critical: boolean;
+  gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void
 }) {
-  const record = useRef<HTMLDetailsElement>(null)
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    const element = record.current
-    if (!focused || !element) return
-    element.open = true
-    setOpen(true)
-    const viewport = element.closest<HTMLElement>('.execution-calls')
-    const summary = element.querySelector('summary')
-    if (viewport && summary) return revealTraceItem(viewport, summary, summary)
-  }, [focused, selection])
   const hasModelInput = gdeclaw ? !!call.has_request : call.input != null
-    && ['LLM', 'chat', 'text_completion', 'generate_content'].includes(String(call.kind))
+    && callCategory(call.kind)==='model'
   const rawLabel = gdeclaw ? '原始事件' : '原始 span'
   const callIdLabel = gdeclaw ? '调用 ID' : 'Span ID'
 
-  return <details ref={record} className={`execution-call${critical ? ' execution-critical' : ''}`}
-    onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary style={{marginInlineStart: Math.min(call.depth, 5) * 8}}>
-      <strong>#{call.number} {call.title}</strong>
-      <span className="execution-kind">{call.kind}</span>
-      <span className="execution-duration">{durationLabel(call.duration_us)}</span>
+  return <article className="trace-record-detail execution-call-body" aria-label="调用详情">
+    <div className="trace-record-detail-title">
+      <h3>调用 #{call.number} · {call.title}</h3>
       {critical ? <span className="critical-label">关键调用</span> : null}
-    </summary>
-    {open ? <div className="execution-call-body">
+    </div>
       <div className="execution-call-meta">
+        <span>{call.kind} · {durationLabel(call.duration_us)}</span>
         <span>{callIdLabel} <code>{call.span_id}</code></span>
         {call.parent_id ? <span>父调用 {parentTitle || call.parent_id}</span> : null}
         {call.status_code != null && call.status_code !== '' ? <span>{gdeclaw ? '事件状态' : 'Span 状态码'} <code>{call.status_code}</code></span> : null}
@@ -96,8 +79,12 @@ function CallRecord({call, traceId, parentTitle, steps, critical, focused, selec
         <CapturedField label="输入" value={call.input}/>
         <CapturedField label="输出" value={call.output}/>
       </div> : null}
-      {steps.length || hasModelInput ? <div className="execution-step-links">
-        {steps.map(step => <button type="button" key={step} className="text-button" onClick={() => onStep(step)}>诊断步骤 #{step}</button>)}
+      {steps.length && gdeclaw ? <h4>调用过程</h4> : null}
+      {steps.length || hasModelInput ? <div className={gdeclaw ? 'trace-event-links' : 'execution-step-links'}>
+        {steps.map(step => <button type="button" key={step} className="text-button" onClick={() => onStep(step)}>
+          {gdeclaw ? <strong>{eventLabel(sources.get(step))}</strong> : null}
+          <span>诊断步骤 #{step}</span>
+        </button>)}
         {hasModelInput ? <a className="text-button" href={playgroundLink(traceId, call.span_id)}>在 Playground 调试此调用</a> : null}
       </div> : null}
       {hasArchive ? <GDEClawPacket traceId={traceId} steps={steps}/> : null}
@@ -105,12 +92,12 @@ function CallRecord({call, traceId, parentTitle, steps, critical, focused, selec
         <summary>{rawLabel}</summary>
         <pre aria-label={`${rawLabel} ${call.span_id}`}>{JSON.stringify(call.raw, null, 2)}</pre>
       </details>}
-    </div> : null}
-  </details>
+  </article>
 }
 
-export default function ExecutionTrace({trace, criticalStep, selection}: {
-  trace: Trace; criticalStep: number | null; selection: Evidence | null
+export default function ExecutionTrace({trace, criticalStep, selection, delivery, callFilter}: {
+  trace: Trace; criticalStep: number | null; selection: Evidence | null; delivery?:QualityEvidence|null
+  callFilter?:{category:CallFilter}|null
 }) {
   const {deepagent, otel, gdeclaw, messages, input_format} = trace.data
   const path = `/traces/${trace.id}`
@@ -121,33 +108,48 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
   const [focusedSpan, setFocusedSpan] = useState<string | null>(null)
   const [focusedStep, setFocusedStep] = useState<Evidence | null>(null)
   const [query, setQuery] = useState('')
+  const [category,setCategory] = useState<TraceCategory>('all')
+  const callViewport = useRef<HTMLDivElement>(null)
   const [limit, setLimit] = useState(20)
   const [version, setVersion] = useState(0)
   const {data, error, loading} = useResource<ExecutionView>(hasExecutionView ? `${path}/execution` : null, version)
-  const {calls, byId, byStep, stepsBySpan, totalUs} = useMemo(() => {
-    const calls = (data?.calls ?? []).map((call, index) => ({...call, number: index + 1}))
+  const {calls, byId, byStep, sources, stepsBySpan, callCategories, totalUs} = useMemo(() => {
+    const calls = (data?.calls ?? []).map((call, index) => ({...call, number: index + 1,issue:callIssue(call)}))
     const byId = new Map(calls.map(call => [call.span_id, call]))
     const stepsBySpan = new Map<string, number[]>()
     const byStep = new Map<number, string>()
+    const sources = new Map<number,StepSource>()
     for (const source of data?.message_sources ?? []) {
       if (!source.primary || !byId.has(source.span_id)) continue
       const steps = stepsBySpan.get(source.span_id) ?? []
       steps.push(source.step)
       stepsBySpan.set(source.span_id, steps)
       byStep.set(source.step, source.span_id)
+      sources.set(source.step,source)
     }
     const totalUs = calls.reduce<number | null>((total, call) => call.start_offset_us == null || call.end_offset_us == null
       ? total : Math.max(total ?? 0, call.end_offset_us), null)
-    return {calls, byId, byStep, stepsBySpan, totalUs}
+    return {calls, byId, byStep, sources, stepsBySpan, callCategories:new Map(calls.map(call=>[call.span_id,callCategory(call.kind)])), totalUs}
   }, [data])
   const performanceSteps = useMemo(() => new Set(data?.performance_steps), [data?.performance_steps])
   const criticalSpan = criticalStep == null ? undefined : byStep.get(criticalStep)
-  const selectedCall = selection?.span_id ? byId.get(selection.span_id) : undefined
+  const selectedCall = selection?.span_id && !(selection.quote && selection.step!=null) ? byId.get(selection.span_id) : undefined
+
+  useEffect(()=>{
+    if (!callFilter) return
+    setQuery('')
+    setFocusedSpan(null)
+    setCategory(callFilter.category)
+    setLimit(20)
+    setTab('calls')
+    callViewport.current?.scrollTo?.({top:0})
+  },[callFilter])
 
   useEffect(() => {
     if (selectedCall) {
       setFocusedSpan(selectedCall.span_id)
       setQuery('')
+      setCategory('all')
       setLimit(previous => Math.max(previous, selectedCall.number))
       setTab('calls')
       return
@@ -160,6 +162,7 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
   function openCall(spanId: string) {
     setFocusedSpan(spanId)
     setQuery('')
+    setCategory('all')
     setLimit(limit => Math.max(limit, byId.get(spanId)?.number ?? 0))
     setTab('calls')
   }
@@ -169,12 +172,34 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
     setTab('steps')
   }
 
-  const tabs = totalUs != null ? [timelineTab, callsTab, stepsTab] : calls.length ? [callsTab, stepsTab] : [stepsTab]
+  const tabs = totalUs != null ? [callsTab, timelineTab, stepsTab] : calls.length ? [callsTab, stepsTab] : [stepsTab]
   const active = tabs.find(item => item.id === tab)?.id ?? tabs[0].id
   const term = query.trim().toLowerCase()
-  const visible = calls.filter(call => !term || [call.title, call.kind, call.span_id].some(value => String(value).toLowerCase().includes(term)))
+  const visible = calls.filter(call => (category==='all' || callCategories.get(call.span_id)===category
+    || category==='issue' && call.issue
+    || category==='delivery' && call.span_id===delivery?.span_id)
+    && (!term || [call.title, call.kind, call.span_id, `#${call.number}`].some(value => String(value).toLowerCase().includes(term))))
   const current = visible.slice(0, limit)
+  const focus = current.find(call=>call.span_id===focusedSpan) ?? current.find(call=>call.span_id===criticalSpan) ?? current[0]
+  useEffect(()=>{
+    if (active!=='calls' || !focusedSpan) return
+    const list = callViewport.current
+    const row = Array.from(list?.querySelectorAll<HTMLElement>('[data-call-id]') ?? [])
+      .find(item=>item.dataset.callId===focusedSpan)
+    if (list && row && (selectedCall?.span_id===focusedSpan || document.activeElement!==row)) return revealTraceItem(list,row,row)
+  },[active,focusedSpan,selectedCall,selection])
   const warnings = gdeclaw?.warnings ?? otel?.warnings ?? []
+  const more = visible.length>limit ? <button type="button" className="text-button trace-load-more"
+    onClick={()=>setLimit(value=>value+20)}>显示更多调用（已显示 {limit} / {visible.length}）</button> : null
+  const filters = <div className="trace-record-toolbar">
+    <label className="execution-span-search">筛选调用
+      <input aria-label="筛选调用" type="search" value={query} placeholder="名称、类型或调用 ID"
+        onChange={event=>{setQuery(event.target.value);setLimit(20)}}/>
+    </label>
+    <TraceRecordCategories active={category} hasIssues={calls.some(call=>!!call.issue)} hasDelivery={!!delivery?.span_id && byId.has(delivery.span_id)}
+      onChange={next=>{setCategory(next);setLimit(20)}}/>
+    <div className="trace-record-list-meta" aria-live="polite">{visible.length} 个调用</div>
+  </div>
 
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
     <div className="panel-heading">
@@ -196,22 +221,35 @@ export default function ExecutionTrace({trace, criticalStep, selection}: {
       <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw}
         gdeclawArchiveId={gdeclaw?.archive && (gdeclaw.archive.indexed || !gdeclaw.archive.events_inlined) ? trace.id : undefined}
         performanceTraceId={gdeclaw ? trace.id : undefined} performanceSteps={performanceSteps}
-        sourceCalls={byStep} onOpenCall={openCall}/>
+        sourceCalls={byStep} sources={sources} callCategories={callCategories} deliveryStep={delivery?.step} onOpenCall={openCall}/>
     </div> : null}
-    {active !== 'steps' ? <>
-      <label className="execution-span-search">筛选调用
-        <input type="search" value={query} placeholder={gdeclaw ? '名称、类型或调用 ID' : '名称、类型或 Span ID'} onChange={event => {setQuery(event.target.value); setLimit(20)}}/>
-      </label>
-      <div className="messages execution-calls" role="tabpanel" id={`${tabsId}-panel-${active}`} aria-labelledby={`${tabsId}-tab-${active}`}>
-        {active === 'timeline' && totalUs != null && current.length ? <CallTimeline calls={current} totalUs={totalUs} criticalSpan={criticalSpan} onOpen={openCall}/> : null}
-        {active === 'calls' ? current.map(call => <CallRecord key={call.span_id} call={call} traceId={trace.id}
-          parentTitle={call.parent_id ? byId.get(call.parent_id)?.title : undefined}
-          steps={stepsBySpan.get(call.span_id) ?? []} critical={criticalSpan === call.span_id}
-          focused={focusedSpan === call.span_id} selection={selectedCall?.span_id === call.span_id ? selection : undefined}
-          gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={!!gdeclaw?.archive?.indexed} onStep={openStep}/>) : null}
-        {!visible.length ? <p role="status">没有匹配的调用</p> : null}
-        {visible.length > limit ? <button className="text-button" onClick={() => setLimit(value => value + 20)}>显示更多调用（已显示 {limit} / {visible.length}）</button> : null}
+    {active==='calls' ? <div className="trace-record-split" role="tabpanel" id={`${tabsId}-panel-calls`} aria-labelledby={`${tabsId}-tab-calls`}>
+      <div className="trace-record-list">{filters}
+        <div className="trace-record-rows" ref={callViewport}>
+          {current.map(call=><button type="button" key={call.span_id} className="trace-record-row" data-call-id={call.span_id}
+            aria-pressed={focus?.span_id===call.span_id} onClick={()=>setFocusedSpan(call.span_id)}>
+            <span className="step-number">#{call.number}</span><span className="trace-record-row-text">
+              <strong>{call.title}</strong><small>{call.kind} · {durationLabel(call.duration_us)}</small>
+            </span>{call.issue ? <span className="trace-issue-label">{call.issue}</span> : null}
+            {criticalSpan===call.span_id ? <span className="critical-label">关键调用</span> : null}
+          </button>)}
+          {!visible.length ? <p className="empty" role="status">没有匹配的调用</p> : more}
+        </div>
       </div>
-    </> : null}
+      {focus ? <CallRecord key={focus.span_id} call={focus} traceId={trace.id}
+        parentTitle={focus.parent_id ? byId.get(focus.parent_id)?.title : undefined}
+        steps={stepsBySpan.get(focus.span_id) ?? []} sources={sources} critical={criticalSpan===focus.span_id}
+        gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={!!gdeclaw?.archive?.indexed} onStep={openStep}/>
+        : <div className="trace-record-detail"><p className="muted">选择一次调用查看详情。</p></div>}
+    </div> : null}
+    {active==='timeline' && totalUs!=null ? <div className="trace-timeline-panel" role="tabpanel"
+      id={`${tabsId}-panel-timeline`} aria-labelledby={`${tabsId}-tab-timeline`}>
+      {filters}
+      <div className="messages execution-calls">
+        {current.length ? <CallTimeline calls={current} totalUs={totalUs} criticalSpan={criticalSpan} onOpen={openCall}/> : null}
+        {!visible.length ? <p role="status">没有匹配的调用</p> : null}
+        {more}
+      </div>
+    </div> : null}
   </section>
 }

@@ -16,7 +16,7 @@ from tracelens.evaluation.samples import load_official_samples
 from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
-from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.execution_view import workbench_execution
 from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.ingest import parse_upload
@@ -74,9 +74,11 @@ def attach_trace_routes(app, store, settings):
         return result
 
     @app.get("/api/traces/{trace_id}/execution")
-    def trace_execution(trace_id: str):
+    def trace_execution(trace_id: str, summary: bool = False):
         data = require_trace(store, trace_id)["data"]
-        view = execution_view(data)
+        view = workbench_execution(data, summary=summary)
+        if summary:
+            return view
         if data.get("gdeclaw"):
             view["performance_steps"] = performance_steps(data)
         if (data.get("gdeclaw") or {}).get("archive"):

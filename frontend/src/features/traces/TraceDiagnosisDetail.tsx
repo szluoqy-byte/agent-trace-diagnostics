@@ -1,6 +1,6 @@
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import type {ReactNode} from 'react'
-import {Download,Terminal} from 'lucide-react'
+import {ChevronDown,Download,Terminal} from 'lucide-react'
 import {post} from '../../api'
 import {uiText} from '../../branding'
 import {playgroundLink} from '../playground/replayRequest'
@@ -15,8 +15,10 @@ import ExecutionTrace from './ExecutionTrace'
 import Inspector from '../diagnosis/Inspector'
 import ProcessQualityPanel from '../diagnosis/ProcessQualityPanel'
 import TraceAnalysisHistory from './TraceAnalysisHistory'
-import TraceDetailLayout from './TraceDetailLayout'
+import TraceDetailLayout, {type DetailView} from './TraceDetailLayout'
 import {TraceAcceptancePanel,TraceContextPanel} from './TraceInfoPanel'
+import TraceOverview from './TraceOverview'
+import type {CallFilter} from './TraceRecordCategories'
 
 export function TraceDiagnosisHeading({trace, status, context, actions}: {
   trace:Trace; status:string; context?:ReactNode; actions:ReactNode
@@ -44,12 +46,32 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   historyParams?:URLSearchParams; readOnly?:boolean; draft?:boolean
 }) {
   const {busy,action,refresh,notify} = useWorkspace()
+  const [view,setView] = useState<DetailView>(initialSelection ? 'execution' : 'overview')
   const [selected,setSelected] = useState<Evidence|null>(null)
+  const [callFilter,setCallFilter] = useState<{category:CallFilter}|null>(null)
   const [dialog,setDialog] = useState<{kind:'review'|'export'; jobId:string}|null>(null)
   const selection = selected ?? initialSelection ?? null
-  const jump = (evidence:Evidence) => setSelected({...evidence})
+  const initialStep = initialSelection?.step
+  const initialSpan = initialSelection?.span_id
+  const initialQuote = initialSelection?.quote
+  useEffect(()=>{
+    if (initialStep!=null || initialSpan || initialQuote) setView('execution')
+  },[initialStep,initialSpan,initialQuote])
+  function jump(evidence:Evidence) {
+    setCallFilter(null)
+    setSelected({...evidence})
+    setView('execution')
+  }
+  function showCalls(category:CallFilter) {
+    setSelected(null)
+    setCallFilter({category})
+    setView('execution')
+  }
   const close = () => setDialog(null)
   const report = job?.result ?? null
+  const efficiency = report?.process_quality?.efficiency
+  const delivery = efficiency?.coverage?.delivery === 'available' || efficiency?.coverage?.delivery === 'partial'
+    ? efficiency.delivery?.evidence : undefined
   const analyzedOutcome = job?.business_input?.outcome
   const outdated = !!job?.business_outdated && job.status === 'completed'
   const qualityJob = report?.analysis_kind === 'process_quality' ||
@@ -62,13 +84,15 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const running = isAnalyzing(state?.status)
   const blocked = trace.data.outcome === 'unknown'
   const inspectorJob = job && (historical || outdated) ? {...job, read_only:true} : job
+  const canReview = !!job?.result?.attribution && job.status==='completed' && !historical && !outdated
+  const openReview = () => {if (job && canReview) setDialog({kind:'review', jobId:job.id})}
 
   async function regenerate() {
     if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), qualityJob ? '已提交重新评估' : '本条轨迹已加入重新诊断队列')
   }
   const canRegenerate = !historical && !outdated && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
 
-  return <><TraceDetailLayout detailsLabel={qualityJob ? '过程评估' : '诊断结果'} selection={selection} header={<>
+  return <><TraceDetailLayout active={view} onChange={setView} header={<>
     {header(jump)}
     {historical && !draft && !activity ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
     {outdated ? <div className="ws-warning">
@@ -80,7 +104,9 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     {blocked ? <p className="ws-warning">该轨迹缺少业务结果，补齐后可启动分析。</p> : null}
     {running ? <progress className="diagnosis-progress" max={100} value={state?.progress ?? 0} aria-label="诊断进度"/> : null}
     <div className="trace-detail-tools">
-      <div className="trace-detail-disclosures">
+      <details className="trace-detail-more">
+        <summary className="secondary small">任务与记录 <ChevronDown size={14} aria-hidden="true"/></summary>
+        <div className="trace-detail-disclosures">
         <TraceContextPanel description={trace.data.task_description}/>
         <TraceAcceptancePanel current={trace.data.outcome_deviation}
           analyzed={job?.status === 'completed' && report ? job.business_input?.outcome_deviation ?? report.outcome_deviation ?? '' : undefined}
@@ -88,7 +114,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
         {report ? <DiagnosisUsage report={report}/> : null}
         <TraceAnalysisHistory traceId={trace.id} params={historyParams} selectedId={job?.id}/>
         {disclosures}
-      </div>
+        </div>
+      </details>
       <div className="ws-detail-status">
         {state && state.status !== 'completed' ? <span>{uiText(state.stage) || libraryDiagnosis[state.status]}
           {state.status === 'running' ? ' · ' + state.progress + '%' : ''}</span> : null}
@@ -102,10 +129,13 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
         </div>
       </div>
     </div>
-  </>} trace={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={selection}/>}
-    details={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
+  </>} overview={<TraceOverview trace={trace} job={job} critical={critical} onJump={jump} onFilter={showCalls}
+    onReview={canReview ? openReview : undefined} onAnalysis={()=>setView('analysis')}/>}
+    execution={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={callFilter ? null : selection}
+      callFilter={callFilter} delivery={delivery}/>}
+    analysis={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
-      onReview={() => {if (job) setDialog({kind:'review', jobId:job.id})}} busy={busy}
+      onReview={openReview} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined}/>}/>
   {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical && !outdated
     ? <ReviewDialog job={job} messages={trace.data.messages} onClose={close} onDone={() => {close();refresh();notify('复核已保存')}}/> : null}

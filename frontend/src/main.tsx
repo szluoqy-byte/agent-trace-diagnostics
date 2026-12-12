@@ -10,3 +10,4 @@ import './styles/feedback.css'
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
 
 import './styles/workspace.css'
+import './styles/trace-detail.css'

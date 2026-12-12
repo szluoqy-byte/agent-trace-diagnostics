@@ -137,6 +137,10 @@ def test_workbench_import_preview_and_exact_archive_download(tmp_path, archive):
     info = client.get(f"/api/traces/{trace_id}").json()["data"]["gdeclaw"]
     assert info["archive"]["file_count"] == len(entries) and "content_base64" not in info["archive"]
     calls = client.get(f"/api/traces/{trace_id}/execution").json()["calls"]
+    summary = client.get(f"/api/traces/{trace_id}/execution?summary=true").json()
+    assert [row["span_id"] for row in summary["calls"]] == [row["span_id"] for row in calls]
+    assert all(not {"raw", "input", "output", "records"} & row.keys() for row in summary["calls"])
+    assert next(link for link in summary["message_sources"] if link["step"] == 2)["event_type"] == "model.call.started"
     assert all("raw" not in call for call in calls)
     assert not any("_trajectory_blob_ref" in json.dumps(call) for call in calls)
     bundle = client.get(f"/api/traces/{trace_id}/gdeclaw", params={"archive": True})

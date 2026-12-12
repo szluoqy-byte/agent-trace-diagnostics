@@ -67,7 +67,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>编辑业务结果
     </button>
-    <button type="button" className="primary small" disabled={busy || running}
+    <button type="button" className={job?.status==='completed' ? 'secondary small' : 'primary small'} disabled={busy || running}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:trace.data.input_format ?? undefined, diagnosis:latest?.status}])}>
       <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '新建分析任务' : '启动分析'}

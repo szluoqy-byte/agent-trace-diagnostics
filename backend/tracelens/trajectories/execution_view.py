@@ -1,8 +1,9 @@
 """Project persisted span sources into the workbench call viewer."""
 
 from tracelens.trajectories.sources import source_bundle, span_display_layout
+from tracelens.trajectories.adapters.deepagent import obj
 from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes
-from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
+from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, mapped_record_number
 
 
 def _deepagent_execution(data):
@@ -81,3 +82,54 @@ def execution_view(data):
     if data.get("gdeclaw"):
         return build_gdeclaw_view(data)
     return {"calls": [], "message_sources": []}
+
+
+def _recorded_issue(call, data):
+    """Only flag explicit execution signals, independent of the task's business outcome."""
+    status = str(call["status_code"]).lower()
+    finish = str(call["finish_reason"]).lower().replace("-", "_")
+    # GDEClaw already classifies failures from its indexed event metadata.
+    output = {} if data.get("gdeclaw") else obj(call.get("output"))
+    if (status in ("timeout", "timed_out") or finish == "timeout" or output.get("timed_out") is True
+            or str(output.get("error")).lower() in ("timeout", "timed_out")):
+        return "timeout"
+    if finish == "content_filter":
+        return "content_filter"
+    if (status in ("error", "failed", "status_code_error") or finish in ("error", "failed")
+            or (data.get("otel") and status == "2") or output.get("success") is False
+            or output.get("isError") is True or output.get("error")):
+        return "error"
+    return None
+
+
+def workbench_execution(data, *, summary):
+    """Keep call identity and ordering without resolving archive bodies for the overview."""
+    gdeclaw = data.get("gdeclaw")
+    view = build_gdeclaw_view(data, hydrate=False) if summary and gdeclaw else execution_view(data)
+    for call in view["calls"]:
+        call["recorded_issue"] = _recorded_issue(call, data)
+    if gdeclaw:
+        _event_labels(data, view["message_sources"])
+    if summary:
+        fields = ("span_id", "title", "kind", "duration_us", "recorded_issue")
+        view["calls"] = [{key: call[key] for key in fields} for call in view["calls"]]
+    return view
+
+
+def _event_labels(data, mappings):
+    """Attach recorded lifecycle facts to the UI mapping, independent of diagnosis text."""
+    records = data["gdeclaw"]["records"]
+    for link in mappings:
+        number = mapped_record_number(data, link["step"])
+        if number is None:
+            continue
+        event = records[number - 1]
+        link["event_type"] = event["type"]
+        info = event.get("data")
+        if not isinstance(info, dict):
+            continue
+        execution = info.get("execution")
+        if isinstance(execution, dict) and type(execution.get("exit_code")) is int:
+            link["exit_code"] = execution["exit_code"]
+        if event["type"].startswith("approval.") and isinstance(info.get("decision"), str):
+            link["decision"] = info["decision"][:80]

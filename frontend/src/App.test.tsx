@@ -102,16 +102,22 @@ it('returns from system settings with the unsaved task form intact', async () =>
   expect((await screen.findByRole('textbox', {name:'任务名称'}) as HTMLInputElement).value).toBe('排查线上审批轨迹')
 })
 
-it('switching task trajectories repeatedly keeps one matching log and inspector',async()=>{
+it('opens the overview first and keeps the current trajectory in each detail view',async()=>{
   window.history.replaceState(null,'','#/tasks/one/traces/first?run=r1')
-  const {container}=render(<App/>);await screen.findByText('first 的原始消息 0')
+  const {container}=render(<App/>)
+  await screen.findByRole('heading',{name:'轨迹 first'})
   expect(screen.queryByRole('button',{name:/编辑业务结果|补充业务结果/})).toBeNull()
   for(const id of ['second','third','first','third','second','first']){
     act(()=>{window.location.hash=`/tasks/one/traces/${id}?run=r1`;window.dispatchEvent(new Event('hashchange'))})
-    await screen.findByText(`${id} 的原始消息 0`)
-    await waitFor(()=>{expect(container.querySelectorAll('.trace-panel')).toHaveLength(1);expect(container.querySelectorAll('.inspector')).toHaveLength(1)})
-    expect(container.querySelectorAll('.trace-panel article')).toHaveLength(fixtures.data[id].data.messages.length)
-    for(const other of ['first','second','third'].filter(t=>t!==id))expect(container.querySelector('.trace-panel')!.textContent).not.toContain(`${other} 的原始消息`)
+    await screen.findByRole('heading',{name:`轨迹 ${id}`})
+    expect(screen.getByRole('tab',{name:'概览'}).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab',{name:'执行记录'}))
+    const execution = within(screen.getByRole('tabpanel',{name:'执行记录'}))
+    expect(execution.getAllByText(`${id} 的原始消息 0`).length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.trace-record-row')).toHaveLength(fixtures.data[id].data.messages.length)
+    for(const other of ['first','second','third'].filter(t=>t!==id))expect(execution.queryByText(new RegExp(`${other} 的原始消息`))).toBeNull()
+    fireEvent.click(screen.getByRole('tab',{name:'分析详情'}))
+    expect(container.querySelectorAll('.inspector')).toHaveLength(1)
   }
 })
 

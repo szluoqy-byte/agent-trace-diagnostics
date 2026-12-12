@@ -26,18 +26,18 @@ const source = {
   message_sources:[{step:0, span_id:'llm', field:'span', primary:true}],
 }
 
-it('opens the diagnosis quote first and follows the source to the captured call', async () => {
+it('opens the grouped calls first, then follows a diagnosis quote back to its source', async () => {
   vi.mocked(api).mockResolvedValue(source)
   const {rerender} = render(<ExecutionTrace trace={trace} criticalStep={0} selection={null}/>)
-  expect((await screen.findByRole('tab', {name:'调用时序'})).getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('link').getAttribute('href')).toBe('/api/traces/trace/deepagent?download=true')
+  expect((await screen.findByRole('tab', {name:'调用列表'})).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('link',{name:/下载原始/}).getAttribute('href')).toBe('/api/traces/trace/deepagent?download=true')
 
   rerender(<ExecutionTrace trace={trace} criticalStep={0} selection={{step:0, quote:'Blocked request'}}/>)
   const steps = screen.getByRole('tabpanel', {name:'诊断步骤'})
   expect(steps.querySelector('mark')?.textContent).toBe('Blocked request')
   fireEvent.click(within(steps).getByRole('button', {name:'查看来源调用'}))
-  const record = (await screen.findByText('#1 Model call')).closest('details')!
-  expect(record.open).toBe(true)
+  const record = await screen.findByRole('article', {name:'调用详情'})
+  expect(within(record).getByRole('heading',{name:'调用 #1 · Model call'})).toBeTruthy()
   expect(within(record).getByLabelText('输入').textContent).toContain('Read status')
   expect(within(record).getByLabelText('输出').textContent).toContain('Blocked request')
   expect(within(record).getByText('Span 状态码')).toBeTruthy()
@@ -55,17 +55,18 @@ it('clears filters and aligns the expanded quote in the step viewport on the fir
   fireEvent.click(await screen.findByRole('tab', {name:'诊断步骤'}))
   const steps = screen.getByRole('tabpanel', {name:'诊断步骤'})
   fireEvent.change(within(steps).getByRole('searchbox'), {target:{value:'找不到的字词'}})
-  fireEvent.click(within(steps).getByRole('button', {name:'tool'}))
-  const viewport = steps.querySelector<HTMLDivElement>('.messages')!
+  fireEvent.click(within(steps).getByRole('button', {name:'工具调用'}))
+  const viewport = steps.querySelector<HTMLDivElement>('.trace-record-rows')!
   Object.defineProperty(viewport, 'clientHeight', {value:240})
   viewport.scrollTo = vi.fn()
 
   rerender(<ExecutionTrace trace={longTrace} criticalStep={120} selection={{step:120, quote:'实际证据'}}/>)
   const message = viewport.querySelector<HTMLElement>('[data-step="120"]')!
-  const mark = within(message).getByText('实际证据')
-  mark.getBoundingClientRect = () => new DOMRect(0, 128, 20, 12)
-  expect(within(message).getByRole('button', {name:'收起内容'}).getAttribute('aria-expanded')).toBe('true')
-  expect(within(steps).getByRole('button', {name:'全部角色'}).getAttribute('aria-pressed')).toBe('true')
+  message.getBoundingClientRect = () => new DOMRect(0, 128, 20, 12)
+  const detail = within(steps).getByRole('article',{name:'步骤详情'})
+  expect(detail.querySelector('mark')?.textContent).toBe('实际证据')
+  expect(within(detail).getByRole('button', {name:'收起内容'}).getAttribute('aria-expanded')).toBe('true')
+  expect(within(steps).getByRole('button', {name:'全部'}).getAttribute('aria-pressed')).toBe('true')
   expect((within(steps).getByRole('searchbox') as HTMLInputElement).value).toBe('')
   await waitFor(() => {
     expect(document.activeElement).toBe(message)
@@ -78,31 +79,37 @@ it.each(['deepagent', 'otel_genai'])('uses the same timeline and call list for %
   const data: Trace['data'] = format === 'deepagent' ? trace.data : {...trace.data, input_format:undefined,
     deepagent:undefined, otel:{trace_id:'otel', adapter_version:'v1', spans:[], warnings:['采集提示']}}
   render(<ExecutionTrace trace={{...trace, data}} criticalStep={0} selection={null}/>)
+  fireEvent.click(await screen.findByRole('tab',{name:'调用时序'}))
   const timeline = await screen.findByRole('tabpanel', {name:'调用时序'})
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/traces/trace/execution')
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['调用时序', '调用列表', '诊断步骤'])
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['调用列表', '调用时序', '诊断步骤'])
   expect(within(timeline).getByRole('button', {name:/#1 Model call.*关键调用/})).toBeTruthy()
   const child = within(timeline).getByRole('button', {name:/#2 Safety check.*开始于 \+1.2 s.*29.74 ms/})
   expect(child.querySelector('.execution-waterfall-bar')).not.toBeNull()
   fireEvent.click(child)
   const list = screen.getByRole('tabpanel', {name:'调用列表'})
-  expect(within(list).getByText('#2 Safety check').closest('details')?.open).toBe(true)
+  expect(within(list).getByRole('button',{name:/#2 Safety check/}).getAttribute('aria-pressed')).toBe('true')
   expect(within(list).getByText('父调用 Model call')).toBeTruthy()
+  fireEvent.click(within(list).getByRole('button',{name:'模型调用'}))
+  expect(within(list).getByRole('heading',{name:'调用 #1 · Model call'})).toBeTruthy()
+  expect(within(list).queryByRole('button',{name:/#2 Safety check/})).toBeNull()
+  fireEvent.click(within(list).getByRole('button',{name:'全部'}))
   fireEvent.change(screen.getByRole('searchbox', {name:'筛选调用'}), {target:{value:'Safety check'}})
-  expect(within(list).queryByText('#1 Model call')).toBeNull()
-  expect(within(list).getByText('#2 Safety check')).toBeTruthy()
+  expect(within(list).queryByRole('button',{name:/#1 Model call/})).toBeNull()
+  expect(within(list).getByRole('heading',{name:'调用 #2 · Safety check'})).toBeTruthy()
 })
 
 it('shows the call list when timestamps are unavailable, and only steps for legacy message logs', async () => {
   vi.mocked(api).mockResolvedValue({...source, calls:source.calls.map(call => ({...call, start_offset_us:null, end_offset_us:null}))})
   const first = render(<ExecutionTrace trace={trace} criticalStep={null} selection={null}/>)
   expect((await screen.findByRole('tab', {name:'调用列表'})).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', {name:'诊断步骤'})).toBeTruthy()
   expect(screen.queryByRole('tab', {name:'调用时序'})).toBeNull()
   first.unmount()
   vi.mocked(api).mockClear()
   render(<ExecutionTrace trace={{...trace, data:{...trace.data, deepagent:undefined, input_format:undefined}}} criticalStep={null} selection={null}/>)
   expect(screen.getByRole('heading', {name:'诊断步骤'})).toBeTruthy()
-  expect(screen.getByText('Blocked request')).toBeTruthy()
+  expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
   expect(screen.queryByRole('tablist')).toBeNull()
   expect(api).not.toHaveBeenCalled()
 })
@@ -119,16 +126,28 @@ it('shows inlined GDEClaw content in diagnosis steps and complete call packets',
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
   await screen.findByRole('tab',{name:'调用时序'})
   fireEvent.click(screen.getByRole('tab',{name:'诊断步骤'}))
-  expect(screen.getByText(content)).toBeTruthy()
+  expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText(content)).toBeTruthy()
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('tab',{name:'调用列表'}))
-  fireEvent.click(screen.getByText('#1 Model call'))
+  fireEvent.click(screen.getByRole('button',{name:/#1 Model call/}))
   fireEvent.click(await screen.findByText('查看完整报文'))
   const rendered = await screen.findByLabelText('完整报文 #0')
   expect(rendered.textContent).toContain('lookup_order')
   expect(rendered.textContent).toContain('model_config')
   expect(screen.queryByText('原始事件')).toBeNull()
   expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0?offset=0')
+})
+
+it('filters by observed exceptions and maps the selected call to its original event', async () => {
+  vi.mocked(api).mockResolvedValue({...source,calls:[source.calls[0],{...source.calls[1],recorded_issue:'error'}],
+    message_sources:[{step:0,span_id:'risk',primary:true,event_type:'tool.error',exit_code:1}]})
+  const adapted:Trace = {...trace,data:{...trace.data,deepagent:undefined,input_format:'gdeclaw',
+    gdeclaw:{session_id:'session',record_count:1,warnings:[]}}}
+  render(<ExecutionTrace trace={adapted} criticalStep={null} selection={null} callFilter={{category:'issue'}}/>)
+  expect(await screen.findByRole('heading',{name:'调用 #2 · Safety check'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:/#1 Model call/})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:/工具报错 · 退出码 1.*诊断步骤 #0/}))
+  expect(screen.getByRole('heading',{name:'步骤 #0 · 工具报错 · 退出码 1'})).toBeTruthy()
 })
 
 it('loads performance for the selected GDEClaw step independently of the raw packet', async () => {
