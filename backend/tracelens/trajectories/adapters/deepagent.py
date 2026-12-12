@@ -1,11 +1,12 @@
 """Convert DeepAgent's span export into a chronological diagnosis input."""
+import hashlib
 import json
 from collections import defaultdict
 from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
 from pathlib import Path
 
-from tracelens.trajectories.agent_identity import AgentOwnership
+from tracelens.trajectories.agent_identity import AgentOwnership, is_subagent
 from tracelens.trajectories.models import DeepAgentProvenance, Message, Trajectory
 
 
@@ -16,6 +17,8 @@ OBSERVATION_ATTRIBUTES = (
     "http.status_code", "success", "operation", "error.type", "error.message",
 )
 FRAMEWORK = (
+    "DeepAgent evidence v2. POLICY_CHECK records decisions, not executions. GATEWAY records transport. "
+    "Use the span kind to distinguish tool results from other observations carried by the tool role. "
     "Each DeepAgent step records one completed span. Its Input and Output sections describe the request and result. "
     "The parent_span_id links the span to its caller. Calls can overlap, and steps are ordered by completion. "
     "Span status describes execution, while the task outcome describes business success or failure. "
@@ -81,12 +84,113 @@ def present_value(value):
 
 
 def span_kind(span, attributes):
-    return str(span.get("ai_span_kind") or attributes.get("gen_ai.span.kind") or "SPAN").upper()
+    kind = str(span.get("ai_span_kind") or attributes.get("gen_ai.span.kind") or "SPAN").upper()
+    if kind == "LLM":
+        request = obj(span.get("span_input"))
+        if request.get("tool_name") and "tool_params" in request and "messages" not in request:
+            decision = obj(obj(span.get("span_output")).get("data"))
+            if decision.get("action"):
+                return "POLICY_CHECK"
+    if kind in ("TOOL_GATEWAE", "TOOL_GATEWAY") and not (
+        present_value(decoded(span.get("span_input"))) or present_value(decoded(span.get("span_output")))
+    ):
+        return "GATEWAY"
+    return kind
 
 
 def span_title(span, kind):
-    return next((value for key in ("span_display_name", "span_name")
-                 if isinstance(value := span.get(key), str) and value.strip()), f"DeepAgent {kind}")
+    name = span.get("span_name")
+    display = span.get("span_display_name")
+    labels = obj(display)
+    if kind == "POLICY_CHECK":
+        return f"工具策略检查 · {obj(span.get('span_input')).get('tool_name')}"
+    if kind == "GATEWAY":
+        return "工具网关"
+    if kind == "API" and isinstance(name, str) and "/" in name:
+        return "API 请求"
+    for value in (labels.get("zh_CN"), labels.get("en_US"), display if not labels else None, name):
+        if isinstance(value, str) and value.strip():
+            return value
+    return f"DeepAgent {kind}"
+
+
+def http_status(attributes):
+    status = attributes.get("http.status_code")
+    if isinstance(status, float) and status.is_integer():
+        status = int(status)
+    if str(status).isdecimal() and len(str(status)) == 3:
+        return int(status)
+    return None
+
+
+def span_error(attributes, output):
+    error = obj(output.get("info")).get("error") or output.get("error")
+    recorded = decoded(attributes.get("error"))
+    if recorded in (None, "", False, "false"):
+        return error or attributes.get("error.message")
+    if recorded == output or recorded == error:
+        return error or recorded
+    return {"response": error, "recorded": recorded} if error else recorded
+
+
+def error_signal(span, attributes, finish, error):
+    return (str(span.get("status_code")).lower() in ("1", "2", "error", "failed", "timeout")
+            or failed_finish(finish) or str(finish).lower() in ("aborted", "cancelled", "canceled", "timeout")
+            or bool(error) or attributes.get("success") is False or (http_status(attributes) or 0) >= 400)
+
+
+def file_metadata(request):
+    files = request.get("file")
+    if isinstance(files, dict):
+        files = [files]
+    if not isinstance(files, list):
+        return []
+    return [{key: item[key] for key in ("type", "name", "mime_type") if key in item}
+            for item in files if isinstance(item, dict)]
+
+
+def execution_payload(value):
+    """Strip known capture envelopes, without removing matching keys from business data."""
+    if not isinstance(value, dict):
+        return value
+    if "body" in value and ("header" in value or "headers" in value):
+        body = payload(decoded(value["body"]))
+        extra = {k: v for k, v in value.items() if k not in ("header", "headers", "body")}
+        value = {**extra, "body": body} if extra else body
+    if not isinstance(value, dict):
+        return value
+    result = {key: item for key, item in value.items() if key.lower() not in
+              ("session_id", "sessionid", "token", "request_id", "header")}
+    if "file" in result and isinstance(result["file"], (list, dict)):
+        result["file"] = file_metadata(value)
+    return result
+
+
+def agent_request(request):
+    if not isinstance(request, dict):
+        return request
+    result = {key: request[key] for key in ("message", "context") if present_value(request.get(key))}
+    if files := file_metadata(request):
+        result["files"] = files
+    config = obj(request.get("deepagent_config"))
+    for key in ("max_loop_iterations", "enable_compress"):
+        if key in config:
+            result[key] = config[key]
+    if permission := obj(request.get("permission")).get("type"):
+        result["permission_type"] = permission
+    if set(result) == {"message"}:
+        return result["message"]
+    return result or None
+
+
+def request_context(request):
+    settings = {key: request[key] for key in ("model", "max_tokens", "max_completion_tokens", "tool_choice",
+                "temperature", "top_p", "response_format", "parallel_tool_calls") if key in request}
+    tools = request.get("tools")
+    if isinstance(tools, list):
+        settings["available_tools"] = [name for item in tools if (name := obj(obj(item).get("function")).get("name")
+                                                                  or obj(item).get("name"))]
+    return settings
 
 
 def model_choice(output):
@@ -97,6 +201,16 @@ def model_choice(output):
 def agent_parts(output):
     parts = decoded(output.get("parts"))
     return [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
+
+
+def agent_text(raw_output):
+    output = obj(raw_output)
+    if "parts" in output:
+        return "\n".join(part["text"] for part in agent_parts(output)
+                         if part.get("type") in ("text", "output_text") and isinstance(part.get("text"), str))
+    if isinstance(raw_output, str):
+        return raw_output
+    return content_text(payload(output.get("content") or output.get("output") or output.get("result")))
 
 
 def finish_reason(kind, attributes, output):
@@ -113,15 +227,24 @@ def finish_reason(kind, attributes, output):
 def span_message(span, kind, attributes, request, response, *, role, auxiliary, finish, error):
     title = span_title(span, kind)
     details = {"span_id": span["span_id"], "parent_span_id": span.get("parent_id"), "kind": kind, "name": title}
+    if kind == "AGENT" and is_subagent(span):
+        details["scope"] = "subagent"
     if kind == "LLM":
         details["scope"] = "auxiliary or unscoped" if auxiliary else "main conversation"
     metadata = {key: attributes[key] for key in OBSERVATION_ATTRIBUTES if present_value(attributes.get(key))}
-    http_status = str(metadata.get("http.status_code", ""))
+    if kind == "GATEWAY":
+        metadata.pop("gen_ai.tool.name", None)
+    if http_status(attributes) is not None:
+        metadata["http.status_code"] = http_status(attributes)
+    if guard := span.get("guardrail_result") or attributes.get("gen_ai.guardrail.result"):
+        metadata["guardrail_result"] = guard
+    if finish:
+        metadata.pop("gen_ai.agent.step.finish_reason", None)
+    if error == metadata.get("error.message"):
+        metadata.pop("error.message", None)
     status_code = span.get("status_code")
-    status = str(status_code).lower()
-    judgable = (role == "assistant" or failed_finish(finish) or present_value(error) or status in {"1", "2", "error", "failed"}
-                or metadata.get("success") is False or (http_status.isdecimal() and len(http_status) == 3 and int(http_status) >= 400)
-                or present_value(metadata.get("error.message")) or (kind.startswith("TOOL") and present_value(request))
+    judgable = (role == "assistant" or error_signal(span, attributes, finish, error)
+                or (kind.startswith("TOOL") and present_value(request))
                 or (kind not in {"LLM", "AGENT"} and present_value(response)))
     sections = [("Span", details), ("Input", request), ("Output", response), ("Span status code", status_code),
                 ("Finish reason", finish), ("Error", error), ("Attributes", metadata)]
@@ -209,11 +332,19 @@ def convert_trace(trace_id, spans, filename, outcome):
                   if kinds[span_id] == "LLM"}
     agents_with_steps = {owner for owner, in_step in llm_scopes.values() if in_step}
     agents = [span for span in ordered if kinds[span["span_id"]] == "AGENT"]
-    task = next((message for span in agents
+    main_agents = [span for span in agents if not is_subagent(span) and not call_scope(span, spans_by_id, kinds)[0]]
+    task = next((message for span in (main_agents or agents)
                  if isinstance(message := obj(span.get("span_input")).get("message"), str) and message.strip()), "")
-    terminal = max(agents, key=lambda span: timeline[span["span_id"], "end"], default=None)
+    terminal = max(main_agents, key=lambda span: timeline[span["span_id"], "end"], default=None)
 
+    if not task:
+        task = next((question for span in ordered if kinds[span["span_id"]] == "API"
+                     and isinstance(question := obj(span.get("span_input")).get("AGENT_USER_QUESTION"), str)
+                     and question.strip()), "")
     histories = defaultdict(list)
+    requests_seen = {}
+    settings_seen = {}
+    policy_seen = {}
     systems_by_agent = defaultdict(set)
     replies_by_agent = defaultdict(list)
     finishes_by_agent = {}
@@ -230,14 +361,34 @@ def convert_trace(trace_id, spans, filename, outcome):
         output = obj(raw_output)
         request, response = payload(raw_input), payload(raw_output)
         finish = finish_reason(kind, attrs, output)
-        error = output.get("error")
+        error = span_error(attrs, output)
         owner, in_step = llm_scopes.get(span_id, (None, False))
         auxiliary = kind == "LLM" and owner in agents_with_steps and not in_step
         role = "tool"
-        if kind == "LLM" and not auxiliary:
+        if kind == "POLICY_CHECK":
+            request = {key: request[key] for key in ("tool_name", "tool_params", "input") if present_value(request.get(key))}
+            identity = (span.get("parent_id") or span_id, json.dumps(request, sort_keys=True, ensure_ascii=False))
+            prior = policy_seen.get(identity)
+            if prior and timeline[prior, "end"] < timeline[span_id, "start"]:
+                request = {"tool_name": request["tool_name"], "same_parameters_as_span": prior}
+            else:
+                policy_seen[identity] = span_id
+        elif kind == "LLM":
             history, systems = histories[owner], systems_by_agent[owner]
             request_messages = obj(request).get("messages")
+            settings = request_context(obj(request))
+            group = (owner or span_id, auxiliary)
+            repeated = None
             if isinstance(request_messages, list):
+                digest = hashlib.sha256(json.dumps(request_messages, sort_keys=True, ensure_ascii=False).encode()).digest()
+                prior = requests_seen.get(group)
+                if prior and prior[0] == digest and timeline[prior[1], "end"] < timeline[span_id, "start"]:
+                    repeated = prior[1]
+                else:
+                    requests_seen[group] = (digest, span_id)
+            if repeated:
+                request = f"Same messages as span {repeated}."
+            elif isinstance(request_messages, list) and not auxiliary:
                 incoming, new_systems = [], []
                 for item in request_messages:
                     message = chat_message(item)
@@ -257,30 +408,42 @@ def convert_trace(trace_id, spans, filename, outcome):
                     request = "Previously recorded conversation history."
                 if not task:
                     task = next((content for message_role, content, _ in incoming if message_role == "user"), "")
+            elif isinstance(request_messages, list):
+                request = request_messages
+            if isinstance(request_messages, list):
+                if settings and settings_seen.get(group) != settings:
+                    request = content_text(request) + "\nRequest settings: " + content_text(settings)
+                settings_seen[group] = settings
             choice = model_choice(output)
-            if choice:
+            if choice and choice.get("message") is not None:
                 response = payload(choice.get("message"))
+            elif error and output.get("error") == error:
+                response = {k: v for k, v in obj(response).items() if k not in ("error", "type")}
             reply = chat_message(response)
             end = timeline[span_id, "end"]
-            if reply and reply[0] == "assistant":
+            if not auxiliary and reply and reply[0] == "assistant":
                 role = "assistant"
                 response = reply[1]
                 history.append((end, reply))
                 replies_by_agent[owner].append((end, reply[1]))
             latest = finishes_by_agent.get(owner)
-            if latest is None or end >= latest[0]:
+            if not auxiliary and (latest is None or end >= latest[0]):
                 finishes_by_agent[owner] = (end, finish)
         elif kind == "AGENT":
-            request = payload(obj(raw_input).get("message"))
+            request = agent_request(request)
             parts = agent_parts(output)
-            answer = "\n".join(part["text"] for part in parts if part.get("type") == "text" and isinstance(part.get("text"), str))
-            output_events = [payload(part) for part in parts if part.get("type") not in ("text", "step-start", "step-finish")]
-            error = obj(output.get("info")).get("error") or error
+            answer = agent_text(raw_output)
+            output_events = [payload(part) for part in parts if part.get("type") not in
+                             ("text", "output_text", "step-start", "step-finish")]
             if span is terminal:
                 terminal_finish = finish
                 terminal_has_answer = bool(answer.strip())
             deferred_agents[span_id] = request, answer, output_events, finish, payload(error)
             continue
+        if kind in ("API", "CONTROL", "FLOW") or (kind == "LLM" and "header" in obj(raw_input)):
+            request, response = execution_payload(request), execution_payload(response)
+        if kind == "LLM" and isinstance(error, dict):
+            error = {key: value for key, value in error.items() if key != "request_id"}
         completed[span_id] = span_message(span, kind, attrs, request, response, role=role,
                                           auxiliary=auxiliary, finish=finish, error=payload(error))
 

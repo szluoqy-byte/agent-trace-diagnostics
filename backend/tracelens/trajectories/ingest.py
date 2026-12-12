@@ -70,7 +70,7 @@ def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:
                       agent_framework_description=str(extra.get("agent_framework_description", "")))
 
 
-WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent JSON、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP 轨迹"
+WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP 轨迹"
 GDECLAW_ZIP_REQUIRED = "GDEClaw 轨迹仅支持 ZIP 导入，请上传包含事件文件及相关正文的 ZIP 归档"
 
 

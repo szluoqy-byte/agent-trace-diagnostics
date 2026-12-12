@@ -46,6 +46,8 @@ def to_chief(trace):
             event["judgable"] = message.judgable
         if source := sources.get(message.step):
             _, kind, owner, parent = source
+            if trace.deepagent and not owner and actor == "tool" and not kind.startswith("TOOL") and kind != "EXECUTE_TOOL":
+                actor = "agent" if kind in ("LLM", "AGENT", "STEP") else "observation"
             event.update(role=owner or actor, span_kind=kind)
             if parent is not None:
                 event["parent_step"] = parent

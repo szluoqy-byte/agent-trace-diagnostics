@@ -29,6 +29,10 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 | 归因完成后的模型响应可用性检查 | DeepDebug 返回回退结果且全程未收到可解析 JSON 时，提示可识别的模型失败原因。检查复用已收到的响应。 [运行校验](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) |
 | 报告层的引文二次定位 | 先按事件 ID 回指轨迹步骤并匹配原文。首次未命中时，允许只在同一步用唯一的空白等价匹配恢复真实引文与字符偏移。 [引文定位与报告投影](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) |
 
+## DeepAgent 输入适配
+
+复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。在 `to_agentdebugx` 生成事件时，按 DeepAgent 的 span 类型区分模型返回、Agent 步骤、工具结果与其他观测。通用消息中的 `tool` 角色也承载网关和检查记录，不能据此推断发生了工具执行。验证事件类型、原始父步骤和正文映射。 [代码入口](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) · [回归验证](../../backend/tests/test_deepagent.py)
+
 ## 运行、结果与验证
 
 - 隔离进程校验源码与模板补丁。英语使用上游模板。模型输出预算同时受任务设置和上游阶段约束。报告保留原生检测、诊断报告及证据定位结果。 [源码加载](../../backend/tracelens/diagnosis/engines/agentdebugx/source.py) · [公共模型与缓存](shared.md#3-引擎运行)

@@ -76,6 +76,13 @@ def to_agentdebugx(trace):
                 event["agent_name"] = owner_name.strip()
             if kind in {"AGENT", "STEP"}:
                 event["event_type"] = "agent.step"
+            elif trace.deepagent:
+                # The common message role "tool" also carries capture-only observations.
+                if kind == "LLM":
+                    event["event_type"] = "llm.response"
+                elif not kind.startswith("TOOL") and kind != "EXECUTE_TOOL":
+                    event["event_type"] = "observation"
+                event["module"] = kind.lower()
             if parent_step is not None:
                 event["parent_event_id"] = f"step-{parent_step}"
         elif message.source_refs:

@@ -1,22 +1,35 @@
 import {ArrowRight, Bot, CircleAlert, ListTree, Wrench} from 'lucide-react'
 import type {Evidence} from '../../types'
 import {durationLabel} from './CallTimeline'
-import {callCategory,callIssue,primaryCall,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
+import {recordCategory,callIssue,callTitle,primaryCall,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
 
 export default function ExecutionSummaryPanel({data,onJump,onFilter,indexed=false,standalone=false}: {
   data:ExecutionSummary; indexed?:boolean; standalone?:boolean; onJump:(e:Evidence)=>void; onFilter:(filter:CallFilter)=>void
 }) {
   const calls = data.calls.map((call,index)=>({...call,number:index+1,issue:callIssue(call)}))
   const issues = calls.filter(call=>call.issue)
+  const deep = calls.some(call=>call.facts)
+  const statusErrors = calls.filter(call=>call.facts?.status_error).length
+  const highlights = []
+  const seen = new Set<string>()
+  const ranked = deep ? [...issues].sort((a,b)=>Number(!!b.facts?.http_status)-Number(!!a.facts?.http_status)) : issues
+  for (const call of ranked) {
+    const key = [call.issue,call.kind,callTitle(call)].join('|')
+    if (deep && seen.has(key)) continue
+    highlights.push(call)
+    seen.add(key)
+    if (highlights.length===3) break
+  }
   const items = [
-    indexed ? {id:'primary' as const,label:'主要调用',icon:ListTree,count:calls.filter(primaryCall).length} : {id:'all' as const,label:'全部调用',icon:ListTree,count:calls.length},
-    {id:'model',label:'模型调用',icon:Bot,count:calls.filter(call=>callCategory(call.kind)==='model').length},
-    {id:'tool',label:'工具调用',icon:Wrench,count:calls.filter(call=>callCategory(call.kind)==='tool').length},
+    indexed || deep ? {id:'primary' as const,label:'主要调用',icon:ListTree,count:calls.filter(primaryCall).length} : {id:'all' as const,label:'全部调用',icon:ListTree,count:calls.length},
+    {id:'model',label:'模型调用',icon:Bot,count:calls.filter(call=>recordCategory(call)==='model').length},
+    {id:'tool',label:deep ? '工具证据' : '工具调用',icon:Wrench,count:calls.reduce((n,c)=>
+      n+(recordCategory(c)==='tool' ? 1 : c.facts?.tools?.length ?? 0),0)},
     {id:'issue',label:'异常调用',icon:CircleAlert,count:issues.length},
   ] as const
   return <section className="trace-execution-summary" aria-label="执行概况">
     <div className="trace-preview-heading">{standalone ? <h2>执行概况</h2> : <h3>执行概况</h3>}
-      {indexed ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>全部 {calls.length} 条记录<ArrowRight size={15}/></button> : null}
+      {indexed || deep ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>全部 {calls.length} 条记录<ArrowRight size={15}/></button> : null}
     </div>
     <div className="trace-call-counts">
       {items.map(({id,label,icon:Icon,count})=><button key={id} type="button" disabled={!count}
@@ -24,15 +37,17 @@ export default function ExecutionSummaryPanel({data,onJump,onFilter,indexed=fals
         <span><Icon size={16} aria-hidden="true"/>{label}</span><strong>{count}</strong>
       </button>)}
     </div>
-    {issues.slice(0,3).map(call=><button key={call.span_id} className="trace-issue-link" type="button"
+    {deep && issues.length>0 ? <p className="trace-signal-note">采集状态报错 {statusErrors} 条
+      {issues.length>statusErrors ? '，另有 '+(issues.length-statusErrors)+' 条异常信号' : ''}。同一问题可能影响多个调用。</p> : null}
+    {highlights.map(call=><button key={call.span_id} className="trace-issue-link" type="button"
       onClick={()=>onJump({span_id:call.span_id,quote:''})}>
       <span className="trace-issue-label">{call.issue}</span>
       <span>调用 #{call.number}</span>
-      <strong>{call.title}</strong>
+      <strong>{callTitle(call)}{call.facts?.error ? ' · '+call.facts.error : ''}</strong>
       <small>{call.duration_us!=null ? durationLabel(call.duration_us) : ''}</small>
       <ArrowRight size={16} aria-hidden="true"/>
     </button>)}
-    {issues.length>3 ? <button type="button" className="text-button" onClick={()=>onFilter('issue')}>
+    {issues.length>highlights.length ? <button type="button" className="text-button" onClick={()=>onFilter('issue')}>
       查看全部 {issues.length} 个异常调用
     </button> : null}
   </section>

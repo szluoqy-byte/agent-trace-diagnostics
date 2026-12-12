@@ -32,6 +32,11 @@ class AgentSpan:
     identity: AgentIdentity | None
 
 
+def is_subagent(span):
+    request = attributes(span.get("span_input"))
+    return bool(request.get("parent_session_id")) or attributes(request.get("deepagent_config")).get("is_sub_agent") is True
+
+
 def deepagent_span(span):
     attrs = attributes(span.get('attributes'))
     kind = (text(span.get('ai_span_kind')) or text(attrs.get('gen_ai.span.kind'))).upper()
@@ -43,7 +48,7 @@ def deepagent_span(span):
         agent_id = text(attrs.get('gen_ai.agent.id'))
         key = json.dumps(['deepagent', text(span.get('name_space')), name, agent_id], ensure_ascii=False)
         identity = AgentIdentity(name=name, key=key, agent_id=agent_id or None, span_id=span_id, field='service_name')
-    return AgentSpan(span_id, text(span.get('parent_id')), kind == 'AGENT', identity)
+    return AgentSpan(span_id, text(span.get('parent_id')), kind == 'AGENT' and not is_subagent(span), identity)
 
 
 def otel_span(record):

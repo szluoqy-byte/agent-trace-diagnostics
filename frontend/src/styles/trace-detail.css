@@ -124,7 +124,8 @@
 .trace-record-search { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .trace-record-search h3 { margin: 0; font-size: var(--trace-body-size,15px); }
 .trace-record-search .search-box { flex: 0 1 260px; max-width: 100%; }
-.trace-record-toolbar .execution-span-search { padding: 0; border: 0; }
+.trace-record-toolbar .execution-span-search { padding: 0; border: 0; font-size: clamp(13px,.8vw,15px); }
+.trace-record-toolbar .execution-span-search input { flex: 1; min-width: 0; font-size: inherit; }
 .trace-record-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .trace-record-filters button {
   border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; min-height: 30px;
@@ -205,3 +206,17 @@
   border-bottom: 1px solid var(--border); color: #354563; white-space: normal; overflow-wrap: anywhere;
 }
 .trace-reply-table th { background: #f5f7fc; }
+
+.trace-signal-note { font-size: .95em; color: #53627a; margin: 12px 0; }
+.deepagent-details { display: grid; gap: 12px; margin: 14px 0; }
+.deepagent-details section { min-width: 0; }
+.deepagent-details p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.deepagent-details section > h4:first-child,.deepagent-details .trace-preview-heading h4 { margin: 0; }
+.deepagent-error { border-left: 3px solid #cd6630; background: #fff6ee; color: #863b1c; padding: 14px 16px; }
+.deepagent-error h4 { color: inherit; }
+.deepagent-facts { display: flex; gap: 16px; flex-wrap: wrap; color: #40516c; }
+.deepagent-tool { padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
+.deepagent-tool small { color: #53627a; }
+.deepagent-io summary { cursor: pointer; font-size: var(--trace-body-size); }
+.deepagent-io .execution-call-io { grid-template-columns: minmax(0,1fr); }
+.deepagent-io pre { max-height: 35vh; overflow: auto; }

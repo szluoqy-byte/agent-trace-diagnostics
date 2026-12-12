@@ -5,11 +5,12 @@ import {useResource} from '../../workspace'
 import CallTimeline, {durationLabel} from './CallTimeline'
 import Tabs from '../../components/Tabs'
 import TraceViewer from './TraceViewer'
+import DeepAgentDetails from './DeepAgentDetails'
 import GDEClawPreview from './GDEClawPreview'
 import TracePagination,{PAGE_SIZE} from './TracePagination'
 import GDEClawPacket from './GDEClawPacket'
 import {revealTraceItem} from './revealTraceItem'
-import {callCategory,callIssue,eventLabel,primaryCall,TraceRecordCategories,type CallFilter,type CallSummary,type StepSource,type TraceCategory} from './TraceRecordCategories'
+import {callCategory,callIssue,callTitle,recordCategory,eventLabel,primaryCall,TraceRecordCategories,type CallFilter,type CallSummary,type StepSource,type TraceCategory} from './TraceRecordCategories'
 
 interface Call extends CallSummary {
   status_code: string | number | null
@@ -55,34 +56,42 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep}: {
+function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep, onCall}: {
   traceId: string
   call: Call & {number: number}; parentTitle?: string; steps: number[]; sources:Map<number,StepSource>; critical: boolean;
-  gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void
+  gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void; onCall:(spanId:string)=>void
 }) {
-  const hasModelInput = gdeclaw ? !!call.has_request : call.input != null
+  const hasModelInput = gdeclaw ? !!call.has_request : call.facts ? call.facts.model_request : !!call.input
     && callCategory(call.kind)==='model'
+  const facts = call.facts
+  const hasSummary = facts && (facts.error || facts.reply || facts.tools?.length || facts.requested_tools?.length ||
+    facts.message_count || facts.decision || facts.files?.length)
+  const hasBody = facts && [call.input,call.output].some(value=>value!=null && !['','null','""'].includes(String(value)))
+  const io = <div className="execution-call-io">
+    <CapturedField label="输入" value={call.input}/>
+    <CapturedField label="输出" value={call.output}/>
+  </div>
   const rawLabel = gdeclaw ? '原始事件' : '原始 span'
   const callIdLabel = gdeclaw ? '调用 ID' : 'Span ID'
 
   return <article className="trace-record-detail execution-call-body" aria-label="调用详情">
     <div className="trace-record-detail-title">
       <h3>调用 #{call.number} · {call.title}</h3>
+      {call.facts && callIssue(call) ? <span className="trace-issue-label">{callIssue(call)}</span> : null}
       {critical ? <span className="critical-label">关键调用</span> : null}
     </div>
       <div className="execution-call-meta">
         <span>{call.kind} · {durationLabel(call.duration_us)}</span>
         <span>{callIdLabel} <code>{call.span_id}</code></span>
-        {call.parent_id ? <span>父调用 {parentTitle || call.parent_id}</span> : null}
+        {call.facts?.missing_parent ? <span>父调用未采集</span> : call.parent_id && call.facts && parentTitle ? <button type="button" className="text-button"
+          onClick={()=>onCall(call.parent_id!)}>父调用 {parentTitle}</button>
+          : call.parent_id ? <span>父调用 {parentTitle || call.parent_id}</span> : null}
         {call.status_code != null && call.status_code !== '' ? <span>{gdeclaw ? '事件状态' : 'Span 状态码'} <code>{call.status_code}</code></span> : null}
         {call.finish_reason ? <span>结束原因 <code>{call.finish_reason}</code></span> : null}
       </div>
       {indexed && ['LLM','TOOL','AGENT','APPROVAL','message.observed'].includes(String(call.kind))
         ? <GDEClawPreview traceId={traceId} spanId={call.span_id} onStep={onStep}/> : null}
-      {!indexed ? <div className="execution-call-io">
-        <CapturedField label="输入" value={call.input}/>
-        <CapturedField label="输出" value={call.output}/>
-      </div> : null}
+      {call.facts ? <DeepAgentDetails call={call} onCall={onCall}/> : !indexed ? io : null}
       {steps.length && gdeclaw ? <h4>调用过程</h4> : null}
       {steps.length || hasModelInput ? <div className={gdeclaw ? 'trace-event-links' : 'execution-step-links'}>
         {steps.map(step => <button type="button" key={step} className="text-button" onClick={() => onStep(step)}>
@@ -91,6 +100,9 @@ function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdecl
         </button>)}
         {hasModelInput ? <a className="text-button" href={playgroundLink(traceId, call.span_id)}>在 Playground 调试此调用</a> : null}
       </div> : null}
+      {hasBody ? <details className="deepagent-io" open={!hasSummary}>
+        <summary>查看输入与输出</summary>{io}
+      </details> : facts && !hasSummary ? <p className="muted">未采集输入或输出正文。</p> : null}
       {hasArchive ? <GDEClawPacket traceId={traceId} steps={steps}/> : null}
       {hasArchive ? null : <details>
         <summary>{rawLabel}</summary>
@@ -113,14 +125,14 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   const [focusedStep, setFocusedStep] = useState<Evidence | null>(null)
   const [query, setQuery] = useState('')
   const indexed = !!gdeclaw?.archive?.indexed
-  const [category,setCategory] = useState<TraceCategory>(indexed ? 'primary' : 'all')
+  const [category,setCategory] = useState<TraceCategory>(indexed || deepagent ? 'primary' : 'all')
   const callViewport = useRef<HTMLDivElement>(null)
   const timelineViewport = useRef<HTMLDivElement>(null)
   const [page,setPage] = useState(0)
   const [version, setVersion] = useState(0)
   const {data, error, loading} = useResource<ExecutionView>(hasExecutionView ? `${path}/execution` : null, version)
   const {calls, byId, byStep, sources, stepsBySpan, callCategories, totalUs} = useMemo(() => {
-    const calls = (data?.calls ?? []).map((call, index) => ({...call, number: index + 1,issue:callIssue(call)}))
+    const calls = (data?.calls ?? []).map((call, index) => ({...call, title:callTitle(call), number: index + 1,issue:callIssue(call)}))
     const byId = new Map(calls.map(call => [call.span_id, call]))
     const stepsBySpan = new Map<string, number[]>()
     const byStep = new Map<number, string>()
@@ -135,7 +147,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
     }
     const totalUs = calls.reduce<number | null>((total, call) => call.start_offset_us == null || call.end_offset_us == null
       ? total : Math.max(total ?? 0, call.end_offset_us), null)
-    return {calls, byId, byStep, sources, stepsBySpan, callCategories:new Map(calls.map(call=>[call.span_id,callCategory(call.kind)])), totalUs}
+    return {calls, byId, byStep, sources, stepsBySpan, callCategories:new Map(calls.map(call=>[call.span_id,recordCategory(call)])), totalUs}
   }, [data])
   const performanceSteps = useMemo(() => new Set(data?.performance_steps), [data?.performance_steps])
   const toolNames = useMemo(()=>{
@@ -195,24 +207,35 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   const tabs = totalUs != null ? [callsTab, timelineTab, stepsTab] : calls.length ? [callsTab, stepsTab] : [stepsTab]
   const active = tabs.find(item => item.id === tab)?.id ?? tabs[0].id
   const term = query.trim().toLowerCase()
-  const hasPrimary = indexed && calls.some(primaryCall)
+  const deep = calls.some(call=>call.facts)
+  const hasPrimary = (indexed || deep) && calls.some(primaryCall)
   const filter = category==='primary' && !hasPrimary ? 'all' : category
   const exact = /^#\d+$/.test(term)
   const visible = calls.filter(call => exact ? term==='#'+call.number : (
     (filter==='all' || callCategories.get(call.span_id)===filter
       || filter==='primary' && primaryCall(call)
+      || filter==='tool' && !!call.facts?.tools?.length
       || filter==='issue' && call.issue
       || filter==='delivery' && call.span_id===delivery?.span_id)
-    && (!term || [call.title, call.kind, call.span_id, ...(toolNames.get(call.span_id) ?? [])].some(value => String(value).toLowerCase().includes(term)))))
+    && (!term || [call.title, call.kind, call.span_id, call.issue, call.facts?.error ?? '', ...(call.facts?.tools ?? []).map(t=>t.name),
+      ...(call.facts?.requested_tools ?? []), ...(toolNames.get(call.span_id) ?? [])].some(value => String(value).toLowerCase().includes(term)))))
   const current = visible.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)
-  const focus = current.find(call=>call.span_id===focusedSpan) ?? current.find(call=>call.span_id===criticalSpan) ?? current[0]
+  const focus = current.find(call=>call.span_id===focusedSpan) ?? current.find(call=>call.span_id===criticalSpan)
+    ?? (deep && filter==='primary' ? current.find(call=>call.issue) : undefined) ?? current[0]
   useEffect(()=>{
-    if (active!=='calls' || !focusedSpan) return
+    if (active!=='calls' || !focus) return
     const list = callViewport.current
     const row = Array.from(list?.querySelectorAll<HTMLElement>('[data-call-id]') ?? [])
-      .find(item=>item.dataset.callId===focusedSpan)
+      .find(item=>item.dataset.callId===focus.span_id)
+    if (!focusedSpan) {
+      if (deep && row && list) {
+        const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top
+        if (offset < 0 || offset + row.offsetHeight > list.clientHeight) list.scrollTop += offset
+      }
+      return
+    }
     if (list && row && (selectedCall?.span_id===focusedSpan || document.activeElement!==row)) return revealTraceItem(list,row,row)
-  },[active,focusedSpan,selectedCall,selection,page])
+  },[active,focusedSpan,selectedCall,selection,page,deep,focus])
   const warnings = gdeclaw?.warnings ?? otel?.warnings ?? []
   function changePage(next:number) {
     setPage(next)
@@ -226,13 +249,13 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   </div>
   const filters = <div className="trace-record-toolbar">
     <label className="execution-span-search">筛选调用
-      <input aria-label="筛选调用" type="search" value={query} placeholder="名称、类型、ID 或 #编号"
+      <input aria-label="筛选调用" type="search" value={query} placeholder={deep ? "名称、异常、ID 或 #编号" : "名称、类型、ID 或 #编号"}
         onChange={event=>{setQuery(event.target.value);changePage(0)}}/>
     </label>
-    <TraceRecordCategories active={exact ? 'all' : filter} hasPrimary={hasPrimary} hasIssues={calls.some(call=>!!call.issue)} hasDelivery={!!delivery?.span_id && byId.has(delivery.span_id)}
+    <TraceRecordCategories active={exact ? 'all' : filter} hasPrimary={hasPrimary} deepagent={deep} hasIssues={calls.some(call=>!!call.issue)} hasDelivery={!!delivery?.span_id && byId.has(delivery.span_id)}
       onChange={next=>{setCategory(next);if(exact)setQuery('');changePage(0)}}/>
     <div className="trace-record-list-meta" aria-live="polite"><span>{visible.length} 条记录</span>
-      {filter==='primary' && !exact ? <span>模型、工具、审批与异常</span> : null}</div>
+      {filter==='primary' && !exact ? <span>{deep ? 'Agent、步骤、模型、工具与异常' : '模型、工具、审批与异常'}</span> : null}</div>
   </div>
 
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
@@ -255,7 +278,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw}
         gdeclawArchiveId={gdeclaw?.archive && (gdeclaw.archive.indexed || !gdeclaw.archive.events_inlined) ? trace.id : undefined}
         performanceTraceId={gdeclaw ? trace.id : undefined} performanceSteps={performanceSteps}
-        sourceCalls={byStep} sources={sources} callCategories={callCategories} deliveryStep={delivery?.step} onOpenCall={openCall}/>
+        deepCalls={deep ? byId : undefined} sourceCalls={byStep} sources={sources} callCategories={callCategories} deliveryStep={delivery?.step} onOpenCall={openCall}/>
     </div> : null}
     {active==='calls' ? <div className="trace-record-split" role="tabpanel" id={`${tabsId}-panel-calls`} aria-labelledby={`${tabsId}-tab-calls`}>
       <div className="trace-record-list">{filters}
@@ -263,7 +286,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
           {current.map(call=><button type="button" key={call.span_id} className="trace-record-row" data-call-id={call.span_id}
             aria-pressed={focus?.span_id===call.span_id} onClick={()=>setFocusedSpan(call.span_id)}>
             <span className="step-number">#{call.number}</span><span className="trace-record-row-text">
-              <strong>{toolNames.has(call.span_id) ? '请求工具 · '+toolNames.get(call.span_id)?.join('、') : call.title}</strong><small>{call.kind} {toolNames.has(call.span_id) ? '· '+call.title : ''} · {durationLabel(call.duration_us)}</small>
+              <strong>{toolNames.has(call.span_id) ? '请求工具 · '+toolNames.get(call.span_id)?.join('、') : call.title}</strong><small>{call.kind} {call.facts?.tools?.length ? '· 返回 '+call.facts.tools.map(t=>t.name).join('、') : ''} {toolNames.has(call.span_id) ? '· '+call.title : ''} · {durationLabel(call.duration_us)}</small>
             </span>{call.issue ? <span className="trace-issue-label">{call.issue}</span> : null}
             {criticalSpan===call.span_id ? <span className="critical-label">关键调用</span> : null}
           </button>)}
@@ -274,7 +297,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       {focus ? <CallRecord key={focus.span_id} call={focus} traceId={trace.id}
         parentTitle={focus.parent_id ? byId.get(focus.parent_id)?.title : undefined}
         steps={stepsBySpan.get(focus.span_id) ?? []} sources={sources} critical={criticalSpan===focus.span_id}
-        gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={indexed} onStep={openStep}/>
+        gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={indexed} onStep={openStep} onCall={openCall}/>
         : <div className="trace-record-detail"><p className="muted">选择一次调用查看详情。</p></div>}
     </div> : null}
     {active==='timeline' && totalUs!=null ? <div className="trace-timeline-panel" role="tabpanel"

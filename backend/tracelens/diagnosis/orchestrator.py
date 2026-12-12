@@ -4,6 +4,7 @@ import asyncio
 from time import monotonic
 
 from tracelens.model_runtime.errors import ModelError
+from tracelens.trajectories.adapters.deepagent import FRAMEWORK, convert_trace
 from tracelens.observability import log_event, log_exception, log_scope
 from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
@@ -46,6 +47,13 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     snapshot = None
     if trace.gdeclaw:
         trace, snapshot = await asyncio.to_thread(project_failure_trace, trace)
+    elif trace.deepagent and trace.agent_framework_description != FRAMEWORK:
+        # Rebuild older imports only for the new run. Never move saved evidence to a different span.
+        source = trace.deepagent
+        updated = await asyncio.to_thread(convert_trace, source.trace_id, source.spans, trace.source, trace.outcome)
+        if [m.source_step for m in updated.messages] == [m.source_step for m in trace.messages]:
+            trace = trace.model_copy(update={"messages": updated.messages, "agent_framework_description": FRAMEWORK})
+            snapshot = {"version": "deepagent-evidence-v2", "messages": [m.model_dump() for m in trace.messages]}
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:

@@ -194,3 +194,36 @@ it('paginates indexed archive actions without changing call numbers and opens th
   fireEvent.click(screen.getByRole('button',{name:'查看来源调用'}))
   expect(screen.getByRole('heading',{name:'调用 #121 · lookup'})).toBeTruthy()
 })
+
+it('navigates DeepAgent tool observations to their origin and distinguishes policy checks from model calls', async () => {
+  const model = {...source.calls[0],finish_reason:null,facts:{model:'test-model',model_request:true,status_error:false}}
+  const deepTrace = {...trace,data:{...trace.data,messages:['llm','observation','guard','gateway'].map((id,step)=>
+    ({...trace.data.messages[0],step,source_step:id+':span'}))}}
+  vi.mocked(api).mockResolvedValue({...source,
+    message_sources:deepTrace.data.messages.map(m=>({step:m.step,span_id:m.source_step.split(':')[0],field:'span',primary:true})),
+    calls:[
+    model,
+    {...model,span_id:'observation',facts:{...model.facts,tools:[{name:'read',request_span:'llm',result:'ready'}]}},
+    {...source.calls[1],kind:'POLICY_CHECK',facts:{decision:'allow',status_error:false}},
+    {...source.calls[1],span_id:'gateway',recorded_issue:'error',facts:{status_error:true,http_status:429}},
+  ]})
+  render(<ExecutionTrace trace={deepTrace} criticalStep={null} selection={null}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'工具证据'}))
+  expect(screen.getByText('关联工具结果 · read')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'查看发起调用'}))
+  expect(screen.getByRole('heading',{name:'调用 #1 · test-model'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:/Playground/})).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab',{name:'诊断步骤'}))
+  fireEvent.click(screen.getByRole('button',{name:'异常调用'}))
+  expect(screen.getByRole('heading',{name:/步骤 #3/})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'工具证据'}))
+  expect(screen.getByRole('heading',{name:/步骤 #1/})).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab',{name:'调用列表'}))
+  fireEvent.click(screen.getByRole('button',{name:'检查与审批'}))
+  expect(screen.getByText('allow')).toBeTruthy()
+  expect(screen.queryByRole('link',{name:/Playground/})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'全部'}))
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'429'}})
+  expect(screen.getByText('1 条记录')).toBeTruthy()
+  expect(screen.getByRole('heading',{name:/调用 #4/})).toBeTruthy()
+})

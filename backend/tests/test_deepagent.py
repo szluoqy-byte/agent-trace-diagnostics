@@ -211,3 +211,127 @@ def test_reimport_restores_raw_spans_on_matching_trace(tmp_path, through_task):
     assert [node["span_id"] for node in response.json()["nodes"]] == ["agent", "risk"]
     assert store.jobs() == [existing_job]
     assert client.get("/api/trace-library").json()["total"] == 1
+
+
+def test_deepagent_capture_signals_and_retry_context():
+    from tracelens.trajectories.execution_view import workbench_execution
+    from tracelens.api.playground import trace_request
+    from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
+    from tracelens.diagnosis.engines.chief.runner import to_chief
+
+    request = {"messages": [{"role": "user", "content": "Read status"}],
+               "tools": [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]}
+    rows = [
+        span("a", "AGENT", 0, 20, request={"message": "Read status", "file": [{"name": "input.txt", "token": "PRIVATE"}]}),
+        span("step", "STEP", 1, 19, parent="a"),
+        span("first", "LLM", 2, 3, parent="step", request=request) |
+        {"attributes": json.dumps({"error": "throttled", "http.status_code": 429.0}), "status_code": "1",
+         "span_display_name": json.dumps({"zh_CN": "请求模型"})},
+        span("retry", "LLM", 4, 5, parent="step", request={**request, "temperature": 0.2},
+             response=completion("", "ai_security_guard_input")),
+        span("guard", "LLM", 6, 7, parent="step", request={"tool_name": "read", "tool_params": {"path": "x"}},
+             response={"data": {"action": "allow"}}),
+        span("gateway", "TOOL_GATEWAE", 8, 9, parent="step", request="", response=""),
+        span("check", "RISK_CHECK", 10, 11, parent="missing") | {"status_code": "1"},
+    ]
+    [trace] = parse_upload(json.dumps(export(rows)).encode(), "example.json", workbench=True)
+    trace = trace.model_copy(update={"outcome": "failed"})
+    texts = [m.content for m in trace.messages]
+    assert texts == [row["content"] for row in to_unified(trace)["messages"]]
+    assert texts == [row["content"] for row in to_chief(trace)["history"]]
+    assert texts == [row.get("input", row.get("output")) for row in to_agentdebugx(trace)["events"]]
+    events = to_agentdebugx(trace)["events"]
+    assert [event["event_type"] for event in events[:5]] == [
+        "llm.response", "llm.response", "observation", "observation", "observation"]
+    assert to_chief(trace)["history"][4]["role"] == "observation"
+    assert "throttled" in texts[0] and "429" in texts[0] and "available_tools" in texts[0]
+    assert "Same messages as span first" in texts[1] and '"temperature": 0.2' in texts[1]
+    assert "input.txt" in texts[-1] and "PRIVATE" not in "".join(texts)
+    data = trace.model_dump()
+    assert data["deepagent"]["spans"] == rows
+    calls = {c["span_id"]: c for c in workbench_execution(data, summary=True)["calls"]}
+    assert calls["first"]["facts"]["http_status"] == 429 and calls["first"]["title"] == "请求模型"
+    assert calls["retry"]["recorded_issue"] == "content_filter"
+    assert calls["guard"]["kind"] == "POLICY_CHECK" and calls["guard"]["facts"]["decision"] == "allow"
+    assert calls["gateway"]["kind"] == "GATEWAY"
+    assert calls["check"]["facts"]["missing_parent"] and calls["check"]["recorded_issue"] == "error"
+    replay = trace_request({"data": data, "title": "example"}, "retry")
+    assert len(replay["calls"]) == 2
+    assert replay["parameters"]["messages"] == request["messages"] and replay["parameters"]["tools"] == request["tools"]
+
+
+@pytest.mark.parametrize("variant", ["valid", "history", "mismatch", "overlap", "conflict", "empty", "other_agent", "explicit"])
+def test_deepagent_observed_results_require_correlated_calls(variant):
+    from tracelens.trajectories.execution_view import workbench_execution
+    from tracelens.diagnosis.engines.trace.evidence import build_evidence
+
+    start = {"role": "user", "content": "Check"}
+    tool = {"id": "id1", "function": {"name": "read", "arguments": '{"n":1}'}}
+    message = {"role": "assistant", "tool_calls": [tool]}
+    result = {"role": "tool", "tool_call_id": "id1", "content": "null" if variant == "empty" else "ready"}
+    rows = [
+        span("a", "AGENT", 0, 20, request={"message": "Check"},
+             response={"parts": json.dumps([{"type": "text", "text": "Ready"}])}),
+        span("s", "STEP", 1, 19, parent="a"),
+        span("first", "LLM", 2, 5, parent="s", request={"messages": [start]},
+             response=completion(None, "tool_calls", tool_calls=[tool] if variant != "history" else [])),
+    ]
+    if variant == "mismatch":
+        message["tool_calls"] = [{"id": "id1", "function": {"name": "read", "arguments": '{"n":2}'}}]
+    if variant == "other_agent":
+        rows += [span("b", "AGENT", 1, 18, parent="a"), span("t", "STEP", 2, 17, parent="b")]
+    if variant == "explicit":
+        rows.append(span("tool", "TOOL", 5, 6, parent="s", request={"n": 1}, response="ready"))
+    rows.append(span("observed", "LLM", 4 if variant == "overlap" else 7, 9,
+                     parent="t" if variant == "other_agent" else "s",
+                     request={"messages": [start, message, result]}, response=completion("Ready", "stop")))
+    if variant == "conflict":
+        rows.append(span("again", "LLM", 10, 11, parent="s",
+                         request={"messages": [start, message, {**result, "content": "not ready"}]}))
+    [trace] = parse_upload(json.dumps(export(rows)).encode(), "example.json", workbench=True)
+    calls = workbench_execution(trace.model_dump(), summary=False)["calls"]
+    assert len(calls) == len(trace.messages) == len(rows)
+    tools = [tool for c in calls for tool in c["facts"].get("tools", [])]
+    evidence, refs, meta = build_evidence(trace.model_copy(update={"outcome": "succeeded"}))
+    assert evidence["final_delivery"]["text"] == "Ready"
+    assert meta["tools"] == int(variant in ("valid", "explicit"))
+    if variant == "valid":
+        assert tools[0]["request_span"] == "first" and tools[0]["result"] == "ready"
+        assert refs["T1"]["span_id"] == "observed" and evidence["efficiency_candidates"] == ["T1"]
+    else:
+        assert not tools
+
+
+@pytest.mark.parametrize("parts", ["[]", '[{"type":"step-start"}]'])
+def test_deepagent_no_delivery_from_empty_parts_or_detached_subagent(parts):
+    from tracelens.diagnosis.engines.trace.evidence import build_evidence
+    rows = [
+        span("main", "AGENT", 0, 10, request={"message": "Main"}, response={"parts": parts}) | {"service_name": "main"},
+        span("child", "AGENT", 2, 12, parent="not-captured", request={"message": "Sub", "parent_session_id": "pid"},
+             response={"parts": '[{"type":"text","text":"private reply"}]'}) | {"service_name": "worker"},
+    ]
+    [trace] = parse_upload(json.dumps(export(rows)).encode(), "example.json", workbench=True)
+    assert trace.agent_identity.name == "main" and trace.task_description == "Main"
+    assert build_evidence(trace.model_copy(update={"outcome": "succeeded"}))[0]["final_delivery"] is None
+
+@pytest.mark.asyncio
+async def test_deepagent_legacy_run_keeps_saved_input_and_step_mapping(monkeypatch):
+    from tracelens.diagnosis import orchestrator
+
+    [trace] = parse_upload(json.dumps(export([
+        span("a", "AGENT", 0, 5, request={"message": "Do it"}),
+        span("call", "LLM", 1, 2, parent="a") | {"attributes": {"error": "Reported failure"}},
+    ])).encode(), "legacy.json", workbench=True)
+    trace.outcome = "failed"
+    trace.agent_framework_description = "old"
+    trace.messages[0].content = "old text"
+
+    async def inspect(name, runner, projected, *_):
+        assert "Reported failure" in projected.messages[0].content
+        assert projected.messages[0].source_step == "call:span"
+        return {}
+
+    monkeypatch.setattr(orchestrator, "_run_engine", inspect)
+    report = await orchestrator.diagnose_trace(trace, None, None, mode="fast")
+    assert "Reported failure" in report["input_snapshot"]["messages"][0]["content"]
+    assert trace.messages[0].content == "old text"

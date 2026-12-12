@@ -52,7 +52,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 在任务详情打开「任务改进建议」，可按失败轨迹所属的 Agent 生成改进和回归验证建议。报告显示纳入量、未纳入原因和可跳转的代表证据。轨迹库与任务轨迹列表支持按自动识别的入口 Agent 搜索。历史失败模式分析仍可查看和导出。
 
-1. 点击「新建分析任务」，上传 DeepAgent JSON、OTel GenAI（JSON / JSONL）或 GDEClaw ZIP。也可从轨迹库选择已有轨迹。
+1. 点击「新建分析任务」，上传 DeepAgent JSON / JSONL、OTel GenAI（JSON / JSONL）或 GDEClaw ZIP。也可从轨迹库选择已有轨迹。
 2. 检查逐文件校验结果，排除错误文件，补齐未知业务结果。上传不调用模型，可保存草稿，或创建并开始分析。不同格式可混合使用。
 3. 在任务详情查看业务结果、诊断进度和人工复核。轨迹默认每页 10 条，可切换 20 / 50 条；跨页保留勾选，表头只全选本页，更改筛选会回到第一页并清空勾选。
 4. 在单条详情的「综合分析」查看总览和各引擎结果，点击关键失败步骤跳转原文。支持在筛选范围内跨页切换上一条 / 下一条，返回时定位到当前轨迹所在页。
@@ -98,7 +98,9 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 离线路径保留原生 `judgable`、`compress_role` 和 `metadata.extra.agent_framework_description`。工作台新建任务时需要补齐未知的业务结果。人工标注独立用于评估。
 
-工作台支持 **DeepAgent 轨迹 JSON**、**OTel GenAI 的 OTLP JSON / JSONL** 和 **GDEClaw ZIP**，可在新建任务或轨迹库中混合上传。适配层保留原始 span 或事件，并生成统一的调用展示数据、诊断消息和证据映射。TrajDebug 在后台消费通过统一格式校验的消息序列。标准 JSON / JSONL 用于离线评测和回归，历史轨迹可继续查看和复用。OTel 的具体采集要求见 [OTel GenAI 接入说明](docs/otel-genai.md)。
+收到打包的 DeepAgent 文件时，先在本地解压，再选择独立文件导入。ZIP 入口仅用于 GDEClaw。
+
+工作台支持 **DeepAgent 轨迹 JSON / JSONL**、**OTel GenAI 的 OTLP JSON / JSONL** 和 **GDEClaw ZIP**，可在新建任务或轨迹库中混合上传。适配层保留原始 span 或事件，并生成统一的调用展示数据、诊断消息和证据映射。TrajDebug 在后台消费通过统一格式校验的消息序列。标准 JSON / JSONL 用于离线评测和回归，历史轨迹可继续查看和复用。OTel 的具体采集要求见 [OTel GenAI 接入说明](docs/otel-genai.md)。
 
 导入 GDEClaw 时上传 ZIP 归档。事件 JSONL 可以放在 ZIP 根目录，也可以放在外层会话目录（如 `0000/events.jsonl`）。解析器优先从事件文件同目录的 `_blobs/` 查找正文，未提供该目录的文件时使用 ZIP 根目录的 `_blobs/`。事件文件以带 `root_session_id` 的 `session.header` 开始，适配器按 `seq` 建立诊断步骤和调用索引，并记录 JSON 或 Gzip JSON blob 的来源。按文件名定位，带有截断标记的引用需能唯一匹配，`events_template.jsonl` 的脱敏模板还支持已知类型别名。每个 ZIP 按内容标识保存一次。导入时保存索引及任务目标，诊断运行和报文查看按需解析正文。诊断输入保留原步骤编号并去重重复内容，历史报告保留生成时的输入和证据位置。无法还原的位置有缺失标记，原始引用和无对应位置的文件可在 ZIP 中核验。
 

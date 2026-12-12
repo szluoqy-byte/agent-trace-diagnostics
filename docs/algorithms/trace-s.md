@@ -28,6 +28,10 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 | 模型结果的格式与引用校验 | 接受裸 JSON 或完整包在单个 Markdown 围栏中的 JSON，随后校验结构、候选及证据引用。有效条目保留，只补评待核验对象。首次响应仍无法解析且含多个对象时，将该批拆成两半分别补评。空响应、截断和其余校验失败沿用一次纠正请求。 [逐项核验](../../backend/tracelens/diagnosis/engines/trace/assessment.py) | 拆批时最多追加两次生成，各补评批次执行一次。 |
 | 评估后的覆盖与证据投影 | 效率报告分别展示全轨迹覆盖率和本轮候选完成率，记录尝试读取、预算未读、预览截断、归档正文或引用不可用，以及模型未核验和补评后仍无法解析的对象数。正文不可用与预览截断同时出现时归入正文不可用。覆盖不足时不计算总体分数。全无有效评估时标记作业失败，有有效结果时保留证据链接和使用量。 [报告输出](../../backend/tracelens/diagnosis/engines/trace/runner.py) | 无。 |
 
+## DeepAgent 输入适配
+
+复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。在 `build_from_calls` 建证据库时排除空工具网关，关联可核对的工具返回。在 [交付识别](../../backend/tracelens/diagnosis/engines/trace/delivery.py) 的 `span_delivery` 中解码序列化 parts，空列表、纯步骤标志和游离子 Agent 输出不构成主任务交付。根调用明确失败时停止回退。验证交付正文、来源、候选及冲突排除。使用独立 DeepAgent 证据缓存版本。 [代码入口](../../backend/tracelens/diagnosis/engines/trace/evidence.py) · [回归验证](../../backend/tests/test_deepagent.py)
+
 ## 运行、结果与验证
 
 - `trace-s-v8` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。交付回归覆盖累积快照、外置消息块、受控模型回退、跨轮和后续工具活动。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)

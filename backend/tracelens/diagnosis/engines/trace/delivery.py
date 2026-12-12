@@ -51,7 +51,7 @@ def otel_model_call(call):
 
 def root_agent(calls, scopes):
     roots = (call for call in calls if str(call["kind"]).upper() in AGENT_KINDS
-             and scopes[call["span_id"]] is None)
+             and scopes[call["span_id"]] is None and not call.get("subagent"))
     # A newer Agent turn can start before background activity from a prior turn ends.
     return max(roots, key=lambda c: (c.get("start_order") if c.get("start_order") is not None
                                      else c["start_offset_us"] if c["start_offset_us"] is not None
@@ -114,7 +114,7 @@ def candidate(call, message, method, *, step=None, explicit=False, finish_reason
     message = obj(message)
     result = Delivery(source=call, step=step)
     reasons = finish_reasons(call, message, finish_reason)
-    if (any(failed_finish(reason) for reason in reasons)
+    if (call.get("deepagent_error") or any(failed_finish(reason) for reason in reasons)
             or str(call.get("status_code")).lower() in {"error", "failed", "status_code_error", "2"}
             or message.get("error") or message.get("refusal")):
         return replace(result, reason="failed_output")
@@ -340,6 +340,8 @@ def gdeclaw_delivery(calls, by_span, scopes, reader=None):
 
 def span_delivery(trace, calls, by_span, scopes):
     root = root_agent(calls, scopes)
+    if trace.deepagent and root is None and any(c.get("subagent") for c in calls):
+        return Delivery("no_candidate")
     last_user = next((message for message in reversed(trace.messages) if message.role == "user"), None)
     if root and trace.otel and last_user:
         origins = [by_span[ref.span_id.lower()] for ref in last_user.source_refs if ref.attribute == INPUT
@@ -350,6 +352,10 @@ def span_delivery(trace, calls, by_span, scopes):
     root_result = Delivery()
     if root:
         output = decoded(root["output"])
+        if trace.deepagent and isinstance(output, dict) and "parts" in output:
+            # Some exporters encode parts as a JSON string, including the literal "[]".
+            parts = decoded(output["parts"])
+            output = {**output, "parts": parts if isinstance(parts, list) else []}
         if trace.otel and isinstance(output, list):
             output = next(iter(reversed(output)), None)
         if not isinstance(output, dict) or output.get("role", "assistant") == "assistant":
@@ -357,13 +363,18 @@ def span_delivery(trace, calls, by_span, scopes):
             if root_result.text:
                 return root_result
     root_blocker = root_result if root_result.reason not in {"empty", "no_candidate"} else None
+    if trace.deepagent and root_blocker:
+        return root_blocker
 
     is_model = otel_model_call if trace.otel else model_kind
     models = [call for call in calls if scopes[call["span_id"]] == owner and is_model(call)]
     if trace.deepagent:
         kinds = {call["span_id"]: str(call["kind"]).upper() for call in calls}
         in_step = [call for call in models if call_scope(call, by_span, kinds)[1]]
-        models = in_step or models
+        steps = [call for call in calls if call["kind"] == "STEP" and scopes[call["span_id"]] == owner]
+        if steps and max(steps, key=end_time).get("deepagent_error"):
+            return Delivery("failed_output", max(steps, key=end_time))
+        models = in_step if steps else models
     if not models:
         return root_result
     model = max(models, key=end_time)

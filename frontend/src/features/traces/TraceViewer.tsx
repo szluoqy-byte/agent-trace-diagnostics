@@ -5,7 +5,7 @@ import GDEClawPreview from './GDEClawPreview'
 import GDEClawPacket from './GDEClawPacket'
 import GDEClawPerformance from './GDEClawPerformance'
 import { revealTraceItem } from './revealTraceItem'
-import {eventLabel,TraceRecordCategories,type StepSource,type TraceCategory} from './TraceRecordCategories'
+import {callIssue,eventLabel,TraceRecordCategories,type CallSummary,type StepSource,type TraceCategory} from './TraceRecordCategories'
 
 import TracePagination,{PAGE_SIZE} from './TracePagination'
 const roles:Record<string,string> = {user:'用户消息',system:'系统消息',assistant:'助手消息',tool:'工具记录'}
@@ -32,6 +32,7 @@ interface Props {
   gdeclawArchiveId?:string
   performanceTraceId?: string
   performanceSteps?: ReadonlySet<number>
+  deepCalls?:ReadonlyMap<string,CallSummary & {number:number}>
   sourceCalls?: ReadonlyMap<number, string>
   sources?:ReadonlyMap<number,StepSource>
   callCategories?: ReadonlyMap<string, Exclude<TraceCategory,'all'>>
@@ -39,7 +40,7 @@ interface Props {
   onOpenCall?: (spanId: string) => void
 }
 export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId,
-  performanceTraceId, performanceSteps, sourceCalls, sources, callCategories, deliveryStep, onOpenCall}: Props) {
+  performanceTraceId, performanceSteps, deepCalls, sourceCalls, sources, callCategories, deliveryStep, onOpenCall}: Props) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<TraceCategory>('all')
   const [keyOnly,setKeyOnly] = useState(false)
@@ -54,12 +55,16 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
     const span = sourceCalls?.get(message.step)
     const kind = message.role==='user' || message.role==='system' ? 'message'
       : (span ? callCategories?.get(span) : undefined) ?? (message.role==='tool' ? 'tool' : 'other')
-    return {message,kind,label:eventLabel(sources?.get(message.step))}
-  }),[messages,sourceCalls,callCategories,sources])
+    const call = span ? deepCalls?.get(span) : undefined
+    const label = call ? call.title : eventLabel(sources?.get(message.step))
+    const detail = call ? ['调用 #'+call.number,callIssue(call),...(call.facts?.tools??[]).map(t=>t.name)].filter(Boolean).join(' · ') : ''
+    return {message,kind,label,detail,call}
+  }),[messages,sourceCalls,callCategories,sources,deepCalls])
   const term = query.trim().toLowerCase()
-  const visible = records.filter(({message,kind,label})=>(category==='all' || category===kind || category==='delivery' && message.step===deliveryStep)
+  const visible = records.filter(({message,kind,label,detail,call})=>(category==='all' || category===kind
+    || category==='tool' && call?.facts?.tools?.length || category==='issue' && call?.recorded_issue || category==='delivery' && message.step===deliveryStep)
     && (!keyOnly || message.step===criticalStep) && (/^#\d+$/.test(term) ? term==='#'+message.step : !term ||
-      label.toLowerCase().includes(term) || message.content.toLowerCase().includes(term) || message.name.toLowerCase().includes(term)))
+      label.toLowerCase().includes(term) || detail.toLowerCase().includes(term) || message.content.toLowerCase().includes(term) || message.name.toLowerCase().includes(term)))
   const current = visible.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)
   const focused = current.find(({message})=>message.step===selectedStep)
     ?? current.find(({message})=>message.step===criticalStep) ?? current[0]
@@ -118,15 +123,15 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
           <Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索轨迹内容" placeholder="搜索步骤或内容"
             value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/>
         </label></div>
-        <TraceRecordCategories active={category} hasDelivery={deliveryStep!=null} onChange={next=>{setCategory(next);setPage(0)}}/>
+        <TraceRecordCategories deepagent={!!deepCalls} hasIssues={!!deepCalls && records.some(r=>r.call?.recorded_issue)} active={category} hasDelivery={deliveryStep!=null} onChange={next=>{setCategory(next);setPage(0)}}/>
         <div className="trace-record-list-meta">
           <span aria-live="polite">{visible.length} 条记录</span>
           {criticalStep!=null ? <label><input type="checkbox" checked={keyOnly}
             onChange={event=>{setKeyOnly(event.target.checked);setPage(0)}}/>只看关键步骤</label> : null}
         </div>
       </div>
-      <div className="trace-record-rows" ref={viewport}>{current.length ? current.map(({message:m,label})=>{
-        const preview = label ? m.name : excerpt(m.content)
+      <div className="trace-record-rows" ref={viewport}>{current.length ? current.map(({message:m,label,detail})=>{
+        const preview = detail || (label ? m.name : excerpt(m.content))
         return <button
         type="button" key={m.step} id={'step-'+m.step} data-step={m.step} aria-pressed={m.step===record?.step}
         className="trace-record-row" onClick={()=>setStep(m.step)}>
@@ -142,7 +147,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
         <div className="trace-record-detail-title"><h3>步骤 #{record.step} · {focused.label || (record.name && record.name!==record.role ? record.name : roles[record.role] ?? record.role)}</h3>
           {record.step===criticalStep ? <span className="critical-label">关键步骤</span> : null}</div>
         <p className="trace-record-origin">{gdeclaw ? `原始记录 #${record.source_step.replace('gdeclaw:', '')}`
-          : record.source_refs?.length ? 'OTel GenAI' : record.source_step ? `原始记录 #${record.source_step}` : null}</p>
+          : focused.detail ? focused.detail : record.source_refs?.length ? 'OTel GenAI' : record.source_step ? `原始记录 #${record.source_step}` : null}</p>
         {evidence?.quote && !record.content.includes(evidence.quote) ? <blockquote className="trace-record-evidence">{evidence.quote}</blockquote> : null}
         {showPreview && !evidence?.quote ? <GDEClawPreview key={spanId} traceId={gdeclawArchiveId!} spanId={spanId!} onlyStep={record.step}/> : null}
         <h4>{gdeclawArchiveId ? record.content.trimStart().startsWith('{') ? '事件索引' : '诊断输入' : '步骤内容'}</h4><pre>{renderContent(record)}</pre>

@@ -30,6 +30,10 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 | Phase 2 产物的生命周期投影 | 将上游字段映射为已恢复、仍活跃、探索或状态未知等报告状态，并挂接修复、状态引文。 [报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) |
 | Phase 3 之后的无效关键步骤回指 | 直接采用合法步骤。若上游步骤指向不可诊断消息或编号无法直接映射，报告尝试回查最近一条可诊断的非用户消息。找不到时显示未确定，回指时保留原始预测与映射告警。 [选步投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) |
 
+## DeepAgent 输入适配
+
+复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [代码入口](../../backend/tracelens/diagnosis/input.py) · [回归验证](../../backend/tests/test_deepagent.py)
+
 ## 运行、结果与验证
 
 - 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。已保存的历史 TrajDebug 单路反馈可从原诊断报告查看及导出。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与缓存](shared.md#3-引擎运行) · [反馈流程](../feedback.md)

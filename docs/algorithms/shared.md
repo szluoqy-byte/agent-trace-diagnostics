@@ -34,6 +34,15 @@ flowchart LR
 
 **GDEClaw 归档读取。** ZIP 原样保存，索引记录事件位置与引用。失败诊断、TRACE-S 和 Playground 使用同一个归档读取器，按各自用途读取需要的正文。消息中的 `_trajectory_block_ref` 可从归档还原为原位的内容块，并沿用引用唯一匹配、大小限制和缺失标记。四个引擎精简已识别采集封装中的性能字段，并共享工具报文的去重规则。耗时、首 Token 时间、速率、请求次数和 Token 用量可从步骤按需查看。工具业务入参和返回值中的同名字段仍可举证。执行状态、退出码和调用先后关系用于归因及恢复核验。 [归档读取](../../backend/tracelens/trajectories/gdeclaw_reader.py) · [消息块展开](../../backend/tracelens/trajectories/adapters/gdeclaw_blobs.py) · [性能指标](../../backend/tracelens/trajectories/gdeclaw_performance.py) · [工具证据归并](../../backend/tracelens/trajectories/adapters/gdeclaw.py)
 
+### DeepAgent 证据处理
+
+**新增于文件解码之后、引擎输入转换之前，不调用模型。** [DeepAgent 适配器](../../backend/tracelens/trajectories/adapters/deepagent.py) 从独立导出文件的 `result.spans` 读取原文。工作台保留原始输入输出，Playground 从选中的模型请求还原报文。展示编号遵循父级与开始时间，诊断步骤按完成次序生成，通过 span ID 关联。缺失父节点时不按时间猜父子关系。
+
+- **三路失败诊断**保留每个唯一 span。区分审批、传输、模型请求和工具执行，补入仅在属性中出现的异常、结束原因、工具清单及关键请求配置的变化。明确标识子 Agent。已完成且同一 Agent、同一用途的相同消息重试引用先前 span，同一父级的相同策略参数也可引用。保留每次结果和异常。附件取名称及类型，网关计时、采集端地址、鉴权头和附件令牌不进入这些摘要。旧数据在重新分析时按原文重建，仅当步骤来源序列完全一致时使用并保存本次输入快照。
+- **TRACE-S 与工作台**通过[工具证据关联](../../backend/tracelens/trajectories/deepagent_observations.py)核对同一 Agent 步骤上下文中的模型发起、后续请求里的工具声明和工具消息。要求调用 ID、函数、参数匹配，发起输出早于或等于观察请求开始。排除历史孤立消息、相互冲突的结果、空返回和重复历史。该 Agent 已有独立工具 span 时优先使用独立记录。关联结果锚定实际观察到返回的调用，不创建额外步骤或估算工具耗时。
+
+[真实样本复核与验证边界](../deepagent-evidence-review.md)记录四路输入的差异与回放核对结果。
+
 ## 2. 任务分流与分析输入
 
 1. **任务配置与分流。** 队列读取任务保存的模型连接、提示词语言和运行参数。任务在首次启动时固定业务结果与验收说明，任务内重试和重新分析沿用这份输入。轨迹库中修改的业务结果用于后续新任务。业务失败时 Fast 运行 AgentDebugX-S，Standard 加入 CHIEF-S，Deep 再加入 TrajDebug-S。业务成功时运行 TRACE-S。 [队列](../../backend/tracelens/workflows/queue.py) · [任务存储](../../backend/tracelens/storage/tasks.py) · [执行快照](../../backend/tracelens/model_runtime/execution.py) · [引擎编排](../../backend/tracelens/diagnosis/orchestrator.py)

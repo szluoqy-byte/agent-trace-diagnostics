@@ -33,6 +33,8 @@ def cache_path(engine, trace, settings):
         evidence.pop("outcome_deviation")
     if engine == "trace" and trace.gdeclaw:
         evidence["evidence_profile"] = GDECLAW_TOOL_EVIDENCE_VERSION
+    if engine == "trace" and trace.deepagent:
+        evidence["evidence_profile"] = "deepagent-tool-evidence-v2"
     model = {key: getattr(settings, key) for key in MODEL_FIELDS}
     # Connection settings contribute only to the hash. Cache files store reports.
     key = json.dumps([CACHE_VERSION, engine, version, profile(settings.prompt_language), evidence, model],

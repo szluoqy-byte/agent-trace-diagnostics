@@ -111,7 +111,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
     : ''
   const indexed = !!gdeclaw?.archive?.indexed
   const roots = data?.calls.filter(call=>call.kind==='AGENT') ?? []
-  const showExecution = indexed && !job
+  const showExecution = (indexed || !!deepagent) && !job
   const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
@@ -159,6 +159,15 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         {loading ? <p role="status" className="muted">正在读取执行概况…</p> : null}
         {error && onFilter ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>概况读取失败，查看执行记录</button> : null}
         {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} indexed={indexed} data={data} onJump={onJump} onFilter={onFilter}/> : null}
+        {roots.filter(root=>root.facts?.entry).map(root=><section className="trace-reply-preview" key={root.span_id}>
+          <div className="trace-preview-heading">
+            <h3>Agent 输出{root.facts?.truncated ? '（节选）' : ''}</h3>
+            <button type="button" className="text-button" onClick={()=>onJump({span_id:root.span_id,quote:''})}>
+              查看调用 <ArrowRight size={15}/></button>
+          </div>
+          {root.facts?.reply ? <BriefText text={root.facts.reply} limit={380}/> :
+            <p className="muted">该 Agent 没有记录可展示的回复正文。</p>}
+        </section>)}
         {indexed && roots.length===1 ? <GDEClawPreview traceId={trace.id} spanId={roots[0].span_id} replyOnly
           onStep={step=>onJump({step,quote:''})}/> : null}
       </div>
@@ -172,6 +181,9 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </button> : null}
       </section> : null}
       <section><h3>任务要求</h3><BriefText text={trace.data.task_description.trim() || '未记录任务要求。'} limit={240}/></section>
+      {data?.calls.filter(root=>(root.facts?.entry || root.kind==='API') && root.facts?.files?.length).map(root=><section key={root.span_id}>
+        <h3>输入附件</h3>{root.facts?.files?.map((name,i)=><p key={i}>{name}</p>)}
+      </section>)}
       {showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
         ? '对照任务要求和执行输出，补充业务结果后即可分析。执行中的报错不一定代表任务失败。'
         : '已记录业务结果，可从轨迹库发起分析。'}</p></section> : null}

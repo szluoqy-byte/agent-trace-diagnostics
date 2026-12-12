@@ -1,7 +1,11 @@
 """Project persisted span sources into the workbench call viewer."""
 
+from tracelens.trajectories.agent_identity import is_subagent
 from tracelens.trajectories.sources import source_bundle, span_display_layout
-from tracelens.trajectories.adapters.deepagent import obj
+from tracelens.trajectories.adapters.deepagent import (
+    agent_text, decoded, file_metadata, error_signal, http_status, model_choice, obj, payload, span_error,
+)
+from tracelens.trajectories.deepagent_observations import observation_summary, observed_tools
 from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, mapped_record_number
 
@@ -12,9 +16,13 @@ def _deepagent_execution(data):
     calls = []
     for node in bundle["nodes"]:
         span = spans[node["span_id"]]
+        attrs = obj(span.get("attributes"))
+        output = obj(span.get("span_output"))
+        error = span_error(attrs, output)
         calls.append({
             **node,
-            "title": str(span.get("span_name") or "").strip() or node["title"],
+            "subagent": node["kind"] == "AGENT" and is_subagent(span),
+            "deepagent_error": error_signal(span, attrs, node["finish_reason"], error),
             "parent_id": span.get("parent_id"),
             "input": span.get("span_input"),
             "output": span.get("span_output"),
@@ -84,6 +92,54 @@ def execution_view(data):
     return {"calls": [], "message_sources": []}
 
 
+def _deepagent_facts(call):
+    raw = call["raw"]
+    attrs = obj(raw.get("attributes"))
+    output = obj(call["output"])
+    request = obj(call["input"])
+    kind = call["kind"]
+    facts = {"status_error": str(call["status_code"]) in ("1", "2")}
+    if attributes_error := attrs.get("error.type"):
+        facts["error_type"] = str(attributes_error)[:100]
+    code = http_status(attrs)
+    if code is not None:
+        facts["http_status"] = code
+    error = span_error(attrs, output)
+    if error:
+        error = payload(error)
+        detail = obj(error)
+        text = detail.get("message") or detail.get("type") or error
+        facts["error"] = str(text)[:600]
+    if kind == "LLM":
+        if model := request.get("model") or attrs.get("gen_ai.model_name"):
+            facts["model"] = str(model)[:120]
+        messages = request.get("messages")
+        if isinstance(messages, list):
+            facts["message_count"] = len(messages)
+        message = obj(model_choice(output).get("message"))
+        if isinstance(message.get("content"), str) and message["content"].strip():
+            facts["reply"] = message["content"][:2400]
+            facts["truncated"] = len(message["content"]) > 2400
+        tools = message.get("tool_calls")
+        if isinstance(tools, list):
+            facts["requested_tools"] = [str(name)[:100] for item in tools
+                                        if (name := obj(obj(item).get("function")).get("name"))]
+    elif kind == "AGENT":
+        text = agent_text(decoded(call["output"]))
+        if text.strip():
+            facts["reply"] = text[:2400]
+            facts["truncated"] = len(text) > 2400
+    if kind in ("AGENT", "API") and (files := file_metadata(request)):
+        facts["files"] = [str(item["name"])[:180] for item in files if item.get("name")]
+    elif kind == "POLICY_CHECK":
+        facts["decision"] = str(obj(output.get("data")).get("action"))[:80]
+    if kind == "STEP" and attrs.get("gen_ai.agent.step.round") is not None:
+        facts["round"] = str(attrs["gen_ai.agent.step.round"])
+    if kind == "RISK_CHECK" and (guard := raw.get("guardrail_result") or attrs.get("gen_ai.guardrail.result")):
+        facts["decision"] = str(guard)[:80]
+    return facts
+
+
 def _recorded_issue(call, data):
     """Only flag explicit execution signals, independent of the task's business outcome."""
     status = str(call["status_code"]).lower()
@@ -93,8 +149,13 @@ def _recorded_issue(call, data):
     if (status in ("timeout", "timed_out") or finish == "timeout" or output.get("timed_out") is True
             or str(output.get("error")).lower() in ("timeout", "timed_out")):
         return "timeout"
-    if finish == "content_filter":
+    if finish == "content_filter" or (data.get("deepagent") and finish in ("ai_security_guard_input", "ai_security_guard_output")):
         return "content_filter"
+    if data.get("deepagent"):
+        if finish in ("aborted", "cancelled", "canceled"):
+            return "aborted"
+        if call["deepagent_error"]:
+            return "error"
     if (status in ("error", "failed", "status_code_error") or finish in ("error", "failed")
             or (data.get("otel") and status == "2") or output.get("success") is False
             or output.get("isError") is True or output.get("error")):
@@ -106,12 +167,37 @@ def workbench_execution(data, *, summary):
     """Keep call identity and ordering without resolving archive bodies for the overview."""
     gdeclaw = data.get("gdeclaw")
     view = build_gdeclaw_view(data, hydrate=False) if summary and gdeclaw else execution_view(data)
+    if data.get("deepagent"):
+        agent_owner = {}
+        ids = {call["span_id"] for call in view["calls"]}
+        for call in view["calls"]:
+            facts = call["facts"] = _deepagent_facts(call)
+            if call.get("parent_id") and call["parent_id"] not in ids:
+                facts["missing_parent"] = True
+            parent = agent_owner.get(call["parent_id"])
+            if call["kind"] == "AGENT":
+                facts["entry"] = parent is None and not call["subagent"]
+                agent_owner[call["span_id"]] = call["span_id"]
+            else:
+                agent_owner[call["span_id"]] = parent
+            if call["kind"] == "LLM":
+                messages = obj(call.get("input")).get("messages")
+                facts["model_request"] = isinstance(messages, list) and bool(messages)
+        for row in observed_tools(view["calls"]):
+            facts = row["observation"]["facts"]
+            facts.setdefault("tools", []).append(observation_summary(row) if not summary else {"name": row["name"]})
     for call in view["calls"]:
         call["recorded_issue"] = _recorded_issue(call, data)
+        call.pop("deepagent_error", None)
     if gdeclaw:
         _event_labels(data, view["message_sources"])
     if summary:
         fields = ("span_id", "title", "kind", "duration_us", "recorded_issue")
+        if data.get("deepagent"):
+            fields += ("facts", "finish_reason", "parent_id")
+            for call in view["calls"]:
+                if not call["facts"].get("entry"):
+                    call["facts"].pop("reply", None)
         view["calls"] = [{key: call[key] for key in fields} for call in view["calls"]]
     return view
 

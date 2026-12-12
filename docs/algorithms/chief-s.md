@@ -27,6 +27,10 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 三个步骤分别在 CHIEF-S 编排与报告投影中执行。 [校验与报告代码](../../backend/tracelens/diagnosis/engines/chief/runner.py)
 
+## DeepAgent 输入适配
+
+复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。在 `to_chief` 生成 history 时保留 Agent 归属、span 类型和已采集的父步骤。无归属时按类型区分 Agent 动作、工具与其他观测。检查每步正文、角色及父步骤引用，分段和归因逻辑保持不变。 [代码入口](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [回归验证](../../backend/tests/test_deepagent.py)
+
 ## 运行、结果与验证
 
 - 服务端异步运行六个阶段。英文使用适配后的上游提示，中文有六阶段独立模板。报告保存各阶段原始回复、因果图、候选和最终结论。 [中英文提示](../../backend/tracelens/diagnosis/engines/chief/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)

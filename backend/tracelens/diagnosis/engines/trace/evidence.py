@@ -7,6 +7,7 @@ from tracelens.trajectories.adapters.gdeclaw import blob_count, execution_failed
 from tracelens.trajectories.adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.deepagent_observations import observed_tools
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, payload_field
 
@@ -45,7 +46,7 @@ def tool_failed(call, attrs, output, execution=None):
     response = output if isinstance(output, dict) else {}
     http_status = attrs.get("http.response.status_code", attrs.get("http.status_code", ""))
     return (
-        str(call["status_code"]).lower() in {"2", "error", "status_code_error", "failed"}
+        call.get("deepagent_error") or str(call["status_code"]).lower() in {"2", "error", "status_code_error", "failed"}
         or str(call["finish_reason"]).lower().replace("-", "_") in {"error", "failed", "timeout", "content_filter"}
         or attrs.get("success") is False or bool(attrs.get("error.type") or attrs.get("error.message"))
         or (str(http_status).isdigit() and int(http_status) >= 400)
@@ -187,6 +188,18 @@ def build_from_calls(trace, view, reader=None):
         scopes[span_id] = (parent if parent_call and str(parent_call["kind"]).upper() in AGENT_KINDS
                            else scopes.get(parent))
     tools = [call for call in calls if tool_kind(call)]
+    if trace.deepagent:
+        # These bounds describe the evidence interval, not an inferred tool runtime.
+        for index, row in enumerate(observed_tools(calls)):
+            source = row["observation"]
+            key = ("observed", index)
+            scopes[key] = row["owner"]
+            locations[key] = {**locations[source["span_id"]], "title": row["name"]}
+            tools.append({"span_id": key, "title": row["name"], "kind": "TOOL", "raw": {},
+                          "input": row["arguments"], "output": row["result"], "status_code": None,
+                          "finish_reason": None, "start_offset_us": row["request"]["end_offset_us"],
+                          "end_offset_us": source["start_offset_us"]})
+        tools.sort(key=lambda call: call["start_offset_us"] if call["start_offset_us"] is not None else float("inf"))
     budget = tool_call_budget(len(tools))
     selection = gdeclaw_tool_selection(tools, scopes, budget) if reader is not None else None
     identified = observed_delivery(trace, calls, by_span, scopes, reader)
