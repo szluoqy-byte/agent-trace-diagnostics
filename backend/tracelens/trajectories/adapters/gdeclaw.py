@@ -48,12 +48,33 @@ def object_value(value):
     return value if isinstance(value, dict) else {}
 
 
+def evidence_content(blocks):
+    """Strip recorder metadata only from known GDEClaw envelopes, never from tool arguments."""
+    if not isinstance(blocks, list):
+        return blocks
+    result = []
+    for part in blocks:
+        kind = object_value(part).get("type")
+        if kind in ("text", "output_text", "tool_call"):
+            skip = {"created_at", "finished_at"}
+            if kind != "tool_call":
+                skip.add("id")
+            elif part.get("suggested_rules") == []:
+                skip.add("suggested_rules")
+            part = {k: v for k, v in part.items() if k not in skip}
+        result.append(part)
+    return result
+
+
 def tool_evidence_result(value, *, name=None, state=None, execution=None):
     """Keep tool evidence while removing capture metrics and verified repeats."""
     if not isinstance(value, dict):
         return value
     result = without_performance(value) if value.get("type") == "tool_result" else value.copy()
     if value.get("type") == "tool_result" and "output" in value:
+        result.pop("created_at", None)
+        result.pop("finished_at", None)
+        result["output"] = evidence_content(result["output"])
         for key, recorded in (("name", name), ("state", state)):
             if isinstance(recorded, str) and result.get(key) == recorded:
                 result.pop(key)

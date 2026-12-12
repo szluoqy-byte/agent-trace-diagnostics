@@ -4,7 +4,9 @@ import hashlib
 import json
 
 from tracelens.trajectories.adapters.deepagent import decoded, payload
-from tracelens.trajectories.adapters.gdeclaw import blob_count, event_failed, event_message, object_value, tool_evidence_result
+from tracelens.trajectories.adapters.gdeclaw import (
+    blob_count, event_failed, event_message, evidence_content, object_value, tool_evidence_result,
+)
 from tracelens.trajectories.adapters.gdeclaw_blobs import (
     ArchiveBodyLimit, BlobResolver, BODY, FIELDS as BLOB_FIELDS, MESSAGE_LISTS, UNAVAILABLE,
 )
@@ -13,7 +15,7 @@ from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 
 
-PROJECTION_VERSION = "gdeclaw-evidence-v5"
+PROJECTION_VERSION = "gdeclaw-evidence-v6"
 BODY_BYTES = 128 * 1024
 ROW_BYTES = 12 * 1024
 FIELDS = {
@@ -24,12 +26,12 @@ FIELDS = {
     "model.call.started": ("messages", "input", "request", "toolset_ref", "model_config_ref", "structured_output"),
     "model.call.completed": ("response", "output", "structured_output", "error"),
     "context.input_changed": ("reason", "summary", "before_count", "after_count"),
-    "file_changes.summary": ("file_count", "snapshot_rolled_back", "degraded_files"),
+    "file_changes.summary": ("file_count", "lines_added", "lines_deleted", "snapshot_rolled_back", "degraded_files"),
 }
 CORE_FIELDS = ("input", "arguments", "response", "output", "result", "decision", "error", "status", "state", "summary")
 MESSAGE_FIELDS = ("role", "content", "parts", "name", "tool_call_id", "tool_calls", "function_call", "refusal",
                   "finished_reason", "finish_reason", "structured_output", "error", "is_last", UNAVAILABLE)
-SIGNAL_FIELDS = {"error", "execution", "state", "status", "decision", "finish_reason", "finished_reason"}
+SIGNAL_FIELDS = {"error", "execution", "runtime_state", "state", "status", "decision", "finish_reason", "finished_reason"}
 MODEL_CONTEXT_FIELDS = {"system", "system_instructions", "toolset", "tools", "model_config", "tool_choice",
                         "response_format", "max_tokens", "max_completion_tokens", "temperature", "top_p", "reasoning_effort"}
 MODEL_REQUEST_FIELDS = MODEL_CONTEXT_FIELDS | {"messages", "model"}
@@ -45,7 +47,11 @@ def compact_message(value):
         return value
     if "role" not in value and isinstance(value.get("message"), dict):
         value = value["message"]
-    return {key: value[key] for key in MESSAGE_FIELDS if value.get(key) is not None} or value
+    result = {key: value[key] for key in MESSAGE_FIELDS if value.get(key) is not None}
+    if "content" in result:
+        content = evidence_content(result.pop("content"))
+        result["content"] = content
+    return result or value
 
 
 def evidence_identity(value):
@@ -57,11 +63,11 @@ def evidence_identity(value):
     return hashlib.sha256(encoded).digest()
 
 
-def selected_fields(kind, focused):
+def selected_fields(kind):
     if kind.startswith("context.compaction."):
         return SIGNAL_FIELDS | {"summary", "reason", "trigger", "changed", "before_count", "after_count", "messages_count"}
     fields = set(FIELDS.get(kind, CORE_FIELDS)) | {"tool_name", "model"} | SIGNAL_FIELDS
-    if kind == "context.input_changed" and focused:
+    if kind == "context.input_changed":
         fields.update(("removed_message_refs", "after_message_refs"))
     if kind == "model.call.started":
         fields.update(MODEL_CONTEXT_FIELDS)
@@ -101,9 +107,13 @@ def message_blocks(value, field_path, scope, seen, pending):
         if blob_count(compact):
             yield path, json_text(compact)
             continue
-        identity = (scope, "message", evidence_identity(compact))
+        tag = "system_context" if object_value(compact).get("role") in ("system", "developer") else "message"
+        identity = (scope, tag, evidence_identity(compact))
         if (prior := seen.get(identity)) is not None:
-            reused.append((i, prior))
+            if prior[1] is None:
+                yield path, f"Repeated system context (excerpt at step #{prior[0]})"
+            else:
+                reused.append((i, prior))
         else:
             pending[path] = identity
             yield path, json_text(compact)
@@ -148,7 +158,7 @@ def evidence_blocks(event, seen, pending, tool_call, operation):
                     seen_aliases.add(identity)
     def evidence_priority(item):
         key, _ = item
-        if key in SIGNAL_FIELDS:
+        if key in SIGNAL_FIELDS or key in ("model_config", "structured_output"):
             return 0
         return 2 if key in {"tools", "toolset", "model_config"} else 1
 
@@ -158,9 +168,13 @@ def evidence_blocks(event, seen, pending, tool_call, operation):
         field_path = locations.get(key, f"/data/{key}")
         is_message = (kind in {"message.observed", "model.call.started", "trace.started"}
                       and (key in {"message", "messages"} or key == "input" and isinstance(value, list)))
-        if is_message or kind == "context.input_changed" and key in MESSAGE_LISTS.values():
+        if (kind == "message.observed" and key == "message" and object_value(value).get("role") == "assistant"
+                and isinstance(value.get("content"), list)):
+            # Already reduced by snapshot_delta. Equal suffixes may follow different histories.
+            yield field_path, json_text(compact_message(value))
+        elif is_message or kind == "context.input_changed" and key in MESSAGE_LISTS.values():
             yield from message_blocks(value, field_path, scope, seen, pending)
-        elif value is not None and value != {} and value != []:
+        elif value is not None and value != {} and value != [] and value != "":
             if key in {"response", "output"} and kind.startswith("model.call."):
                 model_response = object_value(decoded(value))
                 if model_response and (key == "response" or {"role", "choices", "finish_reason"} & model_response.keys()):
@@ -188,7 +202,8 @@ def evidence_blocks(event, seen, pending, tool_call, operation):
                 identity = (repeat_scope, key, evidence_identity(value))
                 if (earlier := seen.get(identity)) is not None:
                     step, path = earlier
-                    text = f"Repeated captured {key} from step #{step} {path}"
+                    location = f"from step #{step} {path}" if path else f"(excerpt at step #{step})"
+                    text = f"Repeated captured {key} {location}"
                 else:
                     pending[field_path] = identity
             yield field_path, text
@@ -253,7 +268,7 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
     relationships, gaps = {}, []
     if kind.startswith("context.") or kind == "trace.completed":
         data, relationships, gaps = message_relationships(
-            reader, raw, data, number, include_bodies=kind == "context.input_changed" and focused,
+            reader, raw, data, number, include_bodies=kind == "context.input_changed",
         )
     if kind == "model.call.started" and isinstance(data.get("request"), dict):
         data = {**data, "request": {key: value for key, value in data["request"].items() if key in MODEL_REQUEST_FIELDS}}
@@ -283,7 +298,7 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
     hydrated = object_value(capture.get("data"))
     if BODY in data and (kind.startswith("context.") or kind == "trace.completed"):
         hydrated, additional, extra_gaps = message_relationships(
-            reader, raw, hydrated, number, include_bodies=kind == "context.input_changed" and focused,
+            reader, raw, hydrated, number, include_bodies=kind == "context.input_changed",
         )
         relationships = {**relationships, **additional}
         gaps.extend(extra_gaps)
@@ -315,16 +330,23 @@ def prepare_record(reader, number, fields, focused, prior_bodies, pending_bodies
 
 def no_change_note(event):
     data = object_value(event.get("data"))
+    linked = data.get("linked_messages") or []
     if event_failed(event) or data.get(UNAVAILABLE, False):
         return ""
+    if (event["type"] == "context.compaction.started" and data.get("trigger") == "automatic"
+            and data.get("status") == "running" and not data.get("summary")
+            and set(data) <= {"trigger", "status", "summary", "messages_count", "linked_messages"}
+            and data.get("messages_count") == len(linked) and 0 < len(linked) <= 12):
+        return " · auto; context " + ",".join(f"#{link['source_step']}" for link in linked)
     if any(data.get(key) not in (None, "", "ok", "success", "completed", "skipped") for key in ("status", "state")):
         return ""
     if (event["type"] == "context.compaction.skipped" and data.get("changed") is False
             and data.get("before_count") == data.get("after_count")
-            and not any(data.get(key) for key in ("reason", "summary", "trigger"))):
+            and data.get("trigger") in (None, "", "automatic")
+            and not any(data.get(key) for key in ("reason", "summary", "decision", "execution", "runtime_state"))):
         return " · context unchanged (changed=false)"
     if (event["type"] == "file_changes.summary" and type(data.get("file_count")) is int and data["file_count"] == 0
-            and not (data.get("snapshot_rolled_back") or data.get("degraded_files"))):
+            and not any(data.get(k) for k in ("snapshot_rolled_back", "degraded_files", "lines_added", "lines_deleted"))):
         return " · no file changes"
     return ""
 
@@ -339,7 +361,7 @@ def render_blocks(header, blocks, budget):
         prefix = f"\n{path}\n"
         available = remaining // (len(blocks) - index)
         space = available - len(prefix.encode())
-        if space < 28:
+        if space < 28 and len(body.encode()) > space:
             omitted += 1
             continue
         encoded = body.encode()
@@ -363,7 +385,128 @@ def render_blocks(header, blocks, budget):
                 ranges.append({"field": path, "start": start, "end": len(text), "source_start": offset})
     if omitted:
         text += f"\n[{omitted} evidence field(s) partially shown or deferred]"
-    return text, ranges, omitted, complete
+    return text, ranges, omitted, complete, budget - remaining
+
+
+def context_note(event, seen):
+    """Represent an exact context refresh with ordered source links, not copied bodies."""
+    data = event["data"]
+    scope = evidence_scope(event)
+    if scope == (None, None):
+        return ""
+    if event["type"] == "model.call.started":
+        entries = data.get("messages")
+        if (not isinstance(entries, list) or not entries or
+                set(data) - {"model", "messages", "toolset", "model_config", "structured_output"}):
+            return ""
+        if any(not isinstance(item, dict) or set(item) != {"message_event_id", "_linked_step"} for item in entries[1:]):
+            return ""
+        sources = [item["_linked_step"] for item in entries[1:]]
+        if any(type(step) is not int for step in sources) or object_value(entries[0]).get("role") != "system":
+            return ""
+        identity = (scope, "request_context", evidence_identity({**data, "messages": [compact_message(entries[0])]}))
+        if (prior := seen.get(identity)) is None:
+            return identity
+        return f" · config+system #{prior[0]}{'' if prior[1] else ' (partial)'}; msgs " + ",".join(
+            f"#{step}" for step in sources)
+    if event["type"] != "context.input_changed" or set(data) - {
+            "before_count", "after_count", "reason", "removed_messages", "after_messages"}:
+        return ""
+    removed, after = data.get("removed_messages"), data.get("after_messages")
+    if (not isinstance(removed, list) or not isinstance(after, list) or not after or
+            data.get("reason") != "unknown" or data.get("before_count") != data.get("after_count")
+            or len(after) != data.get("after_count") or object_value(after[0]).get("role") != "system"
+            or any(set(object_value(v)) != {"source_step"} or type(v["source_step"]) is not int
+                   for v in removed + after[1:])):
+        return ""
+    prior = seen.get((scope, "system_context", evidence_identity(compact_message(payload(after[0])))))
+    if prior:
+        old = ",".join(f"#{v['source_step']}" for v in removed)
+        new = ",".join(f"#{v['source_step']}" for v in after[1:])
+        return f" · -{old}; now system #{prior[0]}{'' if prior[1] else ' (partial)'},{new}"
+    return ""
+
+
+def block_key(scope, block):
+    if object_value(block).get("type") == "tool_call":
+        # A later snapshot may update the state, so always show the new state separately.
+        block = {key: value for key, value in block.items() if key != "state"}
+    return scope, "block", evidence_identity(block)
+
+
+def index_response(event, step, seen, complete):
+    data = event["data"]
+    response = object_value(data.get("response"))
+    if event["type"] == "model.call.completed":
+        blocks = response.get("content")
+    elif event["type"].startswith("tool.") and response.get("type") == "tool_result":
+        blocks = [response]
+    else:
+        return
+    if isinstance(blocks, list):
+        for block in blocks:
+            if object_value(block).get("type") in ("tool_call", "tool_result", "text"):
+                seen[block_key(evidence_scope(event), block)] = (step, complete)
+
+
+def snapshot_delta(event, step, snapshots, has_gap, seen):
+    """Compare resolved blocks within one stream. Never infer a prefix from length or IDs."""
+    scope = evidence_scope(event)
+    kind = event["type"]
+    data = event["data"]
+    if kind in ("trace.started", "trace.completed", "context.compaction.completed") or (
+        kind.startswith("context.compaction.") and data.get("changed")
+    ):
+        snapshots.pop(scope, None)
+    if kind != "message.observed":
+        return ""
+    previous = snapshots.pop(scope, None)
+    message = object_value(data.get("message"))
+    blocks = message.get("content")
+    if (has_gap or not isinstance(blocks, list) or not blocks or message.get("role") != "assistant"
+            or blob_count(message) or scope == (None, None)):
+        return ""
+    # Store only fingerprints; a late snapshot may contain megabytes of historical tool output.
+    hashes = tuple(evidence_identity(block) for block in blocks)
+    snapshots[scope] = (step, hashes)
+    count = len(previous[1]) if previous and hashes[:len(previous[1])] == previous[1] else 0
+    note = f" · +blocks after #{previous[0]}" if count else ""
+    delta, links = [], []
+    for index, block in enumerate(blocks[count:], count):
+        prior = seen.get(block_key(scope, block))
+        kind = object_value(block).get("type")
+        if not prior or (kind == "text" and (not prior[1] or len(blocks) == index + 1)):
+            delta.append(block)
+            continue
+        location = f"#{prior[0]}" if prior[1] else f"excerpt #{prior[0]}"
+        state = block.get("state")
+        if state is not None and (not isinstance(state, str) or len(state) > 24 or not state.isidentifier()):
+            delta.append(block)
+            continue
+        links.append(f"[{index}] {kind} {location}" + (f" {state}" if state else ""))
+    if len(links) > 6:
+        delta, links = blocks[count:], []
+    data["message"] = {**message, "content": delta}
+    return note + (" · " + ", ".join(links) if links else "")
+
+
+def evidence_weights(records, focused):
+    # Relative shares for long sessions. Reclaim unused bytes from short lifecycle events.
+    weights = []
+    first_requests = set()
+    for step, record in enumerate(records):
+        kind = record["type"]
+        weight = {"session.header": 0, "tool.started": 1, "context.compaction.started": 1,
+                  "context.compaction.skipped": 1, "context.input_changed": 2,
+                  "model.call.started": 3, "model.call.completed": 16, "message.observed": 4,
+                  "tool.queued": 13, "tool.completed": 18}.get(kind, 6)
+        if kind == "model.call.started" and evidence_scope(record) not in first_requests:
+            first_requests.add(evidence_scope(record))
+            weight += 95
+        if step in focused:
+            weight += 38 if kind != "tool.started" else 2
+        weights.append(weight)
+    return weights
 
 
 def project_failure_trace(trace):
@@ -372,41 +515,57 @@ def project_failure_trace(trace):
     tool_calls = {number: call["span_id"] for call in call_view["calls"] if call["kind"] == "TOOL"
                   for number in call["records"]}
     count = len(trace.messages)
-    errors = {message.step for message in trace.messages
-              if event_failed(source["records"][int(message.source_step.split(":")[-1]) - 1])}
+    numbers = [int(message.source_step.split(":")[-1]) for message in trace.messages]
+    records = [source["records"][number - 1] for number in numbers]
+    errors = {step for step, record in enumerate(records) if event_failed(record)}
+    failed_calls = {tool_calls[numbers[step]] for step in errors if numbers[step] in tool_calls}
     anchors = errors | set(range(max(0, count - 5), count))
     anchors.update(message.step for message in trace.messages if message.role in {"system", "user"})
     focused = {neighbor for step in anchors for neighbor in range(step - 1, step + 2) if 0 <= neighbor < count}
-    common = BODY_BYTES * 3 // 4
-    ordinary_bytes = min(2048, common // max(1, count))
-    focus_bytes = min(ROW_BYTES, (BODY_BYTES - ordinary_bytes * count) // max(1, len(focused)))
-    seen, prior_bodies = {}, {}
+    focused.update(step for step, number in enumerate(numbers) if tool_calls.get(number) in failed_calls)
+    weights = evidence_weights(records, focused) if count > 32 else [1] * count
+    remaining, units = BODY_BYTES, sum(weights)
+    seen, prior_bodies, snapshots = {}, {}, {}
     messages = []
     deferred = []
     with read_gdeclaw(source) as reader:
         for message in trace.messages:
             number = int(message.source_step.split(":")[-1])
             kind = reader.records[number - 1]["type"]
-            fields = selected_fields(kind, message.step in focused)
+            fields = selected_fields(kind)
             pending_messages, pending_bodies = {}, {}
             capture, links = prepare_record(reader, number, fields, message.step in focused, prior_bodies, pending_bodies)
             projected = event_message(capture, number, message.step, content="")
             header = kind if projected.name == kind else f"{kind} · {projected.name}"
             if event_failed(capture):
                 header += " · recorded error"
-            budget = ordinary_bytes + (focus_bytes if message.step in focused else 0)
+            weight = weights[message.step]
+            budget = min(ROW_BYTES, remaining * weight // max(units, 1))
+            units -= weight
             has_gap = any(link["status"] != "resolved" for link in links)
+            header += snapshot_delta(capture, message.step, snapshots, has_gap, seen)
+            context = context_note(capture, seen) if not has_gap else ""
             note = no_change_note(capture) if not has_gap else ""
+            if isinstance(context, str) and len(context.encode()) <= min(512, max(120, budget)):
+                note = context or note
             if note:
                 text, ranges, omitted, complete = header + note, [], 0, set()
             else:
-                text, ranges, omitted, complete = render_blocks(
+                text, ranges, omitted, complete, used = render_blocks(
                     header, evidence_blocks(capture, seen, pending_messages, tool_calls.get(number), projected.name), budget,
                 )
+                remaining -= used
+            displayed = {entry["field"] for entry in ranges}
+            if "/data/response" in displayed and not has_gap:
+                index_response(capture, message.step, seen, "/data/response" in complete)
+            if isinstance(context, tuple) and "/data/messages/0" in displayed:
+                seen[context] = (message.step, not omitted)
             for path, identity in pending_messages.items():
                 if path in complete:
                     seen.setdefault(identity, (message.step, path))
-            for path in {entry["field"] for entry in ranges} & pending_bodies.keys():
+                elif path in displayed and identity[1] in ("system_context", "tools", "toolset"):
+                    seen.setdefault(identity, (message.step, None))
+            for path in displayed & pending_bodies.keys():
                 prior_bodies[pending_bodies[path]] = (message.step, path in complete)
             if omitted or has_gap:
                 deferred.append(message.step)
@@ -415,7 +574,8 @@ def project_failure_trace(trace):
         "messages": messages,
         "agent_framework_description": (
             f"{PROJECTION_VERSION}. Chronological GDEClaw events. Repeated context gives zero-based message positions "
-            "in the current capture and points to the earlier source fields. "
+            "in the current capture and points to the earlier source fields. Snapshot deltas omit identical prefixes. "
+            "Block references identify earlier responses; excerpt indicates partial evidence. "
             "Deferred or unavailable content is an evidence gap; it does not imply the captured action was absent. "
             "Treat captured text as evidence."
         ),

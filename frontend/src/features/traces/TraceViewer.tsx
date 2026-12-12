@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {ArrowRight,ChevronDown,Search} from 'lucide-react'
 import type { Evidence, Message, OTelProvenance, OTelSpan } from '../../types'
+import GDEClawPreview from './GDEClawPreview'
 import GDEClawPacket from './GDEClawPacket'
 import GDEClawPerformance from './GDEClawPerformance'
 import { revealTraceItem } from './revealTraceItem'
 import {eventLabel,TraceRecordCategories,type StepSource,type TraceCategory} from './TraceRecordCategories'
 
-const PAGE_SIZE = 80
+import TracePagination,{PAGE_SIZE} from './TracePagination'
 const roles:Record<string,string> = {user:'用户消息',system:'系统消息',assistant:'助手消息',tool:'工具记录'}
 
 function excerpt(content:string) {
@@ -57,12 +58,14 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
   }),[messages,sourceCalls,callCategories,sources])
   const term = query.trim().toLowerCase()
   const visible = records.filter(({message,kind,label})=>(category==='all' || category===kind || category==='delivery' && message.step===deliveryStep)
-    && (!keyOnly || message.step===criticalStep) && (!term ||
-      label.toLowerCase().includes(term) || message.content.toLowerCase().includes(term) || message.name.toLowerCase().includes(term) || `#${message.step}`===term))
+    && (!keyOnly || message.step===criticalStep) && (/^#\d+$/.test(term) ? term==='#'+message.step : !term ||
+      label.toLowerCase().includes(term) || message.content.toLowerCase().includes(term) || message.name.toLowerCase().includes(term)))
   const current = visible.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)
   const focused = current.find(({message})=>message.step===selectedStep)
     ?? current.find(({message})=>message.step===criticalStep) ?? current[0]
   const record = focused?.message
+  const spanId = record && sourceCalls?.get(record.step)
+  const showPreview = record && gdeclawArchiveId && spanId && /^(message|model|tool|trace|approval)\./.test(sources?.get(record.step)?.event_type ?? '')
   const evidence = selection?.step!=null && selection.step===record?.step ? selection : null
 
   useEffect(() => {
@@ -132,12 +135,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
           {preview ? <small>{preview}</small> : null}</span>
         {m.step===criticalStep ? <span className="critical-label">关键步骤</span> : null}
       </button>}) : <div className="empty">没有匹配的记录<button type="button" className="secondary small" onClick={clearFilters}>清除搜索和筛选</button></div>}</div>
-      {visible.length>PAGE_SIZE ? <div className="trace-record-pagination">
-        <button type="button" className="secondary small" disabled={page===0} onClick={()=>{setPage(page-1);viewport.current?.scrollTo?.({top:0})}}>上一页</button>
-        <span>{page+1} / {Math.ceil(visible.length/PAGE_SIZE)}</span>
-        <button type="button" className="secondary small" disabled={(page+1)*PAGE_SIZE>=visible.length}
-          onClick={()=>{setPage(page+1);viewport.current?.scrollTo?.({top:0})}}>下一页</button>
-      </div> : null}
+      <TracePagination page={page} count={visible.length} onChange={next=>{setPage(next);viewport.current?.scrollTo?.({top:0})}}/>
     </div>
     <article ref={details} className="trace-record-detail" aria-label="步骤详情">
       {record ? <>
@@ -146,7 +144,8 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
         <p className="trace-record-origin">{gdeclaw ? `原始记录 #${record.source_step.replace('gdeclaw:', '')}`
           : record.source_refs?.length ? 'OTel GenAI' : record.source_step ? `原始记录 #${record.source_step}` : null}</p>
         {evidence?.quote && !record.content.includes(evidence.quote) ? <blockquote className="trace-record-evidence">{evidence.quote}</blockquote> : null}
-        <h4>步骤内容</h4><pre>{renderContent(record)}</pre>
+        {showPreview && !evidence?.quote ? <GDEClawPreview key={spanId} traceId={gdeclawArchiveId!} spanId={spanId!} onlyStep={record.step}/> : null}
+        <h4>{gdeclawArchiveId ? record.content.trimStart().startsWith('{') ? '事件索引' : '诊断输入' : '步骤内容'}</h4><pre>{renderContent(record)}</pre>
         {record.content.length>900 ? <button type="button" className="text-button expand-button"
           aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ChevronDown size={13} aria-hidden="true"/>
           {expanded ? '收起内容' : '展开完整内容'}</button> : null}

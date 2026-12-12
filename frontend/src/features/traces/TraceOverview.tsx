@@ -3,6 +3,7 @@ import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
 import {uiText} from '../../branding'
 import {useResource} from '../../workspace'
+import GDEClawPreview from './GDEClawPreview'
 import ExecutionSummaryPanel from './ExecutionSummaryPanel'
 import {eventLabel,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
 
@@ -108,7 +109,10 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const summary = complete
     ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '') : uiText(synthesis?.summary || report?.attribution?.summary)
     : ''
-  const title = quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
+  const indexed = !!gdeclaw?.archive?.indexed
+  const roots = data?.calls.filter(call=>call.kind==='AGENT') ?? []
+  const showExecution = indexed && !job
+  const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
   const acceptance = complete ? analyzedAcceptance : trace.data.outcome_deviation
@@ -117,17 +121,17 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   return <div className="trace-overview-grid">
     <section className="panel trace-overview-primary" aria-label={title}>
       <div className="trace-overview-body">
-        <div className="trace-overview-title"><h2>{title}</h2>
+        {!showExecution ? <div className="trace-overview-title"><h2>{title}</h2>
           {job ? <button type="button" className="text-button trace-view-analysis" onClick={onAnalysis}>
             {quality ? '查看评估详情' : '查看分析详情'} <ArrowRight size={16} aria-hidden="true"/>
           </button> : null}
-        </div>
+        </div> : null}
         {critical!=null && complete && !quality && !rejected ? <button type="button" className="trace-key-step"
           onClick={()=>onJump({step:critical,quote:''})}>
           <Flag size={18} aria-hidden="true"/><span>关键失败步骤 <strong>#{critical}</strong></span>
           <strong>{keyName}</strong><ArrowRight size={18} aria-hidden="true"/>
         </button> : null}
-        {quality ? <QualityOverview quality={quality} onJump={onJump}/>
+        {showExecution ? null : quality ? <QualityOverview quality={quality} onJump={onJump}/>
           : summary ? <div className="trace-overview-verdict"><BriefText text={summary} limit={145}/></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>
@@ -154,7 +158,9 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </section> : null}
         {loading ? <p role="status" className="muted">正在读取执行概况…</p> : null}
         {error && onFilter ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>概况读取失败，查看执行记录</button> : null}
-        {data?.calls.length && onFilter ? <ExecutionSummaryPanel data={data} onJump={onJump} onFilter={onFilter}/> : null}
+        {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} indexed={indexed} data={data} onJump={onJump} onFilter={onFilter}/> : null}
+        {indexed && roots.length===1 ? <GDEClawPreview traceId={trace.id} spanId={roots[0].span_id} replyOnly
+          onStep={step=>onJump({step,quote:''})}/> : null}
       </div>
     </section>
     <aside className="panel trace-overview-context" aria-label="任务与复核">
@@ -166,6 +172,9 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </button> : null}
       </section> : null}
       <section><h3>任务要求</h3><BriefText text={trace.data.task_description.trim() || '未记录任务要求。'} limit={240}/></section>
+      {showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
+        ? '对照任务要求和执行输出，补充业务结果后即可分析。执行中的报错不一定代表任务失败。'
+        : '已记录业务结果，可从轨迹库发起分析。'}</p></section> : null}
       {acceptance?.trim() ? <section><h3>{analyzedAcceptance!=null ? '分析时的验收说明' : '业务验收说明'}</h3><BriefText text={acceptance}/></section> : null}
     </aside>
   </div>

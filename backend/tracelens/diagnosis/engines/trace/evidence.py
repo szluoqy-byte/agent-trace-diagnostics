@@ -16,7 +16,7 @@ from .delivery import AGENT_KINDS, observed_delivery, tool_kind
 
 MIN_TOOL_CALL_BUDGET = 32
 MAX_EVIDENCE_BYTES = 16 * 1024
-GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v5"
+GDECLAW_TOOL_EVIDENCE_VERSION = "gdeclaw-tool-evidence-v6"
 TOOL_PAYLOAD_FIELDS = {"input", "arguments", "response", "output", "result"}
 EXECUTION_SIGNALS = ("status", "timed_out", "exit_code", "signal")
 
@@ -122,10 +122,18 @@ def gdeclaw_tool_selection(tools, scopes, budget):
         if later:
             followup = next((call for call in later if call["title"] == failed["title"]), later[0])
             ordered[followup["span_id"]] = None
-    for call in sorted(tools, key=lambda call: not (call["has_input"] and call["has_output"])):
-        if len(ordered) >= budget:
-            break
-        ordered[call["span_id"]] = None
+    # After failures and recovery context, cover the entire run including the final actions.
+    for complete in (True, False):
+        pool = [call["span_id"] for call in tools if call["span_id"] not in ordered
+                and bool(call["has_input"] and call["has_output"]) == complete]
+        # Keep a contiguous prefix for adjacent retries, then spread the rest to the tail.
+        prefix = min(len(pool), (budget - len(ordered)) // 2)
+        ordered.update(dict.fromkeys(pool[:prefix]))
+        pool = pool[prefix:]
+        slots = min(len(pool), budget - len(ordered))
+        for index in range(slots):
+            position = round(index * (len(pool) - 1) / (slots - 1)) if slots > 1 else len(pool) - 1
+            ordered[pool[position]] = None
     return ordered
 
 

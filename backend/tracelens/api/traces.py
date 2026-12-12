@@ -19,6 +19,7 @@ from tracelens.trajectories.sources import source_bundle, trace_with_source_summ
 from tracelens.trajectories.execution_view import workbench_execution
 from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
+from tracelens.trajectories.gdeclaw_preview import call_preview
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
@@ -181,6 +182,17 @@ def attach_trace_routes(app, store, settings):
         filename = quote(PurePosixPath(info.filename).name, safe="")
         return Response(content, media_type="application/octet-stream",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+
+    @app.get("/api/traces/{trace_id}/gdeclaw/calls/{span_id}/preview")
+    def gdeclaw_call_preview(trace_id: str, span_id: str):
+        data = require_trace(store, trace_id, with_archive=True)["data"]
+        try:
+            result = call_preview(data, span_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if result is None:
+            raise HTTPException(404, "未找到对应的 GDEClaw 归档记录")
+        return result
 
     @app.get("/api/traces/{trace_id}/gdeclaw/events/{step}/performance")
     def gdeclaw_event_performance(trace_id: str, step: int):

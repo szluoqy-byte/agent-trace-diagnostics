@@ -170,3 +170,27 @@ it('loads performance for the selected GDEClaw step independently of the raw pac
   expect(screen.queryByText('总 Token')).toBeNull()
   expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe('/traces/trace/gdeclaw/events/0/performance')
 })
+
+it('paginates indexed archive actions without changing call numbers and opens the original source step', async ()=>{
+  const calls = Array.from({length:121},(_,index)=>({...source.calls[0],span_id:'call-'+index,
+    kind:index===0?'COMPACTION':'TOOL',title:index===0?'maintenance':'lookup'}))
+  const page = {calls,message_sources:[{step:0,span_id:'call-120',primary:true,event_type:'tool.completed'}]}
+  vi.mocked(api).mockImplementation(path=>Promise.resolve(path.endsWith('/execution') ? page :
+    {sections:[{step:0,label:'工具返回',text:'preview value',truncated:false}],partial:false}))
+  const data:Trace['data'] = {...trace.data, deepagent:undefined, input_format:'gdeclaw',
+    gdeclaw:{session_id:'session',record_count:121,warnings:[],archive:{
+      event_path:'events.jsonl',file_count:1,blob_count:0,referenced_files:0,resolved_refs:0,unresolved_refs:0,template_refs:0,indexed:true}}}
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
+  expect((await screen.findByRole('button',{name:'主要调用'})).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByText('maintenance')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'末页'}))
+  expect(screen.getByText('3 / 3')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox',{name:'筛选调用'}),{target:{value:'#12'}})
+  expect(screen.getByText('1 条记录')).toBeTruthy()
+  expect(screen.getByRole('heading',{name:'调用 #12 · lookup'})).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox',{name:'筛选调用'}),{target:{value:'#121'}})
+  fireEvent.click(await screen.findByRole('button',{name:'查看步骤 #0'}))
+  expect(await screen.findByRole('heading',{name:'步骤 #0 · 工具返回'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'查看来源调用'}))
+  expect(screen.getByRole('heading',{name:'调用 #121 · lookup'})).toBeTruthy()
+})

@@ -6,7 +6,7 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 **新增 · 事后验收上下文。** 失败轨迹填写偏差说明后，六个阶段均在现有模型提示词尾部附加独立的验收观察。子任务分解与后续因果分析可围绕验收问题组织排查，步骤编号及引文仅从执行历史核验。输入的 `question`、`history` 和原生参考答案位置保持原样。复用已有阶段请求。 [CHIEF 运行器](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [公共输入](shared.md#2-任务分流与分析输入)
 
-引擎适配层从公共输入生成 `question` 和 `history`，保留 `stepN`、角色、原始操作、可诊断标记与可用的 Agent、父步关系。GDEClaw ZIP 和已入库的历史 JSONL 在生成执行历史前完成消息块取证及字段精简。回归核对了执行历史的步骤数量和业务证据。 [公共输入](shared.md#2-任务分流与分析输入) · [CHIEF 输入适配](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+引擎适配层从公共输入生成 `question` 和 `history`，保留 `stepN`、角色、原始操作、可诊断标记与可用的 Agent、父步关系。GDEClaw ZIP 和已入库的历史 JSONL 在生成执行历史前完成消息块取证及字段精简。v6 在子任务划分前压缩重复上下文，按事件分配正文预算。此步骤不调用模型。回归逐项核对执行历史的步骤数量、顺序和业务证据。 [公共输入](shared.md#2-任务分流与分析输入) · [CHIEF 输入适配](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 
 | 阶段 | 原始算法 | CHIEF-S 当前实现 |
 | --- | --- | --- |

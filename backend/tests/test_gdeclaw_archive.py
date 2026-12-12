@@ -601,6 +601,7 @@ async def test_trace_efficiency_separates_archive_budget_from_json_failures(tmp_
     assert requested[:4] == [[f"T{number}" for number in group] for group in
                              (range(1, 7), range(7, 13), range(7, 10), range(10, 13))]
     assert len(assessed_payloads) == 60 and "T32" not in assessed_payloads
+    assert "T114" in assessed_payloads
     for number in range(19, 27):
         row = assessed_payloads[f"T{number}"]
         assert "长入参尾部" in row["arguments"] and "长返回尾部" in row["result"] and not row["content_truncated"]
@@ -940,7 +941,7 @@ async def test_job_keeps_the_processed_input_for_evidence_review(tmp_path, archi
     evidence, = conclusion["evidence"]
     text = detail["trace"]["data"]["messages"][4]["content"]
     assert text[evidence["start"]:evidence["end"]] == "订单已送达"
-    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v5"
+    assert conclusion["input_projection"]["version"] == "gdeclaw-evidence-v6"
     assert "input_snapshot" not in conclusion
     stored_text = client.get(f"/api/traces/{trace_id}").json()["data"]["messages"][4]["content"]
     assert stored_text != text
@@ -962,3 +963,73 @@ def test_zip_rejects_symbolic_links():
     link.external_attr = (stat.S_IFLNK | 0o777) << 16
     with pytest.raises(ValueError, match="不安全"):
         parse_upload(packed([(link, b"../../outside")]), "invalid.zip", workbench=True)
+
+
+def test_snapshot_delta_keeps_edits_new_blocks_and_original_packets():
+    from tracelens.trajectories.gdeclaw_preview import call_preview
+
+    call = {"type": "tool_call", "id": "run", "name": "query", "input": {"created_at": "business-time"},
+            "created_at": "recorder-time", "state": "pending"}
+    output = {"type": "tool_result", "id": "run", "output": [
+        {"type": "text", "id": "block-id", "text": "earlier payload", "created_at": "recorder-time"}]}
+    blocks = [{**call, "state": "complete"}, output]
+    tail = {"type": "text", "text": "Final decision"}
+
+    def observed(seq, content, **kwargs):
+        return event("message.observed", seq, {"message": {"role": "assistant", "content": content}}, **kwargs)
+
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "snapshots"},
+        event("trace.started", 1, {"goal": "test"}),
+        event("model.call.completed", 2, {"response": {"content": [call], "finished_reason": "completed"}}),
+        event("tool.error", 3, {"response": output, "state": "error", "runtime_state": "success"}),
+        observed(4, blocks),
+        observed(5, [*blocks, tail]),
+        event("trace.completed", 6, {"messages": [{"message_event_id": "event-5"}]}),
+        observed(7, [tail], trace="other"),
+        observed(8, [tail], trace="other"),
+        observed(9, [{"type": "text", "text": "Changed decision"}], trace="other"),
+        event("context.compaction.completed", 10, {"changed": True}, trace="other"),
+        observed(11, [{"type": "text", "text": "Changed decision"}], trace="other"),
+    ]
+    trace, = parse_upload(packed([("events.jsonl", b"\n".join(map(encode, rows)))]), "events.zip", workbench=True)
+    projected, snapshot = project_failure_trace(trace)
+    text = [m.content for m in projected.messages]
+    assert len(text) == len(rows)
+    assert "business-time" in text[2] and "recorder-time" not in "".join(text)
+    assert "runtime_state\nsuccess" in text[3] and "recorded error" in text[3]
+    assert "tool_call #2 complete" in text[4] and "tool_result #3" in text[4]
+    assert "earlier payload" not in "".join(text[4:])
+    assert "Final decision" in text[5] and "after #4" in text[5]
+    assert "Final decision" in text[7] and "Final decision" not in text[8]
+    assert all("Changed decision" in text[i] for i in (9, 11))
+    assert locate_quote("Final decision", projected, preferred=5, exact_step=True)["field_path"] == "/data/message"
+    assert len(snapshot["messages"]) == len(rows)
+    assert archived_event_packet(trace.model_dump(), 5)["event"]["data"]["message"]["content"] == [*blocks, tail]
+    preview = call_preview(trace.model_dump(), "gdeclaw-2")
+    assert preview["sections"][-1] == {"step": 5, "label": "末次回复", "text": "Final decision", "truncated": False}
+
+
+def test_archive_preview_is_scoped_and_bounded(tmp_path, archive):
+    raw, _, _ = archive
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    trace_id, = client.post("/api/import", files={"files": ("data.zip", raw, "application/zip")}).json()["trace_ids"]
+    path = f"/api/traces/{trace_id}/gdeclaw/calls"
+    assert client.get(f"{path}/unknown/preview").status_code == 404
+    preview = client.get(f"{path}/gdeclaw-2/preview").json()
+    assert preview["sections"][-1]["text"] == "订单 42 已送达"
+    assert preview["sections"][-1]["step"] == 5
+    response = client.get(f"{path}/gdeclaw-4/preview")
+    assert "订单已送达" in response.text
+    assert "never-to-model" not in response.text and "unlinked-history" not in response.text
+
+
+def test_gdeclaw_sampling_preserves_recovery_and_spans_the_session():
+    from tracelens.diagnosis.engines.trace.evidence import gdeclaw_tool_selection
+
+    tools = [{"span_id": str(i), "title": "lookup", "has_input": True, "has_output": True,
+              "start_offset_us": i, "end_offset_us": i + 1, "status_code": "error" if i == 75 else "ok",
+              "finish_reason": None, "output": None} for i in range(100)]
+    chosen = gdeclaw_tool_selection(tools, {c["span_id"]: "root" for c in tools}, 32)
+    assert len(chosen) == 32 and {"0", "75", "76", "99"} <= chosen.keys()
+    assert any(40 <= int(i) <= 60 for i in chosen)
