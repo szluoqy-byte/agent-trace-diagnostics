@@ -132,7 +132,8 @@
 .library-time-filter{flex-wrap:wrap}
 .library-time-filter>label{font-size:13px}
 .library-time-filter>button{overflow-wrap:anywhere}
-.library-table.ws-trace-table{min-width:690px}
+.library-table.ws-trace-table{min-width:810px}
+.library-table th{white-space:nowrap}
 .library-table .library-source{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-status-filters{flex:none;flex-wrap:wrap;margin-bottom:5px}
 .library-status-filters button[aria-pressed=true]{background:#eef1ff;color:var(--accent)}

@@ -11,7 +11,7 @@ import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
-import {Badge, formatLabel, useResource, useWorkspace} from '../../workspace'
+import {Badge, formatLabel, reviewStatus, useResource, useWorkspace} from '../../workspace'
 
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
@@ -176,7 +176,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="库内轨迹表格" tabIndex={0}><table className="ws-trace-table library-table">
         <thead><tr><th scope="col" aria-label="选择"/>
           <th scope="col">轨迹 / 来源</th><th scope="col">Agent</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
-          <th scope="col">最近关键步骤</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
+          <th scope="col">最近关键步骤</th><th scope="col">人工复核结果</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
         <tbody>{rows.map(row => {
           const known = row.outcome !== 'unknown'
           return <tr key={row.id}>
@@ -193,6 +193,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
                 onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small> : null}</td>
             <td><Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge></td>
             <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
+            <td>{row.review_decision ? <Badge value={row.review_decision}>{reviewStatus[row.review_decision]}</Badge> : '—'}</td>
             <td>{row.task_count} 个</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>
             <td><DeleteRecord id={row.id} name={row.title} kind="trace" compact
               blocked={traceDeletionBlock(row.task_count, ['queued', 'running'].includes(row.diagnosis))}

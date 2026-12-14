@@ -100,9 +100,15 @@ def test_bulk_review_updates_across_pages_and_reset_preserves_history(tmp_path):
             report['engine_runs'] = {'trajdebug': {'status': 'completed'}, 'chief': {'status': 'completed',
                                      'report': {'attribution': dict(report['attribution'])}}}
         store.update(row['job_id'], status='completed', result=report)
+    def library_result():
+        row, = client.get('/api/trace-library', params={'search':'CASE-001'}).json()['items']
+        return row['review_decision'], row['critical_step']
+
+    assert library_result() == (None, 4)
     first_job = jobs[0]['job_id']
     manual = {'decision': 'modified', 'critical_step': 7, 'summary': '已人工修改', 'category': '', 'notes': ''}
     assert client.post(f'/api/jobs/{first_job}/reviews', json=manual).status_code == 200
+    assert library_result() == ('modified', 7)
     action = {'decision': 'confirmed', 'trace_ids': [ids[0], ids[-1]]}
     assert client.post(scope+'/reviews', json=action).status_code == 422
     assert store.reviews(first_job)[0]['data'] == manual
@@ -115,6 +121,7 @@ def test_bulk_review_updates_across_pages_and_reset_preserves_history(tmp_path):
     ]
     page = client.get(scope+'/traces', params={'review': 'confirmed', 'page': 2}).json()
     assert page['total'] == 11 and page['counts']['reviewed'] == 11 and page['items'][0]['id'] == ids[10]
+    assert library_result() == ('confirmed', 4)
     confirmed = store.reviews(first_job)[0]['data']
     assert confirmed['decision'] == 'confirmed' and confirmed['critical_step'] == 4 and confirmed['notes'] == '同批复核'
     assert client.post(scope+'/reviews', json=action).json()['updated'] == 0
@@ -122,8 +129,10 @@ def test_bulk_review_updates_across_pages_and_reset_preserves_history(tmp_path):
     rejected = client.post(scope+'/reviews', json={'decision': 'rejected', 'trace_ids': select[:11]}).json()
     assert rejected['updated'] == 11 and client.get(scope+'/traces?review=rejected').json()['total'] == 11
     assert store.reviews(first_job)[0]['data']['critical_step'] is None
+    assert library_result() == ('rejected', None)
     reset = client.post(scope+'/reviews', json={'decision': 'reset', 'trace_ids': select[:11]}).json()
     assert reset['updated'] == 11
+    assert library_result() == (None, 4)
     assert client.get(scope+'/traces?review=waived').json()['total'] == 1
     assert client.get(scope+'/traces?review=pending').json()['total'] == 10
     assert store.reviews(first_job) == []

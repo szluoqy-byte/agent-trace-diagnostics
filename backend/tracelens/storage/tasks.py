@@ -226,14 +226,16 @@ class TaskStore:
             saved_outdated = row.pop('saved_outdated')
             report = json.loads(row.pop('result') or 'null')
             review = json.loads(row.pop('review') or 'null')
-            step = None
+            step = decision = None
             if report and not saved_outdated and report.get('schema_version') == 2 and row['outcome'] == 'failed':
                 if review:
-                    step = review.get('critical_step') if review.get('decision') != 'rejected' else None
+                    decision = review.get('decision')
+                    step = review.get('critical_step') if decision != 'rejected' else None
                 elif report.get('attribution'):
                     conclusion, _ = review_target(report, step_count=row['steps'], outcome=row['outcome'])
                     step = conclusion.get('critical_step')
-            items.append({**row, 'has_result':report is not None and not saved_outdated, 'critical_step':step})
+            items.append({**row, 'has_result': report is not None and not saved_outdated,
+                          'critical_step': step, 'review_decision': decision})
         return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'pages': pages}
 
     def trace_library_diagnosis(self, trace_id, job_id=None):
