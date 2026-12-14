@@ -7,9 +7,8 @@ export default function DeepAgentDetails({call,onCall}:{call:CallSummary;onCall:
     {f.error ? <section className="deepagent-error">
       <h4>{f.error_type || '错误信息'}</h4><p>{f.error}</p>
     </section> : null}
-    {f.http_status || f.message_count!=null || f.decision ? <div className="deepagent-facts">
+    {f.http_status || f.decision ? <div className="deepagent-facts">
       {f.http_status ? <span>HTTP {f.http_status}</span> : null}
-      {f.message_count!=null ? <span>请求上下文 {f.message_count} 条消息</span> : null}
       {f.decision ? <span>检查结果 <strong>{f.decision}</strong></span> : null}
     </div> : null}
     {f.requested_tools?.length ? <section><h4>请求调用工具</h4><p>{f.requested_tools.join('、')}</p></section> : null}

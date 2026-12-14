@@ -149,7 +149,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
         <p className="trace-record-origin">{gdeclaw ? `原始记录 #${record.source_step.replace('gdeclaw:', '')}`
           : focused.detail ? focused.detail : record.source_refs?.length ? 'OTel GenAI' : record.source_step ? `原始记录 #${record.source_step}` : null}</p>
         {evidence?.quote && !record.content.includes(evidence.quote) ? <blockquote className="trace-record-evidence">{evidence.quote}</blockquote> : null}
-        {showPreview && !evidence?.quote ? <GDEClawPreview key={spanId} traceId={gdeclawArchiveId!} spanId={spanId!} onlyStep={record.step}/> : null}
+        {showPreview && !evidence?.quote ? <GDEClawPreview key={spanId} traceId={gdeclawArchiveId!} spanId={spanId!} onlyStep={record.step} hasRequest={sources?.get(record.step)?.event_type==='model.call.started'}/> : null}
         <h4>{gdeclawArchiveId ? record.content.trimStart().startsWith('{') ? '事件索引' : '诊断输入' : '步骤内容'}</h4><pre>{renderContent(record)}</pre>
         {record.content.length>900 ? <button type="button" className="text-button expand-button"
           aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ChevronDown size={13} aria-hidden="true"/>

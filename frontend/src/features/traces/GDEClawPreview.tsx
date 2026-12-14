@@ -1,3 +1,4 @@
+import RequestContext from './RequestContext'
 import {useState} from 'react'
 import {ArrowRight} from 'lucide-react'
 import {useResource} from '../../workspace'
@@ -27,8 +28,8 @@ function ReplyText({text}:{text:string}) {
   })}</>
 }
 
-export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,onStep}:{
-  traceId:string; spanId:string; replyOnly?:boolean; onlyStep?:number; onStep?:(step:number)=>void
+export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,onStep,hasRequest}:{
+  traceId:string; spanId:string; replyOnly?:boolean; onlyStep?:number; hasRequest?:boolean; onStep?:(step:number)=>void
 }) {
   const [version,setVersion] = useState(0)
   const [expanded,setExpanded] = useState(false)
@@ -39,9 +40,14 @@ export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,
     onClick={()=>setVersion(v=>v+1)}>重试</button></p>
   if (!data) return null
   const sections = data.sections.filter(item=>(onlyStep==null || item.step===onlyStep) && (!replyOnly || ['末次回复','执行输出'].includes(item.label)))
-  if (!sections.length && (replyOnly || onlyStep!=null)) return null
+  const context = sections.find(item=>item.label==='请求上下文')
+  const showContext = !replyOnly && (context || hasRequest)
+  if (!sections.length && !showContext && (replyOnly || onlyStep!=null)) return null
   return <div className={replyOnly ? 'trace-reply-preview' : 'trace-call-preview'}>
-    {sections.map(({label,text,step,truncated},index)=>{
+    {showContext ? <RequestContext key={spanId} traceId={traceId} spanId={spanId} count={context?.text} available={hasRequest}
+      action={context && onStep ? <button type="button" className="text-button" onClick={()=>onStep(context.step)}>
+        查看步骤 #{context.step}<ArrowRight size={14}/></button> : null}/> : null}
+    {sections.filter(item=>item!==context).map(({label,text,step,truncated},index)=>{
       const folded = replyOnly && text.length>420 && !expanded
       const boundary = text.lastIndexOf('\n',420)
       const excerpt = folded ? text.slice(0,boundary>220 ? boundary : 420)+'\n\n…' : text
@@ -55,6 +61,6 @@ export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,
           onClick={()=>setExpanded(!expanded)}>{expanded ? '收起' : '展开回复'}</button> : null}
       </section>
     })}
-    {!replyOnly && (data.partial || !sections.length) ? <p className="muted">{data.partial ? '部分正文无法展开。' : '此记录没有可预览的正文。'}可在下方查看完整报文。</p> : null}
+    {!replyOnly && (data.partial || (!sections.length && !showContext)) ? <p className="muted">{data.partial ? '部分正文无法展开。' : '此记录没有可预览的正文。'}可在下方查看完整报文。</p> : null}
   </div>
 }

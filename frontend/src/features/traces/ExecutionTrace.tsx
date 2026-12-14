@@ -1,3 +1,4 @@
+import RequestContext from './RequestContext'
 import {useEffect, useId, useMemo, useRef, useState} from 'react'
 import type {Evidence, QualityEvidence, Trace} from '../../types'
 import {playgroundLink} from '../playground/replayRequest'
@@ -90,7 +91,9 @@ function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdecl
         {call.finish_reason ? <span>结束原因 <code>{call.finish_reason}</code></span> : null}
       </div>
       {indexed && ['LLM','TOOL','AGENT','APPROVAL','message.observed'].includes(String(call.kind))
-        ? <GDEClawPreview traceId={traceId} spanId={call.span_id} onStep={onStep}/> : null}
+        ? <GDEClawPreview traceId={traceId} spanId={call.span_id} onStep={onStep} hasRequest={hasModelInput}/> : null}
+      {!indexed && (hasModelInput || facts?.message_count!=null) ? <RequestContext traceId={traceId} spanId={call.span_id}
+        available={!!hasModelInput} count={facts?.message_count!=null ? facts.message_count+' 条消息' : undefined}/> : null}
       {call.facts ? <DeepAgentDetails call={call} onCall={onCall}/> : !indexed ? io : null}
       {steps.length && gdeclaw ? <h4>调用过程</h4> : null}
       {steps.length || hasModelInput ? <div className={gdeclaw ? 'trace-event-links' : 'execution-step-links'}>
