@@ -1,10 +1,11 @@
+import {executionMainline} from './executionMainline'
 import {ArrowRight, Bot, CircleAlert, ListTree, Wrench} from 'lucide-react'
 import type {Evidence} from '../../types'
 import {durationLabel} from './CallTimeline'
-import {recordCategory,callIssue,callTitle,primaryCall,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
+import {recordCategory,callIssue,callTitle,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
 
-export default function ExecutionSummaryPanel({data,onJump,onFilter,indexed=false,standalone=false}: {
-  data:ExecutionSummary; indexed?:boolean; standalone?:boolean; onJump:(e:Evidence)=>void; onFilter:(filter:CallFilter)=>void
+export default function ExecutionSummaryPanel({data,onJump,onFilter,standalone=false}: {
+  data:ExecutionSummary; standalone?:boolean; onJump:(e:Evidence)=>void; onFilter:(filter:CallFilter)=>void
 }) {
   const calls = data.calls.map((call,index)=>({...call,number:index+1,issue:callIssue(call)}))
   const issues = calls.filter(call=>call.issue)
@@ -20,8 +21,9 @@ export default function ExecutionSummaryPanel({data,onJump,onFilter,indexed=fals
     seen.add(key)
     if (highlights.length===3) break
   }
+  const mainline = executionMainline(calls,data.message_sources)
   const items = [
-    indexed || deep ? {id:'primary' as const,label:'主要调用',icon:ListTree,count:calls.filter(primaryCall).length} : {id:'all' as const,label:'全部调用',icon:ListTree,count:calls.length},
+    mainline.length ? {id:'primary' as const,label:'执行主线',icon:ListTree,count:mainline.length} : {id:'all' as const,label:'全部调用',icon:ListTree,count:calls.length},
     {id:'model',label:'模型调用',icon:Bot,count:calls.filter(call=>recordCategory(call)==='model').length},
     {id:'tool',label:deep ? '工具证据' : '工具调用',icon:Wrench,count:calls.reduce((n,c)=>
       n+(recordCategory(c)==='tool' ? 1 : c.facts?.tools?.length ?? 0),0)},
@@ -29,7 +31,7 @@ export default function ExecutionSummaryPanel({data,onJump,onFilter,indexed=fals
   ] as const
   return <section className="trace-execution-summary" aria-label="执行概况">
     <div className="trace-preview-heading">{standalone ? <h2>执行概况</h2> : <h3>执行概况</h3>}
-      {indexed || deep ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>全部 {calls.length} 条记录<ArrowRight size={15}/></button> : null}
+      {mainline.length ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>全部 {calls.length} 条记录<ArrowRight size={15}/></button> : null}
     </div>
     <div className="trace-call-counts">
       {items.map(({id,label,icon:Icon,count})=><button key={id} type="button" disabled={!count}

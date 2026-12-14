@@ -181,7 +181,7 @@ it('paginates indexed archive actions without changing call numbers and opens th
     gdeclaw:{session_id:'session',record_count:121,warnings:[],archive:{
       event_path:'events.jsonl',file_count:1,blob_count:0,referenced_files:0,resolved_refs:0,unresolved_refs:0,template_refs:0,indexed:true}}}
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
-  expect((await screen.findByRole('button',{name:'主要调用'})).getAttribute('aria-pressed')).toBe('true')
+  expect((await screen.findByRole('button',{name:'执行主线'})).getAttribute('aria-pressed')).toBe('true')
   expect(screen.queryByText('maintenance')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'末页'}))
   expect(screen.getByText('3 / 3')).toBeTruthy()
@@ -226,4 +226,31 @@ it('navigates DeepAgent tool observations to their origin and distinguishes poli
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:'429'}})
   expect(screen.getByText('1 条记录')).toBeTruthy()
   expect(screen.getByRole('heading',{name:/调用 #4/})).toBeTruthy()
+})
+
+it('keeps the task start, follow-up and linked final reply separate on one Agent lifecycle',async()=>{
+  const calls = ['AGENT','message.observed','LLM','message.observed'].map((kind,i)=>({
+    ...source.calls[0], kind, span_id:'s'+i, title:i===0?'root':kind, milestone:i===1?'user':null,
+  }))
+  const events=['trace.started','message.observed','model.call.started','message.observed','trace.completed']
+  const message_sources=events.map((event_type,step)=>({event_type,step,span_id:'s'+(step===4?0:step),primary:true}))
+  vi.mocked(api).mockImplementation(path=>Promise.resolve(path.endsWith('/execution') ? {calls,message_sources} : {
+    sections:[{step:0,label:'任务输入',text:'First request'},{step:3,label:'末次回复',text:'Last reply'}],partial:false}))
+  const data:Trace['data']={...trace.data,deepagent:undefined,input_format:'gdeclaw',
+    messages:events.map((name,step)=>({...trace.data.messages[0],step,name,source_step:'gdeclaw:'+(step+1)})),
+    gdeclaw:{session_id:'session',record_count:5,warnings:[],archive:{
+      event_path:'events.jsonl',file_count:1,blob_count:0,referenced_files:0,resolved_refs:0,unresolved_refs:0,template_refs:0,indexed:true}}}
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
+  expect(await screen.findByText('First request')).toBeTruthy()
+  expect(screen.queryByText('Last reply')).toBeNull()
+  expect(screen.getByText('用户输入')).toBeTruthy()
+  fireEvent.click(screen.getByText('执行结果 · root'))
+  expect(await screen.findByText('Last reply')).toBeTruthy()
+  expect(screen.queryByText('First request')).toBeNull()
+  expect(screen.getByRole('button',{name:'查看步骤 #3'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:/^结束执行 诊断步骤 #4/}))
+  fireEvent.click(await screen.findByRole('button',{name:'查看来源调用'}))
+  expect(await screen.findByRole('heading',{name:'调用 #1 · 执行结果 · root'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab',{name:'调用时序'}))
+  expect(screen.getAllByRole('button',{name:/^#1 root/})).toHaveLength(1)
 })

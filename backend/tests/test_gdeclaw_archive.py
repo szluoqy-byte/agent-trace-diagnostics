@@ -1077,3 +1077,28 @@ def test_gdeclaw_nested_model_output_keeps_finish_and_refusal_and_drops_exact_al
     text = projected.messages[1].content
     assert text.count("declined") == 1 and "length" in text and "different" in text
     assert "total_tokens" not in text
+
+
+def test_execution_mainline_uses_indexed_user_and_context_changes():
+    from tracelens.trajectories.execution_view import workbench_execution
+
+    rows = [
+        {"type": "session.header", "seq": 0, "root_session_id": "sample", "root_agent_id": "helper"},
+        event("trace.started", 1, {"input": [{"role": "user", "content": "First request"}]}),
+        event("message.observed", 2, {"message": {"role": "user", "content": "Also verify"}}),
+        event("message.observed", 3, {"message": {"role": "assistant", "content": "Ready"}}),
+        event("context.compaction.skipped", 4, {"compaction_id": "a", "changed": False}),
+        event("context.compaction.completed", 5, {"compaction_id": "b", "changed": True}),
+        event("context.input_changed", 6, {"reason": "unknown", "before_count": 3, "after_count": 3}),
+        event("context.input_changed", 7, {"before_count": 3, "after_count": 2}),
+        event("trace.completed", 8, {"output": "Done"}),
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, rows)))])
+    trace, = parse_upload(raw, "sample.zip", workbench=True)
+    data = trace.model_dump()
+    for summary in (True, False):
+        view = workbench_execution(data, summary=summary)
+        markers = {c["span_id"]: c["milestone"] for c in view["calls"]}
+        assert {s["step"]: markers[s["span_id"]] for s in view["message_sources"]
+                if markers[s["span_id"]]} == {2: "user", 5: "compaction", 7: "context"}
+    assert data == trace.model_dump()

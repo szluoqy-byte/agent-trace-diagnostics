@@ -28,8 +28,8 @@ function ReplyText({text}:{text:string}) {
   })}</>
 }
 
-export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,onStep,hasRequest}:{
-  traceId:string; spanId:string; replyOnly?:boolean; onlyStep?:number; hasRequest?:boolean; onStep?:(step:number)=>void
+export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,onStep,hasRequest,completion}:{
+  traceId:string; spanId:string; replyOnly?:boolean; onlyStep?:number; hasRequest?:boolean; completion?:boolean; onStep?:(step:number)=>void
 }) {
   const [version,setVersion] = useState(0)
   const [expanded,setExpanded] = useState(false)
@@ -39,7 +39,7 @@ export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,
   if (error) return <p role="alert">读取摘要失败。 <button type="button" className="text-button"
     onClick={()=>setVersion(v=>v+1)}>重试</button></p>
   if (!data) return null
-  const sections = data.sections.filter(item=>(onlyStep==null || item.step===onlyStep) && (!replyOnly || ['末次回复','执行输出'].includes(item.label)))
+  const sections = data.sections.filter(item=>(!completion || item.label!=='任务输入') && (onlyStep==null || item.step===onlyStep) && (!replyOnly || ['末次回复','执行输出'].includes(item.label)))
   const context = sections.find(item=>item.label==='请求上下文')
   const showContext = !replyOnly && (context || hasRequest)
   if (!sections.length && !showContext && (replyOnly || onlyStep!=null)) return null
@@ -61,6 +61,6 @@ export default function GDEClawPreview({traceId,spanId,replyOnly=false,onlyStep,
           onClick={()=>setExpanded(!expanded)}>{expanded ? '收起' : '展开回复'}</button> : null}
       </section>
     })}
-    {!replyOnly && (data.partial || (!sections.length && !showContext)) ? <p className="muted">{data.partial ? '部分正文无法展开。' : '此记录没有可预览的正文。'}可在下方查看完整报文。</p> : null}
+    {!replyOnly && (data.partial || (!sections.length && !showContext)) ? <p className="muted">{data.partial ? '部分正文无法展开。' : completion ? '结束事件未提供可核对的交付正文。' : '此记录没有可预览的正文。'}可在下方查看完整报文。</p> : null}
   </div>
 }

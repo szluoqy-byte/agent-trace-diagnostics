@@ -37,7 +37,7 @@ interface Props {
   sources?:ReadonlyMap<number,StepSource>
   callCategories?: ReadonlyMap<string, Exclude<TraceCategory,'all'>>
   deliveryStep?:number|null
-  onOpenCall?: (spanId: string) => void
+  onOpenCall?: (spanId: string, step:number) => void
 }
 export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId,
   performanceTraceId, performanceSteps, deepCalls, sourceCalls, sources, callCategories, deliveryStep, onOpenCall}: Props) {
@@ -156,7 +156,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
           {expanded ? '收起内容' : '展开完整内容'}</button> : null}
         {evidence?.field_path ? <p className="muted">来源字段 <code>{evidence.field_path}</code></p> : null}
         {sourceCalls?.has(record.step) && onOpenCall ? <button type="button" className="text-button trace-record-source"
-          onClick={()=>onOpenCall(sourceCalls.get(record.step)!)}>查看来源调用 <ArrowRight size={15} aria-hidden="true"/></button> : null}
+          onClick={()=>onOpenCall(sourceCalls.get(record.step)!,record.step)}>查看来源调用 <ArrowRight size={15} aria-hidden="true"/></button> : null}
         {performanceTraceId && performanceSteps?.has(record.step) ? <GDEClawPerformance key={`performance-${record.step}`} traceId={performanceTraceId} step={record.step}/> : null}
         {gdeclawArchiveId ? <GDEClawPacket key={`packet-${record.step}`} traceId={gdeclawArchiveId} steps={[record.step]}/> : null}
         {record.source_refs?.length ? <MessageSources key={`sources-${record.step}`} message={record} spans={spans}/> : null}

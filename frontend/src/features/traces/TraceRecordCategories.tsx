@@ -1,5 +1,5 @@
 export const categories = [
-  ['primary','主要调用'], ['all','全部'], ['message','消息'], ['model','模型调用'], ['tool','工具调用'], ['issue','异常调用'],
+  ['primary','执行主线'], ['all','全部'], ['message','消息'], ['model','模型调用'], ['tool','工具调用'], ['issue','异常调用'],
   ['checks','检查与审批'], ['agent','Agent 与步骤'], ['delivery','最终交付'], ['other','其他事件'],
 ] as const
 export type TraceCategory = (typeof categories)[number][0]
@@ -11,6 +11,9 @@ export interface DeepAgentFacts {
   tools?:{name:string;arguments?:string;result?:string;request_span?:string}[]
 }
 export interface CallSummary {
+  parent_id?:string|null
+  milestone?:'user'|'compaction'|'context'|null
+  has_agent_output?:boolean
   facts?:DeepAgentFacts
   span_id: string
   title: string
@@ -29,12 +32,6 @@ export interface StepSource {
 export interface ExecutionSummary {
   calls:CallSummary[]
   message_sources:StepSource[]
-}
-
-export function primaryCall(call:CallSummary) {
-  if (call.facts) return ['AGENT','STEP','FLOW','CONTROL'].includes(String(call.kind)) ||
-    call.facts.model_request || callCategory(call.kind)==='tool' || !!call.recorded_issue
-  return ['model','tool'].includes(callCategory(call.kind)) || call.kind==='APPROVAL' || !!call.recorded_issue
 }
 
 export function callCategory(kind:string|number):Exclude<TraceCategory,'primary'|'all'|'issue'|'delivery'> {

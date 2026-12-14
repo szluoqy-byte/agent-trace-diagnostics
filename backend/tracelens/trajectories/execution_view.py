@@ -191,8 +191,18 @@ def workbench_execution(data, *, summary):
         call.pop("deepagent_error", None)
     if gdeclaw:
         _event_labels(data, view["message_sources"])
+        for call in view["calls"]:
+            call["milestone"] = _gdeclaw_milestone(gdeclaw["records"], call)
+    if data.get("otel"):
+        for call in view["calls"]:
+            call["has_agent_output"] = (not call["parent_id"] and call["kind"] in {"invoke_agent", "invoke_workflow"}
+                                        and bool(decoded(call["output"])))
     if summary:
         fields = ("span_id", "title", "kind", "duration_us", "recorded_issue")
+        if gdeclaw:
+            fields += ("milestone", "parent_id")
+        if data.get("otel"):
+            fields += ("parent_id", "has_agent_output")
         if data.get("deepagent"):
             fields += ("facts", "finish_reason", "parent_id")
             for call in view["calls"]:
@@ -219,3 +229,22 @@ def _event_labels(data, mappings):
             link["exit_code"] = execution["exit_code"]
         if event["type"].startswith("approval.") and isinstance(info.get("decision"), str):
             link["decision"] = info["decision"][:80]
+
+
+def _gdeclaw_milestone(records, call):
+    """Use only persisted index facts, never load bodies or infer delivery from success."""
+    for number in call["records"]:
+        event = records[number - 1]
+        kind = event["type"]
+        info = obj(event.get("data"))
+        if kind == "message.observed" and obj(info.get("message")).get("role") == "user":
+            return "user"
+        if kind == "context.compaction.completed" and info.get("changed") is not False:
+            return "compaction"
+        if kind == "context.input_changed":
+            before, after = info.get("before_count"), info.get("after_count")
+            reason = info.get("reason")
+            if (info.get("changed") is True or (before is not None and after is not None and before != after)
+                    or reason and reason != "unknown"):
+                return "context"
+    return None

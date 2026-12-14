@@ -158,7 +158,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </section> : null}
         {loading ? <p role="status" className="muted">正在读取执行概况…</p> : null}
         {error && onFilter ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>概况读取失败，查看执行记录</button> : null}
-        {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} indexed={indexed} data={data} onJump={onJump} onFilter={onFilter}/> : null}
+        {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} data={data} onJump={onJump} onFilter={onFilter}/> : null}
         {roots.filter(root=>root.facts?.entry).map(root=><section className="trace-reply-preview" key={root.span_id}>
           <div className="trace-preview-heading">
             <h3>Agent 输出{root.facts?.truncated ? '（节选）' : ''}</h3>
