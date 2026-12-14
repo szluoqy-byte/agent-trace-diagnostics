@@ -89,8 +89,8 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
       <span className="synthesis-step-label">{stepLabel} <strong>#{finalStep}</strong></span>
       <span className="synthesis-step-action">定位轨迹 <ArrowUpRight size={18} aria-hidden="true"/></span>
     </button> : <div className="synthesis-step-empty"><strong>{stepLabel}</strong> · 暂无有效候选步骤</div>)}
-    <div className="diagnosis-summary-text">
-    {synthesis?.summary ? <div className="conclusion"><strong>{synthesis.summary}</strong></div> : null}
+    <div className="diagnosis-summary-text" role="region" aria-label="综合结论正文" tabIndex={0}>
+    {synthesis?.summary ? <p className="synthesis-text">{synthesis.summary}</p> : null}
     {synthesis?.status !== 'completed' ? <p className="muted">{synthesis ? synthesisStatusLabels[synthesis.status]
       : comparison ? '可查看各引擎原始结论。' : '等待引擎诊断结果…'}
       {synthesisError ? ` ${synthesisError}。` : null}

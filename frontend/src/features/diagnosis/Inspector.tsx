@@ -106,7 +106,7 @@ export default function Inspector({job, report: combined, onJump, onReview, onRe
   const detailsTabs = <Tabs id="inspection" label="引擎诊断内容" className="inspector-tabs"
     items={items} active={activeTab} onChange={setTab}/>
   const reviewButton = completed && !job?.read_only && (overview ? combined?.attribution : ai && !legacy && (!dual || engine === primary && !hasSynthesis))
-    ? <div className="inspector-footer"><button className={reviewWaived ? 'secondary' : 'primary full'} onClick={onReview}><UserRoundCheck size={17}/>
+    ? <div className="inspector-review"><button className={reviewWaived ? 'secondary small' : 'primary small'} onClick={onReview}><UserRoundCheck size={17}/>
       {reviewWaived ? '仍要人工复核' : job?.reviews?.length ? '再次复核' : '人工复核'}</button></div> : null
   const chiefEvidence = activeTab === 'chief-evidence' || activeTab === 'chief-graph'
   const detailHeader = !canInspect || run?.status === 'failed' ? null : activeTab === 'conclusion' ? <>
@@ -152,13 +152,17 @@ export default function Inspector({job, report: combined, onJump, onReview, onRe
       {showAttribution && standardDiagnosis ? <><h3 className="subheading">复核提示</h3><p className="muted">先核对影响最终结果实例的起点与修复证据，再确认或修改诊断结论。</p>
       {ai.fix_suggestions.length ? <ol className="suggestions">{ai.fix_suggestions.map((s,i) => <li key={i}>{s}</li>)}</ol> : null}</> : null}
     </>}
-    </div>{reviewButton}</div></>
+    </div></div></>
+  const engineTabs = activeEngines.length ? <Tabs id="inspection-engine" label="诊断结果" className="inspector-tabs"
+    items={[{id:'overview',label:'结论总览'}, ...activeEngines.map(id => ({id,label:engineLabel(id)}))]}
+    active={engine} onChange={selectEngine}/> : null
   return <section className="panel inspector">
     <div className="inspector-toolbar inspector-primary-tabs">
       {savedFeedback ? <Tabs id="inspection-view" label="轨迹分析视图" className="inspector-tabs"
         items={[{id:'analysis',label:'综合分析'}, {id:'feedback',label:'历史改进建议'}]} active={activeView} onChange={setView}/>
-        : <h2 className="inspector-heading">综合分析</h2>}
+        : <><h2 className="inspector-heading">综合分析</h2>{engineTabs}</>}
       {regenerateButton}
+      {activeView === 'analysis' && reviewButton}
     </div>
     <div className="inspector-view-panel" role={savedFeedback ? 'tabpanel' : undefined}
       id={savedFeedback ? `inspection-view-panel-${activeView}` : undefined}
@@ -166,19 +170,14 @@ export default function Inspector({job, report: combined, onJump, onReview, onRe
       {activeView === 'feedback' && savedFeedback && job
         ? <FeedbackPanel key={job.feedback?.id} jobId={job.id} data={savedFeedback} review={job.reviews?.[0]} onJump={onJump}/>
         : <>
-        {activeEngines.length ? <div className="inspector-toolbar inspector-engine-tabs">
-          <Tabs id="inspection-engine" label="诊断结果" className="inspector-tabs"
-            items={[{id:'overview',label:'结论总览'}, ...activeEngines.map(id => ({id,label:engineLabel(id)}))]}
-            active={engine} onChange={selectEngine}/>
-        </div> : null}
+        {savedFeedback && engineTabs ? <div className="inspector-toolbar inspector-engine-tabs">{engineTabs}</div> : null}
         <div className="inspector-view-panel" role={activeEngines.length ? 'tabpanel' : undefined}
           id={activeEngines.length ? `inspection-engine-panel-${engine}` : undefined}
           aria-labelledby={activeEngines.length ? `inspection-engine-tab-${engine}` : undefined}>
-          {overview && combined ? <>
+          {overview && combined ? (
             <DiagnosisComparison report={combined} onJump={onJump} onEngine={selectEngine}
               reviewWaived={reviewWaived} outdated={job?.business_outdated} review={job?.reviews?.[0]?.data}/>
-            {reviewButton}
-          </> : details}
+          ) : details}
         </div>
       </>}
     </div>
