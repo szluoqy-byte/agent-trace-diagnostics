@@ -1,9 +1,9 @@
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
-import TaskImprovements from './TaskImprovements'
+import {openImprovement,improvementPath} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Copy,Download,Play,RotateCcw} from 'lucide-react'
+import {Copy,Download,Play,RotateCcw,Sparkles} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
 import DeleteRecord from '../../components/DeleteRecord'
@@ -33,7 +33,12 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
   const close=useCallback(()=>setModal(false),[])
   const run=task?.runs[0]
   const requestedTab=params.get('tab')||''
-  const tab=requestedTab==='config'||(requestedTab==='improvements'&&run)?requestedTab:'data'
+  const tab=requestedTab==='config'?'config':'data'
+  const {data:legacy} = useResource<{report:{id:string}|null}>(requestedTab==='improvements'&&run
+    ? '/tasks/'+id+'/runs/'+run.id+'/improvements' : null)
+  useEffect(()=>{
+    if(legacy?.report)go(improvementPath(legacy.report.id),true)
+  },[legacy,go])
   function openStart(){
     const runModel=run?.config.model_connection_id
     setModelId(task?.model_connection_id??(typeof runModel==='string'?runModel:''))
@@ -66,14 +71,16 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     blocked={active?'仍有诊断或改进建议在排队或运行，请处理完成后再删除。':undefined} onDeleted={()=>go('/tasks',true)}/></div></div>
   {run?<div className="ws-run-row">
     <span className="muted">{String(run.config.model||'历史配置')} · {diagnosisDepthLabel((run.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug')} · {run.config.concurrency?`轨迹并发上限 ${run.config.concurrency}`:'未记录并发上限'}</span>
-    <button className="secondary" disabled={busy||active} onClick={openStart} title={active?'请等待当前分析和建议生成结束':undefined}><RotateCcw size={14}/>重新分析</button>
+    <div><button type="button" className="secondary" disabled={busy}
+      onClick={()=>openImprovement({source_task_id:id,source_run_id:run.id})}><Sparkles size={15}/>为全部轨迹生成建议</button>
+    <button className="secondary" disabled={busy||active} onClick={openStart} title={active?'请等待当前分析和建议生成结束':undefined}><RotateCcw size={14}/>重新分析</button></div>
   </div>:null}
   <div className="ws-task-overview" data-expanded={showStats} onKeyDown={event=>{if(event.key==='Escape')setShowStats(false)}}>
     <button type="button" className="text-button" aria-controls="task-stats" aria-expanded={showStats}
       onClick={()=>setShowStats(!showStats)}>{showStats?'收起任务概览':'查看任务概览'}</button>
     <div id="task-stats"><TaskStats counts={run?.counts??task.counts}/></div>
   </div>
-  <Tabs id="task" label="任务内容" className="ws-tabs" items={[{id:'data',label:'轨迹列表'},...(run?[{id:'improvements',label:'任务改进建议'}]:[]),{id:'config',label:'数据与配置'}]} active={tab} onChange={switchTab}/>
+  <Tabs id="task" label="任务内容" className="ws-tabs" items={[{id:'data',label:'轨迹列表'},{id:'config',label:'数据与配置'}]} active={tab} onChange={switchTab}/>
   <div className={tab==='config'?'ws-content-scroll':'ws-fit-route'} role="tabpanel" key={tab}
     id={`task-panel-${tab}`} aria-labelledby={`task-tab-${tab}`}>
   {tab==='data'?<>
@@ -81,8 +88,7 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
       <button className="primary" disabled={busy} onClick={openStart}><Play size={15}/>启动分析</button>
     </div>:null}
     <TraceTable key={`${id}/${run?.id??'draft'}`} task={task} run={run} params={query}/>
-  </>:tab==='improvements'&&run?<TaskImprovements key={run.id} taskId={id} runId={run.id} params={params}
-      diagnosing={!!(task.counts.queued || task.counts.running)}/>:<TaskConfig task={task} run={run}/>}</div>
+  </>:<TaskConfig task={task} run={run}/>}</div>
   {modal?<Dialog title={run?'重新分析':'启动首次分析'} onClose={close} busy={busy}>
     <div className="modal-body">
       <p>使用当前任务的 {task.input_count} 条轨迹。{run?'本次沿用任务的业务结果和偏差说明，并更新当前任务的分析结果。':''}</p>
@@ -187,6 +193,8 @@ function TraceTable({task,run,params}:{task:AnalysisTask;run:AnalysisRun|undefin
     <strong aria-live="polite">已选 {selected.length} 条</strong>
     {selected.length?<div className="ws-actions">
       <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>
+      <button className="secondary small" disabled={selectionBusy} onClick={()=>openImprovement({
+        source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>为所选生成建议</button>
       <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>setReviewTargets(selected)}>批量复核</button>
       <a className="secondary small" href={exportSelected} download>导出所选</a>
     </div>:null}

@@ -1,0 +1,66 @@
+.imp-create {
+  display:grid; flex:1; min-height:0;
+  grid-template-columns:minmax(0, 1fr) clamp(340px, 29vw, 490px);
+  grid-template-rows:minmax(0,1fr);
+  gap:clamp(12px,1vw,24px);
+}
+.imp-create, .imp-detail { --imp-pad:clamp(16px,1.35vw,28px); font-size:clamp(14px,.8vw,16px); }
+.imp-create :is(h2,p) { margin:0; }
+.imp-create h2 { font-size:1.15em; }
+.imp-range,.imp-settings { max-height:100%; align-self:start; width:100%; display:flex; flex-direction:column; min-height:0; min-width:0; }
+.imp-range:has(.improvement-inventory) { height:100%; }
+.imp-range { gap:16px; padding:var(--imp-pad); }
+.imp-range header { display:flex; justify-content:space-between; align-items:center; }
+.imp-range header button { gap:6px; display:inline-flex; align-items:center; }
+.imp-metrics { display:grid; grid-template-columns:repeat(4,1fr); background:#f5f7fc; padding:16px 0; border-radius:8px; }
+.imp-metrics div { padding:0 var(--imp-pad); display:grid; gap:6px; color:#566782; }
+.imp-metrics div + div { border-left:1px solid var(--border); }
+.imp-metrics strong { font-size:1.65em; color:#223451; font-variant-numeric:tabular-nums; }
+.imp-metrics div:nth-child(2) strong { color:var(--accent); }
+.imp-switch { align-self:flex-start; }
+.imp-exclusions { display:flex; flex-wrap:wrap; gap:6px; max-height:15dvh; overflow:auto; }
+.imp-exclusions button:hover { color:var(--accent); background:#edf1ff; }
+.imp-exclusions button { border:0; padding:5px 9px; border-radius:5px; background:#f5f6f9; color:#536480; }
+.imp-range .ws-table-frame { min-height:96px; }
+.imp-range .ws-table-scroll { overflow:auto; }
+.imp-range .ws-table-frame,.imp-detail .ws-table-frame { box-shadow:none; }
+.imp-create .muted,.imp-range .improvement-warning { font-size:.93em; line-height:1.65; color:#5d6d86; }
+.imp-settings .ws-content-scroll { flex:auto; display:flex; flex-direction:column; gap:18px; padding:var(--imp-pad); }
+.imp-settings .ws-content-scroll > label { display:grid; gap:8px; color:#354661; font-size:1em; }
+.imp-settings :is(input:not([type=radio]),select,textarea) {
+  display:block; max-width:100%; min-width:0; width:100%; padding:9px 11px; font:inherit;
+  border:1px solid #d4dcec; border-radius:6px; background:#fff; line-height:1.45;
+}
+.imp-settings textarea { resize:vertical; min-height:70px; }
+.imp-settings fieldset { border:0; margin:0; padding:0; display:flex; gap:24px; }
+.imp-settings legend { padding:0; margin-bottom:10px; }
+.imp-settings fieldset label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; }
+.imp-settings input[type=radio] { accent-color:var(--accent); margin:0; width:16px; height:16px; }
+.imp-settings footer { display:grid; gap:10px; padding:16px var(--imp-pad); border-top:1px solid var(--border); }
+.imp-settings footer .primary { justify-content:center; }
+.imp-detail { margin-top:12px; }
+.imp-detail .improvement-results { min-height:0; }
+.imp-detail .improvement-agent { font-size:inherit; overflow-wrap:anywhere; }
+.imp-detail .improvement-item-heading h4 { font-size:1.08em; }
+.imp-detail .ws-config dd { white-space:pre-wrap; overflow-wrap:anywhere; }
+.improvement-inventory .ws-filters input { flex:1; min-width:150px; }
+.improvement-inventory .ws-table-scroll { min-height:0; }
+.improvement-inventory .ws-table-scroll table { table-layout:fixed; width:100%; min-width:550px; }
+.improvement-inventory .ws-table-scroll th:first-child { width:33%; }
+.improvement-inventory .ws-table-scroll th:last-child { width:29%; }
+.improvement-inventory .ws-table-scroll :is(td,th),.imp-agent-table .ws-table-scroll :is(td,th) {
+  font-size:.95em; white-space:normal; overflow-wrap:anywhere; padding-inline:12px; line-height:1.5;
+}
+.improvement-inventory td summary { cursor:pointer; color:var(--accent); margin-top:4px; }
+.improvement-inventory td details p { white-space:pre-wrap; line-height:1.65; margin-top:6px; }
+.improvement-inventory td small { display:block; color:#65738c; margin-top:4px; font-size:.9em; }
+.improvement-inventory .ws-table-scroll>p { padding:16px; }
+@media(max-height:850px) {
+  .imp-range,.imp-settings .ws-content-scroll { gap:12px; }
+  .imp-metrics { padding:10px 0; }
+  .imp-settings footer { padding-block:10px; }
+}
+@media(max-width:1380px) {
+  .imp-range .ws-page-numbers { display:none; }
+  .imp-range .ws-pagination { flex-wrap:wrap; }
+}

@@ -96,13 +96,14 @@ def attach_trace_routes(app, store, settings):
         diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed', 'outdated'] = 'all',
         business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
         input_format: Literal['all', 'messages', 'otel_genai', 'deepagent', 'gdeclaw'] = 'all',
+        review: Literal['all', 'human', 'confirmed', 'modified', 'rejected'] = 'all',
         created_from: AwareDatetime | None = None,
         created_before: AwareDatetime | None = None,
         selection: bool = False,
     ):
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(422, '入库时间范围无效。')
-        return store.trace_library(page, int(page_size), search.strip(), diagnosis, business, input_format,
+        return store.trace_library(page, int(page_size), search.strip(), diagnosis, business, input_format, review=review,
                                    created_from=created_from.astimezone(timezone.utc).isoformat() if created_from is not None else None,
                                    created_before=created_before.astimezone(timezone.utc).isoformat() if created_before is not None else None,
                                    selection=selection)

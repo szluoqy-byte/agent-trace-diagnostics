@@ -4,10 +4,11 @@ import {api, post} from '../api'
 import {useWorkspace} from '../workspace'
 import {Dialog} from './Dialog'
 
-type RecordKind = 'diagnosis' | 'failure_patterns' | 'trace'
+type RecordKind = 'diagnosis' | 'improvement' | 'failure_patterns' | 'trace'
 
 const descriptions: Record<RecordKind, string> = {
-  diagnosis: '该任务的分析记录、改进建议和复核结果会一并删除。任务使用的轨迹仍保留在轨迹库。',
+  diagnosis: '删除该任务的诊断和复核记录。原始轨迹与独立改进建议保留，建议中将无法跳转到这些诊断。',
+  improvement: '删除本次建议和保存的证据副本。原始轨迹、诊断和复核结果均保留。',
   failure_patterns: '该任务的分析结果和复核记录会一并删除。轨迹和来源诊断仍保留。',
   trace: '原始轨迹、独立诊断、改进建议和复核结果会一并删除。',
 }
@@ -113,7 +114,7 @@ export function DeleteRecords({records, kind, onDeleted, disabled}: {
           </li>)}</ul>
         </> : <>
           <p>确定删除已选的 {targets.length} {unit}{entity}吗？</p>
-          <p className="muted">{isTrace ? descriptions.trace : '所选任务的分析结果、改进建议和复核记录会一并删除。任务使用的轨迹仍保留在轨迹库。'} 删除后无法恢复。</p>
+          <p className="muted">{isTrace ? descriptions.trace : '仅删除所选任务及其结果，原始轨迹保留。未选中的建议报告仍可查看，但无法再跳转到已删除的诊断。'} 删除后无法恢复。</p>
           <p className="muted">有引用关系或仍在运行的记录会保留，并显示未删除原因。</p>
         </>}
         {error ? <p className="error-inline" role="alert">{error}</p> : null}

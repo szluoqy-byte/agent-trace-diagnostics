@@ -5,6 +5,8 @@ import SystemSettings from './features/settings/SystemSettings'
 import TraceMark from './components/TraceMark'
 import type {Config} from './types'
 import {WorkspaceContext,useResource} from './workspace'
+import ImprovementCreate from './features/improvements/ImprovementCreate'
+import ImprovementDetail, {ImprovementEvidence} from './features/improvements/ImprovementDetail'
 import TaskList from './features/tasks/TaskList'
 import TaskCreate from './features/tasks/TaskCreate'
 import TaskDetail from './features/tasks/TaskDetail'
@@ -41,6 +43,7 @@ export default function App(){
   const url=new URL(workspaceHash,location.origin),parts=url.pathname.split('/').filter(Boolean),id=parts[1],traceId=parts[3]
   const planned=url.pathname==='/knowledge'?'诊断知识库':undefined
   const page=url.pathname==='/playground'?'playground':planned?'planned':parts[0]==='library'?(id?'library-detail':'library'):parts[0]!=='tasks'?'missing':id==='new'?'new':traceId?'trace':id?'task':'tasks'
+  const improvements=parts[0]==='tasks'&&id==='improvements'
   const patterns=parts[0]==='tasks'&&id==='patterns'
   const patternId=parts[2]
   const fromLibrary=page==='new'&&url.searchParams.get('from')==='library'
@@ -75,7 +78,10 @@ export default function App(){
     <main ref={main} className={`ws-main${fitPage?' ws-fit-main':''}`}>{error||configError?<div role="alert" className="alert error"><span>{uiText(error||configError)}</span>{error?<button aria-label="关闭错误" onClick={()=>setError('')}><X size={16}/></button>:<button onClick={refresh}>重试</button>}</div>:null}{notice?<div role="status" className="alert notice ws-toast"><CircleCheck size={16}/><span>{uiText(notice)}</span><button aria-label="关闭提示" onClick={()=>setNotice('')}><X size={16}/></button></div>:null}
   {settingsPage?<SystemSettings onBack={settingsBack?closeSettings:undefined} initialPurpose={page==='playground'?'playground':'diagnosis'}/>:null}
   {!settingsPage||settingsBack?<div hidden={settingsPage} className={!settingsPage&&fitPage?'ws-fit-route':undefined}>
-  {patterns&&patternId?<PatternDetail key={patternId} id={patternId} requestedRun={url.searchParams.get('run')} requestedPattern={url.searchParams.get('pattern_id')}/>
+  {improvements&&patternId==='new'?<ImprovementCreate selection={workspaceState?.improvement} onCreated={clearLibrarySelection}/>
+    :improvements&&patternId&&parts[3]==='traces'&&parts[4]?<ImprovementEvidence id={patternId} traceId={parts[4]} params={url.searchParams}/>
+    :improvements&&patternId?<ImprovementDetail key={patternId} id={patternId} params={url.searchParams}/>
+    :patterns&&patternId?<PatternDetail key={patternId} id={patternId} requestedRun={url.searchParams.get('run')} requestedPattern={url.searchParams.get('pattern_id')}/>
     :page==='tasks'?<TaskList/>:page==='new'?<TaskCreate key={fromLibrary?'new-library':'new-'+(url.searchParams.get('source')||'upload')} source={fromLibrary?null:url.searchParams.get('source')}
     library={fromLibrary?{items:selection,back:'#'+libraryPath(returnParams),onCreated:clearLibrarySelection}:undefined}/>
     :page==='task'?<TaskDetail key={id} id={id} params={url.searchParams}/>:page==='trace'?<TrajectoryDetail id={id} traceId={traceId} params={url.searchParams}/>

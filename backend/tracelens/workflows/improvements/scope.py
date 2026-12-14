@@ -115,33 +115,48 @@ def source_version(keys):
     return digest.hexdigest()
 
 
-def snapshot_for_rows(rows, goal):
+def snapshot_for_rows(rows, goal, *, inventory=False):
+    """Freeze provenance separately from the bounded evidence sent to the model."""
     exclusions = Counter()
     groups = defaultdict(list)
     total = failed = 0
-    sources = []
+    sources, records = [], []
     for row in rows:
         total += 1
+        record = {}
+        if inventory:
+            record = {k: row[k] for k in ('trace_id', 'title', 'job_id', 'review_id', 'task_id', 'task_name',
+                                          'agent_name', 'outcome', 'earlier_review', 'using_previous')}
+            records.append(record)
         if row['outcome'] != 'failed':
+            if inventory:
+                record['reason'] = 'succeeded' if row['outcome'] == 'succeeded' else 'unknown'
+                exclusions[record['reason']] += 1
             continue
         failed += 1
         sources.append(source_key(row))
-        if row['status'] != 'completed' or row['mode'] != 'live':
-            exclusions['missing_diagnosis'] += 1
-            continue
-        data = json.loads(row['data'])
-        data['outcome'] = row['outcome']
-        state, case = collect_case(data, json.loads(row['report'] or '{}'), json.loads(row['review'] or '{}'))
+        if inventory and row['outdated']:
+            state, case = 'business_outdated', None
+        elif row['status'] != 'completed' or row['mode'] != 'live':
+            state, case = 'missing_diagnosis', None
+        else:
+            data = json.loads(row['data'])
+            data['outcome'] = row['outcome']
+            state, case = collect_case(data, json.loads(row['report'] or '{}'), json.loads(row['review'] or '{}'))
         if case is None:
+            record['reason'] = state
             exclusions[state] += 1
             continue
-        identity = case.pop('agent')
-        groups[identity['key']].append({**case, 'agent': identity, 'trace_id': row['trace_id'], 'title': row['title'],
+        identity = case['agent']
+        if inventory:
+            record.update({k: case[k] for k in ('source', 'step', 'summary', 'outcome_deviation')})
+            record['agent_key'] = identity['key']
+        groups[identity['key']].append({**case, 'trace_id': row['trace_id'], 'title': row['title'],
                                         'job_id': row['job_id'], 'review_id': row['review_id']})
 
     return {
         'version': PROMPT_VERSION, 'source_version': source_version(sources), 'goal': (goal or '')[:1000],
-        'total': total, 'failed': failed,
+        'total': total, 'failed': failed, **({'records': records} if inventory else {}),
         'included': sum(map(len, groups.values())), 'exclusions': dict(exclusions),
         'agents': [{'key': key, 'agent': cases[0]['agent'], 'count': len(cases),
                     'human': sum(case['source'] in HUMAN for case in cases), 'samples': sample_cases(cases)}

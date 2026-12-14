@@ -161,13 +161,21 @@ class JobQueue:
                 raise ModelError('本轮使用的模型连接不可用，请检查系统设置。')
             for agent in job['snapshot']['agents']:
                 key = agent['key']
-                if key in results:
+                prior = results.get(key, {})
+                if prior.get('status') == 'completed':
                     continue
                 try:
-                    results[key] = await generate_agent_suggestions(agent, job['snapshot']['goal'], execution)
+                    result = await generate_agent_suggestions(agent, job['snapshot']['goal'], execution)
                 except ModelError as exc:
-                    results[key] = {'status': 'failed', 'error': str(exc), 'usage': exc.usage}
+                    result = {'status': 'failed', 'error': str(exc), 'usage': exc.usage}
                     log_exception("improvement.group_failed", exc, level="WARNING")
+                # A failed retry must not erase previously validated suggestions.
+                usage = {field: (prior.get('usage') or {}).get(field, 0) + (result.get('usage') or {}).get(field, 0)
+                         for field in ('requests', 'prompt_tokens', 'completion_tokens')}
+                if prior.get('status') == 'partial' and result['status'] == 'failed':
+                    result = {**prior, 'error': result['error']}
+                result.pop('retrying', None)
+                results[key] = {**result, 'usage': usage}
                 self.store.update_task_improvement(report_id, results)
             completed = sum(result['status'] == 'completed' for result in results.values())
             partial = sum(result['status'] == 'partial' for result in results.values())

@@ -84,7 +84,7 @@ export function libraryTimeRange(params:URLSearchParams, now = new Date()) {
 
 export function libraryFilterQuery(params: URLSearchParams) {
   const query = new URLSearchParams()
-  for (const key of ['search', 'diagnosis', 'business', 'input_format']) {
+  for (const key of ['search', 'diagnosis', 'business', 'review', 'input_format']) {
     const value = params.get(key)
     if (value && (key === 'search' || value !== 'all')) query.set(key, value)
   }

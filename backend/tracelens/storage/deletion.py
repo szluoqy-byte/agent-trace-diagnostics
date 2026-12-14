@@ -66,7 +66,11 @@ class DeletionStore:
         task = db.execute('SELECT kind FROM analysis_tasks WHERE id=?', (task_id,)).fetchone()
         if not task:
             raise LookupError('分析任务不存在')
-        if task['kind'] == 'failure_patterns':
+        if task['kind'] == 'improvement':
+            if db.execute("SELECT 1 FROM task_improvements WHERE id=? AND status IN ('queued','running')",
+                          (task_id,)).fetchone():
+                raise ValueError('改进建议正在排队或生成，请完成后再删除。')
+        elif task['kind'] == 'failure_patterns':
             run_ids = 'SELECT id FROM pattern_runs WHERE task_id=?'
             db.execute(f'DELETE FROM pattern_reviews WHERE run_id IN ({run_ids})', (task_id,))
             db.execute(f'DELETE FROM pattern_run_inputs WHERE run_id IN ({run_ids})', (task_id,))
@@ -101,6 +105,8 @@ class DeletionStore:
                       LEFT JOIN jobs j ON j.id=(SELECT a.job_id FROM run_attempts a
                           WHERE a.run_id=item.run_id AND a.trace_id=item.trace_id ORDER BY a.attempt DESC LIMIT 1)
                       WHERE item.run_id=newest.id AND COALESCE(j.status,'pending')!='completed')
+                  AND NOT EXISTS (SELECT 1 FROM improvement_sources s JOIN run_attempts a ON a.job_id=s.job_id
+                      WHERE a.run_id=old.id)
                   AND NOT EXISTS (SELECT 1 FROM pattern_runs WHERE json_extract(scope,'$.run_id')=old.id)
                   AND NOT EXISTS (SELECT 1 FROM pattern_run_inputs p JOIN run_attempts a ON a.job_id=p.job_id
                       WHERE a.run_id=old.id)''', (job_id, job_id)).fetchall()

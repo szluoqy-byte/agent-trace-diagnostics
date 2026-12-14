@@ -40,10 +40,10 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
   </div>
 }
 
-export default function TraceDiagnosisDetail({trace,job,header,actions,disclosures,activity,initialSelection,historyParams,readOnly=false,draft=false}: {
+export default function TraceDiagnosisDetail({trace,job,header,actions,disclosures,activity,initialSelection,historyParams,readOnly=false,draft=false,evidenceOnly=false}: {
   trace:Trace; job:Job|null; header:(jump:(evidence:Evidence)=>void)=>ReactNode
   actions?:ReactNode; disclosures?:ReactNode; activity?:LibraryDiagnosis|null; initialSelection?:Evidence|null
-  historyParams?:URLSearchParams; readOnly?:boolean; draft?:boolean
+  historyParams?:URLSearchParams; readOnly?:boolean; draft?:boolean; evidenceOnly?:boolean
 }) {
   const {busy,action,refresh,notify} = useWorkspace()
   const [view,setView] = useState<DetailView>(initialSelection ? 'execution' : 'overview')
@@ -122,10 +122,10 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
         <div className="ws-actions">
           {actions}
           <a className="secondary small" href={playgroundLink(trace.id)}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
-          <button className="secondary small" disabled={job?.status !== 'completed'}
+          {!evidenceOnly && <button className="secondary small" disabled={job?.status !== 'completed'}
             onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
             <Download size={14} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
-          </button>
+          </button>}
         </div>
       </div>
     </div>

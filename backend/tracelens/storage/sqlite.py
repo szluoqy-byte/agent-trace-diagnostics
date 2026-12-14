@@ -59,8 +59,8 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         self.migrate_business_inputs()
         self.migrate_tasks()
         self.migrate_run_business_inputs()
-        self.migrate_task_improvements()
         self.migrate_patterns()
+        self.migrate_task_improvements()
         self.migrate_attribution()
         self.migrate_agent_identity()
 

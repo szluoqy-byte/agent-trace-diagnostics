@@ -39,7 +39,7 @@ export default function TraceAnalysisHistory({traceId, params, selectedId}: {
         {data?.tasks.length ? <section>
           <h3>关联任务</h3>
           <ul>{data.tasks.map(task => <li key={task.id}><a
-            href={task.kind === 'failure_patterns' ? patternTaskPath(task.id) : '#/tasks/' + encodeURIComponent(task.id)}
+            href={task.kind === 'failure_patterns' ? patternTaskPath(task.id) : task.kind==='improvement' ? '#/tasks/improvements/'+task.id : '#/tasks/' + encodeURIComponent(task.id)}
             onClick={close}>{task.name}</a></li>)}</ul>
         </section> : null}
       </div>

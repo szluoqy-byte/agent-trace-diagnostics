@@ -19,7 +19,8 @@ export function useDiagnosisModels(preferredId: string, enabled = true) {
   return {items, selected, loading, error, missing: !!data && !!preferredId && !selected}
 }
 
-export default function DiagnosisModelField({options, onChange, disabled}: {
+export default function DiagnosisModelField({options, onChange, disabled, label='诊断模型'}: {
+  label?:string
   options: ReturnType<typeof useDiagnosisModels>
   onChange: (id:string) => void
   disabled?: boolean
@@ -28,10 +29,10 @@ export default function DiagnosisModelField({options, onChange, disabled}: {
   const {items, selected, loading, error, missing} = options
 
   return <>
-    <label className="diagnosis-model-field">诊断模型
+    <label className="diagnosis-model-field">{label}
       <select value={selected?.id ?? ''} onChange={event => onChange(event.target.value)}
         disabled={disabled || loading || !!error || !items.length}>
-        <option value="" disabled>{loading ? '正在加载模型…' : '请选择诊断模型'}</option>
+        <option value="" disabled>{loading ? '正在加载模型…' : '请选择'+label}</option>
         {items.map(item => <option key={item.id} value={item.id}>
           {item.name} · {item.model}{item.is_default ? '（默认）' : ''}
         </option>)}

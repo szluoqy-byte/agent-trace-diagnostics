@@ -5,6 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 from tracelens.contracts import Contract
+from tracelens.api.improvements import register_improvements
 from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
@@ -118,6 +119,8 @@ def attach_task_routes(app, store, settings, job_view):
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    register_improvements(router, store, settings, checked)
+
     def inputs(task_id):
         return [dict(id=t['id'], **{k: t['data'][k] for k in ('title','task_id','source','kind','outcome','dataset')},
                      input_format=trajectory_format(t['data']), agent_name=(t['data'].get('agent_identity') or {}).get('name'),
@@ -196,9 +199,14 @@ def attach_task_routes(app, store, settings, job_view):
         return stage_preview([{'id':'official','name':'公开评测数据','errors':[], 'count':len(traces), 'formats':['messages'], 'traces':[t.model_dump() for t in traces]}])
 
     @router.get('/tasks')
-    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'all']='diagnosis'):
+    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'improvement', 'all']='diagnosis'):
         result = []
+        summaries = store.improvement_summaries() if kind in ('improvement', 'all') else {}
         for task in store.tasks(kind):
+            if task['kind'] == 'improvement':
+                if info := summaries.get(task['id']):
+                    result.append({**task, **info, 'counts': {}, 'runs': []})
+                continue
             if task['kind'] == 'diagnosis':
                 result.append(task_view(task))
             else:

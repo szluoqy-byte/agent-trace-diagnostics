@@ -1,5 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {Play, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
+import {openImprovement} from '../improvements/improvements'
+import {Play, Sparkles, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
 import {playgroundLink} from '../playground/replayRequest'
 import {api, dateLabel} from '../../api'
 import {sourceLabel} from '../../branding'
@@ -34,6 +35,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const size = [10, 20, 50].includes(requestedSize) ? requestedSize : 10
   const filters = {
     diagnosis: params.get('diagnosis') ?? '',
+    review: params.get('review') ?? '',
     business: params.get('business') ?? '',
     input_format: params.get('input_format') ?? '',
   }
@@ -113,7 +115,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
 
   return <>
     <div className="ws-heading">
-      <div><h1>轨迹库</h1><p>支持导入 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP。</p></div>
+      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「生成改进建议」。可跨任务、跨页选择。':'支持导入 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP。'}</p></div>
       <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept=".json,.jsonl,.zip,application/json,application/x-ndjson,application/zip"
         aria-label="选择要导入的轨迹文件" onChange={event => {void importFiles(Array.from(event.target.files ?? [])); event.target.value = ''}}/>
         <button className="secondary" disabled={importing} onClick={() => importInput.current?.click()}><Upload size={15}/>{importing ? '正在导入…' : '导入轨迹'}</button>
@@ -141,13 +143,17 @@ export default function TraceLibrary({params, selected, onSelect}: {
         <option value="">全部业务结果</option>
         {Object.entries(businessOutcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
+      <select aria-label="人工复核结果" value={filters.review} onChange={event=>update({review:event.target.value,page:''})}>
+        <option value="">全部复核结果</option><option value="human">已确认或已修改</option>
+        <option value="confirmed">已确认</option><option value="modified">已修改</option><option value="rejected">已驳回</option>
+      </select>
       <select aria-label="输入格式" value={filters.input_format} onChange={event => update({input_format: event.target.value, page: ''})}>
         <option value="">全部输入格式</option>
         {['messages', 'otel_genai', 'deepagent', 'gdeclaw'].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
       </select>
       {hasFilters ? <button type="button" className="text-button" onClick={() => {
         setSearchInput('')
-        update({search:'',diagnosis:'',business:'',input_format:'',period:'',date_from:'',date_to:'',page:''})
+        update({search:'',diagnosis:'',business:'',review:'',input_format:'',period:'',date_from:'',date_to:'',page:''})
       }}>清除筛选</button> : null}
     </div>
     <div className="ws-selection">
@@ -155,12 +161,14 @@ export default function TraceLibrary({params, selected, onSelect}: {
         disabled={selectionBusy || !data} loading={allSelection.loading} onPage={togglePage}
         onAll={checked => checked ? void allSelection.load<LibrarySelection>(onSelect) : onSelect([])}/>
       <strong aria-live="polite">已选 {selected.length} 条</strong>
-      {reuseBlock ? <span>{reuseBlock}</span> : null}
+      {reuseBlock ? <span>{selected.length>libraryLimit?'每次最多选择 500 条轨迹':'启动诊断前，'+reuseBlock}</span> : null}
       <div className="ws-actions">
         <button className="primary small" disabled={selectionBusy || !selected.length || !!reuseBlock} onClick={() =>
           openLibraryTask(params, currentSelection)}>
           <Play size={14}/>启动分析
         </button>
+        <button type="button" className="secondary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
+          onClick={()=>openImprovement({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>生成改进建议</button>
         <button type="button" className="secondary small" disabled={selectionBusy || !hasUnknownSelection}
           onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>批量补充业务结果</button>
         <button type="button" className="secondary small" disabled={selectionBusy || selected.length !== 1}

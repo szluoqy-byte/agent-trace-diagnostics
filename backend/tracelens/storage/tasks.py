@@ -161,8 +161,16 @@ class TaskStore:
                                        (run_id, trace_id)).fetchone())
 
     def trace_library(self, page, page_size, search, diagnosis, business, input_format, *,
-                      created_from=None, created_before=None, selection=False):
+                      created_from=None, created_before=None, selection=False, review="all"):
         outdated = outdated_business_sql('current.business_input', 't.data')
+        review_filter = ''
+        if review != 'all':
+            review_filter = f"""AND json_extract(t.data,'$.outcome')='failed'
+                AND EXISTS (SELECT 1 FROM jobs saved JOIN reviews v ON v.rowid=(
+                    SELECT rowid FROM reviews WHERE job_id=saved.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
+                  WHERE saved.id=({LATEST_TRACE_RESULT}) AND json_extract(saved.result,'$.schema_version')=2
+                    AND NOT {outdated_business_sql('saved.business_input', 't.data')}
+                    AND json_extract(v.data,'$.decision') IN (SELECT value FROM json_each(?)))"""
         query = f"""
         WITH library AS (
             SELECT t.id,t.title,t.created_at,
@@ -177,10 +185,12 @@ class TaskStore:
                 CASE WHEN current.status='completed' AND {outdated} THEN 'outdated'
                      ELSE COALESCE(current.status,'pending') END AS diagnosis
             FROM traces t
-            LEFT JOIN jobs current ON current.id=({LATEST_TRACE_JOB})
+            LEFT JOIN jobs current ON current.id=({LATEST_TRACE_JOB}) WHERE 1=1 {review_filter}
         )
         """
         conditions, args = [], []
+        if review_filter:
+            args.append(json.dumps(['confirmed', 'modified'] if review == 'human' else [review]))
         if search:
             conditions.append('(' + ' OR '.join(f'instr(lower({field}), lower(?))>0'
                               for field in ('title', 'id', 'source', 'dataset', 'source_task_id', 'agent_name')) + ')')

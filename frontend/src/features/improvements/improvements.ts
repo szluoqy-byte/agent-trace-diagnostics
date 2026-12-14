@@ -1,0 +1,53 @@
+export type ImprovementStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
+export const sources = {confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 分歧或结果不完整'}
+export const exclusions: Record<string,string> = {
+  succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
+  rejected:'归因已驳回', pending_review:'待人工复核', missing_step:'缺少关键步骤',
+  missing_evidence:'缺少关键步骤原文证据', unknown_agent:'未识别 Agent',
+  business_outdated:'业务结果或偏差说明已更新，待重新分析',
+}
+export const statusLabels:Record<ImprovementStatus,string> = {
+  queued:'排队中', running:'生成中', completed:'已完成', partial:'部分完成', failed:'生成失败', insufficient:'可用证据不足',
+}
+export const active = (status:ImprovementStatus) => status==='queued' || status==='running'
+
+export type ScopeRequest = {trace_ids?:string[]; source_task_id?:string; source_run_id?:string}
+export type ScopeRecord = {
+  trace_id:string; title:string; job_id?:string|null; task_id?:string|null; task_name?:string|null
+  agent_name?:string|null; agent_key?:string; reason?:string; step?:number; summary?:string
+  source?:keyof typeof sources; using_previous?:number; earlier_review?:number
+}
+export type Sample = ScopeRecord & {
+  id:string; step:number; quote:string; summary:string; quote_kind?:string; task_description?:string; outcome_deviation?:string
+}
+export type AgentGroup = {key:string; agent:{name:string; agent_id?:string}; count:number; human?:number; samples:Sample[]}
+type Suggestion = {priority:'high'|'medium'|'low'; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
+type GroupResult = {
+  status:'completed'|'partial'|'failed'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean
+  usage?:{requests:number; prompt_tokens:number; completion_tokens:number}
+}
+type Counts = {total:number; failed:number; included:number; exclusions:Record<string,number>}
+export type Preview = Counts & {
+  revision:string; records:ScopeRecord[]
+  agents:{key:string; name:string; count:number; human:number; sampled:number}[]
+}
+export type Improvement = {
+  id:string; name:string; status:ImprovementStatus; model:string; created_at:string; error?:string
+  config:{prompt_language?:string; timeout?:number; max_tokens?:number; max_retries?:number}
+  available_jobs:string[]
+  snapshot:Counts & {version:string; agents:AgentGroup[]; goal:string; source_task_id?:string; records?:ScopeRecord[]}
+  results:Record<string,GroupResult>
+}
+
+export const improvementPath = (id:string, params?:URLSearchParams) =>
+  '/tasks/improvements/'+encodeURIComponent(id)+(params?.size?'?'+params:'')
+export function openImprovement(scope:ScopeRequest) {
+  const back = location.hash.slice(1)
+  const query = new URLSearchParams({from:scope.source_run_id?'task':'library'})
+  history.pushState({improvement:{scope,back}},'', '#'+improvementPath('new',query))
+  window.dispatchEvent(new Event('hashchange'))
+}
+export function evidencePath(report:Improvement, row:ScopeRecord, params:URLSearchParams) {
+  if (!row.job_id || row.reason || !report.available_jobs.includes(row.job_id)) return null
+  return '#'+improvementPath(report.id)+'/traces/'+encodeURIComponent(row.trace_id)+'?'+params
+}
