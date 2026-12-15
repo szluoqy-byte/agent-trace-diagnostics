@@ -19,6 +19,11 @@ vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('
   if(path==='/config')return {ready:true,model:'fixture',base_url:'http://localhost/v1',has_key:false,concurrency:2,max_retries:0,engine:'test'}
   if(path==='/model-configurations')return {items:[{id:'configured',name:'Fixture',model:'fixture',is_default:true}]}
   if(path==='/tasks')return [fixtures.task]
+  if(path==='/tasks?kind=all')return [
+    fixtures.task,
+    {...fixtures.task,id:'two',name:'改进报告',kind:'improvement',status:'completed',agent_count:2,included:10,suggestions:3},
+    {...fixtures.task,id:'old',name:'历史报告',kind:'failure_patterns',status:'completed',counts:{repeated:1}},
+  ]
   if(path==='/tasks/one')return fixtures.task
   if (url.pathname === '/trace-library') {
     const status = url.searchParams.get('diagnosis')
@@ -36,6 +41,34 @@ vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('
 })}))
 beforeEach(()=>{Element.prototype.scrollIntoView=vi.fn();window.scrollTo=vi.fn()})
 afterEach(()=>{cleanup();window.history.replaceState(null,'','#/tasks')})
+
+it('filters active task types while keeping historical reports accessible and the table mounted', async () => {
+  window.history.replaceState(null,'','#/tasks')
+  render(<App/>)
+  const legacy=await screen.findByRole('link',{name:'历史报告'})
+  expect(legacy.getAttribute('href')).toBe('#/tasks/patterns/old')
+  const types=screen.getByRole('combobox',{name:'任务类型'})
+  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','轨迹诊断','改进建议'])
+  const header=screen.getByRole('columnheader',{name:'任务 / Agent'})
+  const footer=screen.getByRole('navigation',{name:'任务分页'})
+  const reset=screen.getByRole('button',{name:'清除筛选'}) as HTMLButtonElement
+  expect(reset.disabled).toBe(true)
+
+  fireEvent.change(types,{target:{value:'diagnosis'}})
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('checkbox',{name:'选择任务 任务 one'}))
+  fireEvent.change(types,{target:{value:'improvement'}})
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  expect(screen.getByRole('link',{name:'改进报告'}).getAttribute('href')).toBe('#/tasks/improvements/two')
+  expect(screen.getByText('已选 0 个任务')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'草稿'}))
+  expect(screen.getByText('没有符合筛选条件的任务')).toBeTruthy()
+  expect(screen.getByRole('columnheader',{name:'任务 / Agent'})).toBe(header)
+  expect(screen.getByRole('navigation',{name:'任务分页'})).toBe(footer)
+  fireEvent.click(reset)
+  expect(screen.getAllByRole('row')).toHaveLength(4)
+  expect(screen.getByRole('link',{name:'历史报告'})).toBeTruthy()
+})
 
 it('opens the library by default and launches analysis for selected pending traces', async () => {
   window.history.replaceState(null, '', '/')
