@@ -1,11 +1,12 @@
 """Prepare recorded chat inputs and run a single Playground model request."""
 
+import asyncio
 import json
 from time import monotonic
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field, ValidationError
 
 from tracelens.trajectories.adapters.deepagent import content_text, decoded, model_choice, payload as safe_payload
@@ -22,6 +23,14 @@ from tracelens.trajectories.adapters.otel_genai import INPUT, SYSTEM, _attribute
 from .records import json_packet
 
 
+OTEL_REQUEST_FIELDS = ("temperature", "top_p", "max_tokens", "max_completion_tokens", "frequency_penalty",
+                       "presence_penalty", "seed", "reasoning_effort", "parallel_tool_calls")
+OTEL_PACKET_ATTRIBUTES = {
+    SYSTEM, INPUT, "gen_ai.tool.definitions", "gen_ai.request.model", "gen_ai.request.stop_sequences",
+    *("gen_ai.request." + field for field in OTEL_REQUEST_FIELDS),
+}
+
+
 class PlaygroundMessage(Contract):
     role: Literal["system", "developer", "user", "assistant", "tool", "function"]
     content: str | list[dict] | None = None
@@ -29,6 +38,8 @@ class PlaygroundMessage(Contract):
     tool_calls: list[dict] | None = None
     tool_call_id: str | None = None
     function_call: dict | None = None
+    refusal: str | None = None
+    reasoning_content: str | None = None
 
 
 class PlaygroundParameters(Contract):
@@ -47,11 +58,42 @@ class PlaygroundParameters(Contract):
     seed: int | None = None
     stop: str | list[str] | None = None
     response_format: dict | None = None
+    reasoning_effort: str | None = None
 
 
 class PlaygroundRun(Contract):
     model_connection_id: str = Field(min_length=1, max_length=100)
     parameters: PlaygroundParameters
+
+
+def validation_detail(errors):
+    """Point to the rejected field, never echo a user message or provider secret."""
+    error = errors[0]
+    path = ""
+    for field in error["loc"]:
+        if field in ("body", "parameters"):
+            continue
+        if isinstance(field, int):
+            path += f"[{field}]"
+        elif field in {*PlaygroundParameters.model_fields, *PlaygroundMessage.model_fields, "model_connection_id",
+                       "model", "stream", "headers", "api_key", "base_url"}:
+            path += ("." if path else "") + field
+        else:
+            break
+    if path == "model_connection_id":
+        return "请选择 Playground 模型。"
+    if path in {"model", "stream", "headers", "api_key", "base_url"}:
+        return f"{path} 由所选模型连接和工作台管理，请从请求中移除。"
+    if error["type"] == "extra_forbidden":
+        return f"{path or '请求'} 中包含不支持的字段，请检查 JSON。"
+    hint = {
+        "temperature": "请填写 0 至 2 的数值", "top_p": "请填写 0 至 1 的数值",
+        "max_tokens": "请填写 1 至 131072 的整数", "max_completion_tokens": "请填写 1 至 131072 的整数",
+        "presence_penalty": "请填写 -2 至 2 的数值", "frequency_penalty": "请填写 -2 至 2 的数值",
+        "messages": "请提供 1 至 20000 条消息", "role": "请填写有效的消息角色",
+        "content": "请提供文本或内容块数组",
+    }.get(path.split(".")[-1], "请检查字段类型和取值")
+    return f"{path or '请求参数'} 格式有误，{hint}。"
 
 
 def captured_parameters(raw):
@@ -76,16 +118,28 @@ def captured_parameters(raw):
             PlaygroundParameters.model_validate({"messages": [messages[0]], key: value})
         except ValidationError:
             body.pop(key)
-    return {"messages": messages, **body}
+    if body.get("max_completion_tokens") is not None:
+        body.pop("max_tokens", None)
+    return {"messages": messages, **{key: value for key, value in body.items() if value is not None}}
 
 
 def otel_chat_message(message):
     if "parts" not in message:
         return [message]
     role = message["role"]
-    text = []
-    calls = []
-    results = []
+    text, calls, items = [], [], []
+
+    def flush():
+        if text or calls:
+            item = {"role": role, "content": "\n".join(text) if text else None}
+            if calls:
+                item["tool_calls"] = list(calls)
+            if message.get("name"):
+                item["name"] = message["name"]
+            items.append(item)
+            text.clear()
+            calls.clear()
+
     for part in message["parts"]:
         if part.get("type") == "text":
             text.append(part["content"])
@@ -98,21 +152,19 @@ def otel_chat_message(message):
         elif part.get("type") == "tool_call_response":
             if not part.get("id"):
                 raise ValueError("missing tool response id")
-            results.append({"role": "tool", "tool_call_id": part["id"], "content": content_text(part.get("response"))})
-    if results:
-        return results
-    item = {"role": role, "content": "\n".join(text) if text or not calls else None}
-    if calls:
-        item["tool_calls"] = calls
-    if message.get("name"):
-        item["name"] = message["name"]
-    return [item]
+            flush()
+            items.append({"role": "tool", "tool_call_id": part["id"], "content": content_text(part.get("response"))})
+    flush()
+    if not items:
+        items.append({"role": role, "content": message.get("content", "")})
+    if len(items) == 1:
+        for key in ("tool_call_id", "tool_calls", "function_call", "refusal", "reasoning_content"):
+            if key in message:
+                items[0].setdefault(key, message[key])
+    return items
 
 
-def otel_request(call):
-    if call["kind"] in {"execute_tool", "invoke_agent", "invoke_workflow", "create_agent", "embeddings"}:
-        return None
-    attrs = _attributes(call["raw"].get("attributes", []))
+def otel_request(attrs):
     inputs = decoded(attrs.get(INPUT))
     if not isinstance(inputs, list) or not inputs:
         return None
@@ -134,9 +186,11 @@ def otel_request(call):
                 }})
         if tools:
             request["tools"] = tools
-    for field in ("temperature", "top_p", "max_tokens", "frequency_penalty", "presence_penalty", "seed"):
+    for field in OTEL_REQUEST_FIELDS:
         if (name := "gen_ai.request." + field) in attrs:
             request[field] = attrs[name]
+    if "gen_ai.request.stop_sequences" in attrs:
+        request["stop"] = decoded(attrs["gen_ai.request.stop_sequences"])
     return request
 
 
@@ -145,6 +199,16 @@ def output_fields(message):
         return {}
     return {key: message[key] for key in ("content", "tool_calls", "function_call", "refusal")
             if key in message}
+
+
+def capture_info(raw, parameters, mode, has_packet=True):
+    unsupported = set(raw) - set(parameters or {}) - {"messages", "model", "stream"}
+    unsupported = {key for key in unsupported if raw[key] is not None}
+    for item in raw.get("messages") or []:
+        if isinstance(item, dict):
+            unsupported.update("messages[]." + key for key in item if key not in PlaygroundMessage.model_fields)
+    return {"mode": mode if parameters else "partial", "unsupported": sorted(unsupported),
+            "request_packet": has_packet}
 
 
 def captured_output(call, is_otel):
@@ -192,7 +256,6 @@ def prepare_gdeclaw(trace, span_id):
         return None
     request, original, terminal, mode = gdeclaw_replay(trace["data"]["gdeclaw"], selected)
     parameters = captured_parameters(request)
-    unsupported = sorted(request.keys() - (parameters or {}).keys() - {"messages", "model", "stream"})
     response = terminal.get("response", terminal.get("output"))
     from_stream = stream_response(terminal) if response is None else None
     response = from_stream if from_stream is not None else response
@@ -201,14 +264,17 @@ def prepare_gdeclaw(trace, span_id):
     output = output_fields(chat_message(message)) or ({"content": response} if response is not None else {})
     if terminal.get("error"):
         output["error"] = terminal["error"]
-    rendered = json.dumps(output, ensure_ascii=False)
+    rendered = output.get("content")
+    if not isinstance(rendered, str) or len(output) > 1:
+        rendered = json.dumps(output, ensure_ascii=False)
     preview = {"content": rendered[:64000]} if len(rendered) > 64000 else output
+    model = request.get("model")
     return {
         "title": trace["title"],
         "calls": [{"id": call["span_id"], "label": f"#{number} {call['title']}"} for number, call in calls],
         "selected_span": selected["span_id"], "parameters": parameters or {"messages": []},
-        "capture": {"mode": mode if parameters else "partial", "unsupported": unsupported,
-                    "original_model": request.get("model"), "request_packet": bool(original)},
+        "capture": {**capture_info(request, parameters, mode, bool(original)),
+                    "original_model": model if isinstance(model, str) else None},
         "original_output": {"body": "", "is_json": True, "format": "gdeclaw", "message": preview,
                             "partial": len(rendered) > 64000, "reconstructed": from_stream is not None,
                             "finish_reason": choice.get("finish_reason") or (
@@ -227,39 +293,74 @@ def trace_request(trace, span_id):
     calls = []
     chosen = None
     for number, call in enumerate(execution_view(data)["calls"], 1):
-        try:
-            request = otel_request(call) if is_otel else decoded(call["input"]) if call["kind"] == "LLM" else None
-            request = captured_parameters(request)
-        except (ValueError, KeyError, TypeError):
-            continue
-        if request is None:
+        if is_otel:
+            if call["kind"] in {"execute_tool", "invoke_agent", "invoke_workflow", "create_agent", "embeddings"}:
+                continue
+            raw = _attributes(call["raw"].get("attributes", []))
+            if not raw.get(INPUT):
+                continue
+        elif call["kind"] == "LLM":
+            raw = decoded(call["input"])
+            if not isinstance(raw, dict) or not isinstance(raw.get("messages"), list):
+                continue
+        else:
             continue
         calls.append({"id": call["span_id"], "label": f"#{number} {call['title']}"})
         if span_id is None or span_id == call["span_id"]:
-            chosen = (call, request)
+            chosen = (call, raw)
     if span_id is not None and chosen is None:
         raise HTTPException(404, "此调用没有可直接带入的模型请求。")
+    if chosen:
+        call, raw = chosen
+        try:
+            request = (otel_request(raw) or {"messages": []}) if is_otel else raw
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Keep the selected call addressable even if some parts cannot be replayed.
+            request = {"messages": []}
+        parameters = captured_parameters(request)
+        capture = capture_info(request, parameters, "reconstructed" if is_otel else "captured")
+        if is_otel and isinstance(raw.get("gen_ai.request.model"), str):
+            capture["original_model"] = raw["gen_ai.request.model"]
+        capture["finish_reason"] = call.get("finish_reason")
+        return {"title": trace["title"], "calls": calls, "selected_span": call["span_id"],
+                "parameters": parameters or {"messages": []}, "capture": capture,
+                "original_output": captured_output(call, is_otel)}
     fallback = []
-    if chosen is None:
-        for message in data["messages"]:
-            if message["role"] not in {"system", "developer", "user"}:
-                break
-            if message["content"].strip():
-                fallback.append({"role": message["role"], "content": message["content"]})
-        if not fallback and (data.get("deepagent") or data.get("gdeclaw")) and data.get("task_description", "").strip():
-            fallback.append({"role": "user", "content": data["task_description"]})
-    return {"title": trace["title"], "calls": calls, "selected_span": chosen[0]["span_id"] if chosen else None,
-            "parameters": chosen[1] if chosen else {"messages": fallback},
-            "original_output": captured_output(chosen[0], is_otel) if chosen else None}
+    for message in data["messages"]:
+        if message["role"] not in {"system", "developer", "user"}:
+            break
+        if message["content"].strip():
+            fallback.append({"role": message["role"], "content": message["content"]})
+    if not fallback and (data.get("deepagent") or data.get("gdeclaw")) and data.get("task_description", "").strip():
+        fallback.append({"role": "user", "content": data["task_description"]})
+    return {"title": trace["title"], "calls": calls, "selected_span": None,
+            "parameters": {"messages": fallback}, "original_output": None}
 
 
-async def run_model(connection, parameters, settings):
+def effective_request(connection, parameters):
+    """Preview and execution share the same merge order, limits and transport settings."""
+    if parameters.max_tokens is not None and parameters.max_completion_tokens is not None:
+        raise HTTPException(422, "max_tokens 和 max_completion_tokens 只能填写其中一项。")
+    for index, message in enumerate(parameters.messages):
+        if message.role == "tool" and not (message.tool_call_id or "").strip():
+            raise HTTPException(422, f"messages[{index}] 缺少工具调用 ID，请补充 tool_call_id。")
+        if message.content is None and not (message.tool_calls or message.function_call or message.refusal):
+            raise HTTPException(422, f"messages[{index}] 缺少 content 或工具调用。")
+    if not any((message.content.strip() if isinstance(message.content, str) else message.content)
+               or message.tool_calls or message.function_call or message.refusal for message in parameters.messages):
+        raise HTTPException(422, "请至少填写一条有内容的消息。")
+    last = parameters.messages[-1]
+    if last.role == "user" and not (last.content.strip() if isinstance(last.content, str) else last.content):
+        raise HTTPException(422, "请填写最后一条用户消息。")
     payload = {**connection["request_parameters"], **parameters.model_dump(exclude_none=True)}
     if "max_tokens" not in payload and "max_completion_tokens" not in payload:
         payload["max_tokens"] = 2048
+    return {**payload, "model": connection["model"], "stream": False}
+
+
+async def run_model(connection, effective, settings):
     headers = merge_headers({"Authorization": "Bearer " + (connection["api_key"] or "EMPTY")}, connection["headers"])
     url = connection["base_url"].rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
-    effective = {**payload, "model": connection["model"], "stream": False}
     started = monotonic()
     try:
         async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
@@ -278,17 +379,41 @@ async def run_model(connection, parameters, settings):
         choice = result["choices"][0]
         message = choice["message"]
         output = output_fields(message)
-        if not output:
+        finish = choice.get("finish_reason")
+        if not output or (finish is not None and not isinstance(finish, str)):
             raise ValueError
+        if finish not in {"content_filter", "length"} and not any(output.values()):
+            log_event("model.response_rejected", level="WARNING", operation="playground", error_code="empty")
+            raise HTTPException(502, "模型服务返回了空消息，请检查模型配置或稍后重试。")
     except (ValueError, KeyError, IndexError, TypeError):
         log_event("model.response_rejected", level="WARNING", operation="playground", error_code="format")
         raise HTTPException(502, "模型服务未返回可读取的 Chat Completions 响应。") from None
     usage = result.get("usage") or {}
+    counts = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+              if isinstance(usage, dict) and type(usage.get(key)) is int}
+    if "prompt_tokens" in counts and "completion_tokens" in counts:
+        counts.setdefault("total_tokens", counts["prompt_tokens"] + counts["completion_tokens"])
     return {"model": connection["model"], "duration_seconds": round(monotonic() - started, 2),
-            "finish_reason": choice.get("finish_reason"), "message": output, "raw_response": response.text,
+            "finish_reason": finish, "message": output, "raw_response": response.text,
             "effective_parameters": safe_payload(effective),
-            "usage": {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-                      if isinstance(usage, dict) and type(usage.get(key)) is int}}
+            "usage": counts}
+
+
+def captured_request_packet(data, span_id):
+    call = next((c for c in execution_view(data)["calls"] if c["span_id"] == span_id), None)
+    if not call:
+        return None
+    if data.get("otel"):
+        attrs = _attributes(call["raw"].get("attributes", []))
+        if INPUT not in attrs:
+            return None
+        return safe_payload({k: decoded(v) for k, v in attrs.items() if k in OTEL_PACKET_ATTRIBUTES})
+    if data.get("deepagent") and call["kind"] == "LLM":
+        request = decoded(call["input"])
+        if isinstance(request, dict) and isinstance(request.get("messages"), list):
+            return safe_payload({k: v for k, v in request.items()
+                                 if k in PlaygroundParameters.model_fields or k in ("model", "stream")})
+    return None
 
 
 def attach_playground_routes(app, store, settings):
@@ -308,26 +433,48 @@ def attach_playground_routes(app, store, settings):
     def packet(trace_id: str, span_id: str, direction: Literal["request", "output"],
                offset: int = Query(0, ge=0), download: bool = False):
         trace = store.trace(trace_id, with_archive=True)
-        if not trace or not (source := trace["data"].get("gdeclaw")):
-            raise HTTPException(404, "GDEClaw 原始报文不可用。")
+        if not trace:
+            raise HTTPException(404, "轨迹不存在。")
         try:
-            _, call = gdeclaw_call(trace, span_id)
-            _, request, output, _ = gdeclaw_replay(source, call)
+            if source := trace["data"].get("gdeclaw"):
+                _, call = gdeclaw_call(trace, span_id)
+                _, request, output, _ = gdeclaw_replay(source, call)
+                data = request if direction == "request" else output
+                filename = f"gdeclaw-{direction}.json"
+            else:
+                data = captured_request_packet(trace["data"], span_id) if direction == "request" else None
+                filename = "captured-request.json"
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        data = request if direction == "request" else output
         if not data:
             raise HTTPException(404, "此调用没有采集对应报文。")
-        return json_packet(data, f"gdeclaw-{direction}.json", offset=offset, download=download)
+        return json_packet(data, filename, offset=offset, download=download)
 
-    @router.post("/run")
-    async def run(body: PlaygroundRun):
+    def resolve(body):
         connection = store.model_connections.get(body.model_connection_id, "playground")
         if connection is None:
             raise HTTPException(404, "所选 Playground 模型不存在，请重新选择。")
-        if not any(message.content or message.tool_calls or message.function_call for message in body.parameters.messages):
-            raise HTTPException(422, "请至少填写一条有内容的消息。")
+        return connection, effective_request(connection, body.parameters)
+
+    @router.post("/preview")
+    def preview(body: PlaygroundRun):
+        _, effective = resolve(body)
+        return {"effective_parameters": safe_payload(effective)}
+
+    @router.post("/run")
+    async def run(body: PlaygroundRun, request: Request):
+        connection, effective = resolve(body)
         with log_scope(connection_id=body.model_connection_id):
-            return await run_model(connection, body.parameters, settings)
+            task = asyncio.create_task(run_model(connection, effective, settings))
+            try:
+                while not task.done():
+                    await asyncio.wait({task}, timeout=0.25)
+                    if not task.done() and await request.is_disconnected():
+                        raise HTTPException(499, "客户端已停止等待。")
+                return task.result()
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
     app.include_router(router)

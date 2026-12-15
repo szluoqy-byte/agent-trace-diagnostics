@@ -14,7 +14,7 @@ from .api.cache_settings import attach_cache_settings_routes
 from .api.diagnoses import attach_diagnosis_routes, job_detail
 from .api.model_settings import MODEL_SETTINGS_PATH, attach_model_settings_routes
 from .api.patterns import attach_pattern_routes
-from .api.playground import attach_playground_routes
+from .api.playground import attach_playground_routes, validation_detail
 from .api.runtime_settings import attach_runtime_settings_routes
 from .api.request_log import RequestLog
 from .api.tasks import attach_task_routes
@@ -70,8 +70,8 @@ def create_app(settings=None, *, frontend_dir=None):
                   failed_count=len(exc.errors()), route=getattr(request.scope.get("route"), "path", "/unmatched"))
         if request.url.path.startswith(MODEL_SETTINGS_PATH):
             return JSONResponse({'detail': '请检查模型配置和运行参数的格式及取值范围'}, status_code=422)
-        if request.url.path == "/api/playground/run":
-            return JSONResponse({"detail": "请检查请求参数。需要有效的 messages 和 Playground 模型，模型 ID 由模型选择器提供。"}, status_code=422)
+        if request.url.path in {"/api/playground/run", "/api/playground/preview"}:
+            return JSONResponse({"detail": validation_detail(exc.errors())}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @app.get("/api/config")

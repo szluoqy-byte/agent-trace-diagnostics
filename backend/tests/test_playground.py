@@ -1,15 +1,42 @@
+import asyncio
 import json
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
 from tracelens.main import create_app
+from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.ingest import normalize, parse_upload
 
 
 TEMPLATES = Path(__file__).parents[2] / "frontend" / "public" / "templates"
+
+
+def test_abandoned_debug_request_cancels_the_provider_task(tmp_path, monkeypatch):
+    app = create_app(Settings(data_dir=tmp_path))
+    conn = app.state.store.model_connections.add(name="Debug", model="test", base_url="https://example.invalid",
+                                                  api_key="", purpose="playground")
+    cancelled = []
+
+    async def provider(*args):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    async def disconnected(self):
+        return True
+
+    monkeypatch.setattr("tracelens.api.playground.run_model", provider)
+    monkeypatch.setattr("tracelens.api.playground.Request.is_disconnected", disconnected)
+    response = TestClient(app).post("/api/playground/run", json={
+        "model_connection_id": conn, "parameters": {"messages": [{"role": "user", "content": "hi"}]},
+    })
+    assert response.status_code == 499 and cancelled == [True]
 
 
 def test_playground_loads_model_inputs_from_deepagent_and_otel(tmp_path):
@@ -20,7 +47,8 @@ def test_playground_loads_model_inputs_from_deepagent_and_otel(tmp_path):
     deep_export = json.loads((TEMPLATES / "deepagent-template.json").read_bytes())
     llm = next(span for span in deep_export["result"]["spans"] if span["ai_span_kind"] == "LLM")
     raw = json.loads(llm["span_input"])
-    raw.update(model="captured-model", stream=True, headers={"Authorization": "recorded-key"}, temperature=0.3)
+    raw.update(model="captured-model", stream=True, headers={"Authorization": "recorded-key"}, temperature=0.3,
+               top_k=35)
     llm["span_input"] = json.dumps(raw)
     packet = json.loads(llm["span_output"])
     packet["provider_detail"] = {"trace": "参考响应"}
@@ -33,6 +61,11 @@ def test_playground_loads_model_inputs_from_deepagent_and_otel(tmp_path):
     assert preview["selected_span"] == llm["span_id"]
     assert preview["parameters"] == {"messages": raw["messages"], "temperature": 0.3}
     assert "recorded-key" not in response.text and "captured-model" not in response.text
+    assert preview["capture"]["mode"] == "captured" and "top_k" in preview["capture"]["unsupported"]
+    captured = client.get(f"/api/playground/traces/{deepagent_id}/packet",
+                          params={"span_id": llm["span_id"], "direction": "request", "download": True})
+    assert captured.json()["messages"] == raw["messages"] and "recorded-key" not in captured.text
+    assert "attachment" in captured.headers["content-disposition"]
     assert preview["original_output"] == {
         "body": llm["span_output"], "is_json": True, "format": "deepagent",
         "message": {"content": packet["choices"][0]["message"]["content"]},
@@ -115,7 +148,7 @@ def test_playground_calls_only_the_selected_playground_connection(tmp_path, monk
         "choices": [{"finish_reason": "tool_calls", "message": {
             "content": "已处理", "tool_calls": [{"id": "call-1", "type": "function"}],
         }}],
-        "usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11},
+        "usage": {"prompt_tokens": 8, "completion_tokens": 3},
     }, ensure_ascii=False, indent=4) + "\n"
 
     def provider(request):
@@ -133,6 +166,10 @@ def test_playground_calls_only_the_selected_playground_connection(tmp_path, monk
     path = "/api/playground/run"
     assert client.post(path, json={"model_connection_id": diagnosis, "parameters": parameters}).status_code == 404
     assert client.post(path, json={"model_connection_id": play, "parameters": {**parameters, "model": "override"}}).status_code == 422
+    preview_path = "/api/playground/preview"
+    assert client.post(preview_path, json={"model_connection_id": diagnosis, "parameters": parameters}).status_code == 404
+    preview = client.post(preview_path, json={"model_connection_id": play, "parameters": parameters})
+    assert preview.status_code == 200 and "private-key" not in preview.text and "X-Tenant" not in preview.text
     assert not calls
 
     result = client.post(path, json={"model_connection_id": play, "parameters": parameters})
@@ -141,13 +178,105 @@ def test_playground_calls_only_the_selected_playground_connection(tmp_path, monk
     assert str(request.url) == "https://playground.example/v1/chat/completions"
     assert request.headers["Authorization"] == "Bearer private-key" and request.headers["X-Tenant"] == "playground"
     assert json.loads(request.content) == {**parameters, "model": "debug-model", "stream": False, "reasoning_effort": "low"}
+    assert preview.json()["effective_parameters"] == result.json()["effective_parameters"] == json.loads(request.content)
     assert "private-key" not in result.text
     assert result.json()["message"]["content"] == "已处理"
     assert result.json()["message"]["tool_calls"][0]["id"] == "call-1"
     assert result.json()["usage"]["total_tokens"] == 11
     assert result.json()["raw_response"] == provider_body
 
+    provider_body = json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": None}}]})
+    empty = client.post(path, json={"model_connection_id": play, "parameters": parameters})
+    assert empty.status_code == 502 and "空消息" in empty.json()["detail"]
+    provider_body = json.dumps({"choices": [{"finish_reason": "content_filter", "message": {"content": None}}]})
+    filtered = client.post(path, json={"model_connection_id": play, "parameters": parameters})
+    assert filtered.status_code == 200 and filtered.json()["finish_reason"] == "content_filter"
+
     provider_status = 403
     result = client.post(path, json={"model_connection_id": play, "parameters": parameters})
     assert result.status_code == 502 and "HTTP 403" in result.json()["detail"]
     assert "private upstream log" not in result.text
+
+
+def test_otel_replay_keeps_text_around_tool_results_and_scopes_the_capture(tmp_path):
+    export = json.loads((TEMPLATES / "otel-genai-template.json").read_bytes())
+    spans = export["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    span = spans[-1]
+    attrs = span["attributes"]
+    field = next(a["value"] for a in attrs if a["key"] == "gen_ai.input.messages")
+    inputs = _attributes(attrs)["gen_ai.input.messages"]
+    inputs[-1] = {"role": "user", "parts": [
+        {"type": "text", "content": "before"},
+        {"type": "tool_call_response", "id": "refund-42", "response": "ok"},
+        {"type": "text", "content": "after"},
+    ]}
+    field.clear()
+    field["stringValue"] = json.dumps(inputs)
+    attrs.extend([
+        {"key": "gen_ai.request.stop_sequences", "value": {"stringValue": '["END"]'}},
+        {"key": "gen_ai.request.api_key", "value": {"stringValue": "not-for-playground"}},
+    ])
+    trace, = parse_upload(json.dumps(export).encode(), "otel.json")
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    url = "/api/playground/traces/" + app.state.store.add_trace(trace)["id"]
+    response = client.get(url)
+    params = response.json()["parameters"]
+    assert params["messages"][-3:] == [
+        {"role": "user", "content": "before"},
+        {"role": "tool", "tool_call_id": "refund-42", "content": "ok"},
+        {"role": "user", "content": "after"},
+    ]
+    assert params["stop"] == ["END"]
+    packet = client.get(url + "/packet", params={"span_id": span["spanId"], "direction": "request"})
+    assert json.loads(packet.json()["body"])["gen_ai.input.messages"] == inputs
+    assert "not-for-playground" not in response.text + packet.text
+
+    # Never silently replay the previous, valid call when this capture is incomplete.
+    inputs[-1]["parts"][1].pop("id")
+    field["stringValue"] = json.dumps(inputs)
+    other, = parse_upload(json.dumps(export).encode(), "missing-id.json")
+    replay = client.get("/api/playground/traces/" + app.state.store.add_trace(other)["id"]).json()
+    assert replay["selected_span"] == span["spanId"]
+    assert replay["capture"]["mode"] == "partial" and replay["parameters"]["messages"] == []
+    assert replay["original_output"] == response.json()["original_output"]
+
+
+@pytest.mark.parametrize("params,hint", [
+    ({"max_tokens": 16, "max_completion_tokens": 32}, "max_completion_tokens"),
+    ({"messages": [{"role": "tool", "content": "ok"}]}, "tool_call_id"),
+    ({"messages": [{"role": "user", "content": " "}]}, "填写"),
+    ({"messages": [{"role": "assistant", "content": "之前的回复"}, {"role": "user", "content": ""}]}, "最后一条"),
+    ({"messages": [{"role": "secret-value", "content": "secret-value"}]}, "messages[0].role"),
+    ({"api_key": "secret-value"}, "api_key"),
+    ({"temperature": "secret-value"}, "temperature"),
+])
+def test_preview_and_run_share_safe_validation(tmp_path, params, hint):
+    app = create_app(Settings(data_dir=tmp_path))
+    conn = app.state.store.model_connections.add(name="Debug", model="test", base_url="https://example.invalid",
+                                                  api_key="secret-value", purpose="playground")
+    client = TestClient(app)
+    data = {"model_connection_id": conn, "parameters": {"messages": [{"role": "user", "content": "go"}], **params}}
+    for route in ("preview", "run"):
+        response = client.post("/api/playground/" + route, json=data)
+        assert response.status_code == 422
+        assert hint in response.json()["detail"] and "secret-value" not in response.text
+
+
+def test_preview_keeps_assistant_tool_context_and_respects_completion_budget(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path))
+    conn = app.state.store.model_connections.add(name="Debug", model="test", base_url="https://example.invalid",
+                                                  api_key="", purpose="playground", request_parameters={"top_p": 0.45})
+    messages = [
+        {"role": "user", "content": "check"},
+        {"role": "assistant", "reasoning_content": "recorded", "tool_calls": [{"id": "call"}]},
+        {"role": "tool", "content": "ok", "tool_call_id": "call"},
+    ]
+    client = TestClient(app)
+    for options in ({}, {"max_completion_tokens": 384}):
+        response = client.post("/api/playground/preview",
+                               json={"model_connection_id": conn, "parameters": {"messages": messages, **options}})
+        assert response.json()["effective_parameters"] == {
+            "messages": messages, "model": "test", "stream": False, "top_p": 0.45,
+            **(options or {"max_tokens": 2048}),
+        }

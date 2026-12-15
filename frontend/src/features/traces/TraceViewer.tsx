@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {ArrowRight,ChevronDown,Search} from 'lucide-react'
 import type { Evidence, Message, OTelProvenance, OTelSpan } from '../../types'
 import GDEClawPreview from './GDEClawPreview'
@@ -38,9 +38,10 @@ interface Props {
   callCategories?: ReadonlyMap<string, Exclude<TraceCategory,'all'>>
   deliveryStep?:number|null
   onOpenCall?: (spanId: string, step:number) => void
+  onFocusSpan?: (spanId?:string)=>void
 }
 export default function TraceViewer({messages, criticalStep, selection, otel, gdeclaw, gdeclawArchiveId,
-  performanceTraceId, performanceSteps, deepCalls, sourceCalls, sources, callCategories, deliveryStep, onOpenCall}: Props) {
+  performanceTraceId, performanceSteps, deepCalls, sourceCalls, sources, callCategories, deliveryStep, onOpenCall, onFocusSpan}: Props) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<TraceCategory>('all')
   const [keyOnly,setKeyOnly] = useState(false)
@@ -70,6 +71,7 @@ export default function TraceViewer({messages, criticalStep, selection, otel, gd
     ?? current.find(({message})=>message.step===criticalStep) ?? current[0]
   const record = focused?.message
   const spanId = record && sourceCalls?.get(record.step)
+  useLayoutEffect(()=>onFocusSpan?.(spanId),[onFocusSpan,spanId])
   const showPreview = record && gdeclawArchiveId && spanId && /^(message|model|tool|trace|approval)\./.test(sources?.get(record.step)?.event_type ?? '')
   const evidence = selection?.step!=null && selection.step===record?.step ? selection : null
 

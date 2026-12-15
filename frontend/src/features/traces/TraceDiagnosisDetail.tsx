@@ -47,6 +47,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
 }) {
   const {busy,action,refresh,notify} = useWorkspace()
   const [view,setView] = useState<DetailView>(initialSelection ? 'execution' : 'overview')
+  const [replaySpan,setReplaySpan] = useState<string>()
   const [selected,setSelected] = useState<Evidence|null>(null)
   const [callFilter,setCallFilter] = useState<{category:CallFilter}|null>(null)
   const [dialog,setDialog] = useState<{kind:'review'|'export'; jobId:string}|null>(null)
@@ -121,7 +122,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
           {state.status === 'running' ? ' · ' + state.progress + '%' : ''}</span> : null}
         <div className="ws-actions">
           {actions}
-          <a className="secondary small" href={playgroundLink(trace.id)}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
+          <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
+            title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
           {!evidenceOnly && <button className="secondary small" disabled={job?.status !== 'completed'}
             onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
             <Download size={14} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
@@ -131,7 +133,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     </div>
   </>} overview={<TraceOverview trace={trace} job={job} critical={critical} onJump={jump} onFilter={showCalls}
     onReview={canReview ? openReview : undefined} onAnalysis={()=>setView('analysis')}/>}
-    execution={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={callFilter ? null : selection}
+    execution={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={callFilter ? null : selection} onReplaySpan={setReplaySpan}
       callFilter={callFilter} delivery={delivery}/>}
     analysis={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
       onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}

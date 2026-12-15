@@ -1,6 +1,6 @@
 import {executionMainline,type MainlineRow} from './executionMainline'
 import RequestContext from './RequestContext'
-import {useEffect, useId, useMemo, useRef, useState} from 'react'
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import type {Evidence, QualityEvidence, Trace} from '../../types'
 import {playgroundLink} from '../playground/replayRequest'
 import {useResource} from '../../workspace'
@@ -25,6 +25,11 @@ interface Call extends CallSummary {
   output: unknown
   raw: unknown
   has_request?:boolean
+}
+
+function canReplay(call:Call,gdeclaw:boolean) {
+  if (gdeclaw) return !!call.has_request
+  return call.facts ? !!call.facts.model_request : !!call.input && callCategory(call.kind)==='model'
 }
 
 interface ExecutionView {
@@ -66,8 +71,7 @@ function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdecl
   const opening = call.phase==='start'
   const closing = call.phase==='end'
   const outputOnly = call.phase==='output'
-  const hasModelInput = gdeclaw ? !!call.has_request : call.facts ? call.facts.model_request : !!call.input
-    && callCategory(call.kind)==='model'
+  const hasModelInput = canReplay(call,gdeclaw)
   const facts = call.facts
   const hasSummary = facts && (facts.error || facts.reply || facts.tools?.length || facts.requested_tools?.length ||
     facts.message_count || facts.decision || facts.files?.length)
@@ -120,9 +124,10 @@ function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdecl
   </article>
 }
 
-export default function ExecutionTrace({trace, criticalStep, selection, delivery, callFilter}: {
+export default function ExecutionTrace({trace, criticalStep, selection, delivery, callFilter, onReplaySpan}: {
   trace: Trace; criticalStep: number | null; selection: Evidence | null; delivery?:QualityEvidence|null
   callFilter?:{category:CallFilter}|null
+  onReplaySpan?:(span?:string)=>void
 }) {
   const {deepagent, otel, gdeclaw, messages, input_format} = trace.data
   const path = `/traces/${trace.id}`
@@ -132,6 +137,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   const [tab, setTab] = useState<string>()
   const [focusedSpan, setFocusedSpan] = useState<string | null>(null)
   const [focusedStep, setFocusedStep] = useState<Evidence | null>(null)
+  const [stepSpan,setStepSpan] = useState<string>()
   const [query, setQuery] = useState('')
   const indexed = !!gdeclaw?.archive?.indexed
   const [category,setCategory] = useState<TraceCategory>('primary')
@@ -242,6 +248,9 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   }
   const focus = current.find(call=>call.rowId===focusedSpan) ?? current.find(isCritical)
     ?? (deep && filter==='primary' ? current.find(call=>call.issue) : undefined) ?? current[0]
+  const replayCall = active==='steps' ? stepSpan && byId.get(stepSpan) : active==='calls' ? focus : undefined
+  const replaySpan = replayCall && canReplay(replayCall,!!gdeclaw) ? replayCall.span_id : undefined
+  useLayoutEffect(()=>onReplaySpan?.(replaySpan),[onReplaySpan,replaySpan])
   useEffect(()=>{
     if (active!=='calls' || !focus) return
     const list = callViewport.current
@@ -312,7 +321,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       }}/> : null}
     {active === 'steps' && (!loading || selection) ? <div className="execution-messages"
       role={tabs.length > 1 ? 'tabpanel' : undefined} id={`${tabsId}-panel-steps`} aria-labelledby={tabs.length > 1 ? `${tabsId}-tab-steps` : undefined}>
-      <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw}
+      <TraceViewer messages={messages} criticalStep={criticalStep} selection={focusedStep} otel={otel} gdeclaw={!!gdeclaw} onFocusSpan={setStepSpan}
         gdeclawArchiveId={gdeclaw?.archive && (gdeclaw.archive.indexed || !gdeclaw.archive.events_inlined) ? trace.id : undefined}
         performanceTraceId={gdeclaw ? trace.id : undefined} performanceSteps={performanceSteps}
         deepCalls={deep ? byId : undefined} sourceCalls={byStep} sources={sources} callCategories={callCategories} deliveryStep={delivery?.step} onOpenCall={openCall}/>

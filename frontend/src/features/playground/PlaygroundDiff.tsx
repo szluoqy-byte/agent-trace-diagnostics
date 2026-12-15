@@ -1,4 +1,4 @@
-import {Fragment, useMemo} from 'react'
+import {Fragment, useMemo, useState} from 'react'
 import {diffChars, diffLines} from 'diff'
 
 interface DiffBlock {
@@ -14,14 +14,12 @@ function splitLines(text:string) {
 }
 
 function diffBlocks(before:string, after:string) {
+  if (before === after) return {blocks:[], fallback:false}
   const changes = diffLines(before, after, {timeout:60, maxEditLength:2500})
-  const sources = changes ?? [
-    {value:before, added:false, removed:true},
-    {value:after, added:true, removed:false},
-  ]
+  if (!changes) return {blocks:[], fallback:true}
   let original = 1
   let updated = 1
-  const blocks = sources.map((change):DiffBlock => {
+  const blocks = changes.map((change):DiffBlock => {
     const lines = splitLines(change.value)
     const block:DiffBlock = {
       kind:change.added ? 'added' : change.removed ? 'removed' : '',
@@ -45,7 +43,15 @@ function diffBlocks(before:string, after:string) {
     )
     previous.inline = next.inline = inline
   }
-  return {blocks, fallback:!changes}
+  return {blocks, fallback:false}
+}
+
+function UnchangedLines({block}:{block:DiffBlock}) {
+  const [open,setOpen]=useState(false)
+  return <details open={open}>
+    <summary onClick={e=>{e.preventDefault();setOpen(!open)}}>{open?'收起':'展开'} {block.lines.length} 行相同内容</summary>
+    {open?<DiffRows block={block}/>:null}
+  </details>
 }
 
 function DiffRows({block}: {block:DiffBlock}) {
@@ -68,19 +74,19 @@ export default function PlaygroundDiff({before, after, originalLabel, updatedLab
   before:string; after:string; originalLabel:string; updatedLabel:string
 }) {
   const {blocks, fallback} = useMemo(() => diffBlocks(before, after), [before, after])
+  if (before === after) return <p className="playground-comparison-note">内容一致</p>
   return <div className="playground-diff">
-    {before === after ? <p className="playground-comparison-note">内容一致</p>
-      : <div className="playground-diff-legend">
-        <span className="removed">− {originalLabel}</span><span className="added">+ {updatedLabel}</span>
-      </div>}
-    <div className="playground-diff-blocks">
-      <div className="playground-diff-header"><span>原始行</span><span>新行</span></div>
-      {fallback ? <p className="playground-comparison-note">内容较长，分别显示原始请求和更新后的请求。</p> : null}
-      {blocks.map((block, index) => !block.kind && block.lines.length > 6
-        ? <details key={index}>
-          <summary>展开 {block.lines.length} 行相同内容</summary><DiffRows block={block}/>
-        </details>
-        : <DiffRows key={index} block={block}/>)}
+    <div className="playground-diff-legend">
+      <span className="removed">− {originalLabel}</span><span className="added">+ {updatedLabel}</span>
     </div>
+    {fallback ? <div className="playground-output">
+      <p className="playground-comparison-note">内容较长，分别显示原始请求和更新后的请求。</p>
+      <h4>{originalLabel}</h4><pre>{before}</pre><h4>{updatedLabel}</h4><pre>{after}</pre>
+    </div>:<div className="playground-diff-blocks">
+      <div className="playground-diff-header"><span>原始行</span><span>新行</span></div>
+      {blocks.map((block, index) => !block.kind && block.lines.length > 6
+        ? <UnchangedLines key={index} block={block}/>
+        : <DiffRows key={index} block={block}/>)}
+    </div>}
   </div>
 }

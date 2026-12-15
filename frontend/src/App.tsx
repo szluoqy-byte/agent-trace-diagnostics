@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Settings,X,CircleCheck} from 'lucide-react'
 import {PRODUCT_NAME,uiText} from './branding'
 import SystemSettings from './features/settings/SystemSettings'
@@ -14,11 +14,11 @@ import TrajectoryDetail from './features/traces/TrajectoryDetail'
 import TraceLibrary from './features/traces/TraceLibrary'
 import PatternDetail from './features/patterns/PatternDetail'
 import LibraryTraceDetail from './features/traces/LibraryTraceDetail'
-import Playground from './features/playground/Playground'
 import {libraryFilterQuery,libraryPath} from './features/traces/libraryState'
 import type {LibrarySelection} from './features/traces/libraryState'
 
 const home = '/library'
+const Playground = lazy(()=>import('./features/playground/Playground'))
 
 export default function App(){
   const [hash,setHash]=useState(()=>location.hash.slice(1)||home)
@@ -87,7 +87,9 @@ export default function App(){
     :page==='task'?<TaskDetail key={id} id={id} params={url.searchParams}/>:page==='trace'?<TrajectoryDetail id={id} traceId={traceId} params={url.searchParams}/>
     :page==='library'?<TraceLibrary params={url.searchParams} selected={librarySelection.filters===libraryFilters?librarySelection.items:[]} onSelect={items=>setLibrarySelection({filters:libraryFilters,items})}/>
     :page==='library-detail'?<LibraryTraceDetail key={id} id={id} params={url.searchParams} onDeleted={traceId=>setLibrarySelection(current=>({...current,items:current.items.filter(item=>item.id!==traceId)}))}/>
-    :page==='playground'?<Playground key={url.search} traceId={url.searchParams.get('trace')} initialSpan={url.searchParams.get('span')}/>
+    :page==='playground'?<Suspense fallback={<p role="status">正在加载 Playground…</p>}>
+      <Playground key={url.searchParams.get('trace')} traceId={url.searchParams.get('trace')} initialSpan={url.searchParams.get('span')}/>
+    </Suspense>
     :planned?<><div className="ws-heading"><h1>{planned}</h1></div><section className="ws-surface empty"><p>待规划</p></section></>
     :<div className="empty"><h1>页面不存在</h1><p>请检查链接，或返回轨迹库。</p><a href="#/library">返回轨迹库</a></div>}</div>:null}</main></div></div></WorkspaceContext>
 }
