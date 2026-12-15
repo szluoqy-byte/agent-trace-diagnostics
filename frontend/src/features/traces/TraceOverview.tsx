@@ -3,7 +3,7 @@ import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
 import {uiText} from '../../branding'
 import {useResource} from '../../workspace'
-import GDEClawPreview from './GDEClawPreview'
+import TraceConversation from './TraceConversation'
 import ExecutionSummaryPanel from './ExecutionSummaryPanel'
 import {eventLabel,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
 
@@ -110,7 +110,6 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
     ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '') : uiText(synthesis?.summary || report?.attribution?.summary)
     : ''
   const indexed = !!gdeclaw?.archive?.indexed
-  const roots = data?.calls.filter(call=>call.kind==='AGENT') ?? []
   const showExecution = (indexed || !!deepagent) && !job
   const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
@@ -159,20 +158,11 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         {loading ? <p role="status" className="muted">正在读取执行概况…</p> : null}
         {error && onFilter ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>概况读取失败，查看执行记录</button> : null}
         {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} data={data} onJump={onJump} onFilter={onFilter}/> : null}
-        {roots.filter(root=>root.facts?.entry).map(root=><section className="trace-reply-preview" key={root.span_id}>
-          <div className="trace-preview-heading">
-            <h3>Agent 输出{root.facts?.truncated ? '（节选）' : ''}</h3>
-            <button type="button" className="text-button" onClick={()=>onJump({span_id:root.span_id,quote:''})}>
-              查看调用 <ArrowRight size={15}/></button>
-          </div>
-          {root.facts?.reply ? <BriefText text={root.facts.reply} limit={380}/> :
-            <p className="muted">该 Agent 没有记录可展示的回复正文。</p>}
-        </section>)}
-        {indexed && roots.length===1 ? <GDEClawPreview traceId={trace.id} spanId={roots[0].span_id} replyOnly
-          onStep={step=>onJump({step,quote:''})}/> : null}
       </div>
     </section>
     <aside className="panel trace-overview-context" aria-label="任务与复核">
+      <TraceConversation key={trace.id} traceId={trace.id} task={trace.data.task_description}
+        supported={!!(deepagent || otel || gdeclaw)} onJump={onJump}/>
       {complete && !quality && !legacy && report?.attribution ? <section className="trace-review-state">
         <h3>复核状态</h3>
         <span className={`status-tag${!rejected && (review || job?.review_status==='waived') ? ' green' : ''}`}>{reviewLabel}</span>
@@ -180,7 +170,6 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
           <UserRoundCheck size={17} aria-hidden="true"/>{review ? '再次复核' : '人工复核'}
         </button> : null}
       </section> : null}
-      <section><h3>任务要求</h3><BriefText text={trace.data.task_description.trim() || '未记录任务要求。'} limit={240}/></section>
       {data?.calls.filter(root=>(root.facts?.entry || root.kind==='API') && root.facts?.files?.length).map(root=><section key={root.span_id}>
         <h3>输入附件</h3>{root.facts?.files?.map((name,i)=><p key={i}>{name}</p>)}
       </section>)}

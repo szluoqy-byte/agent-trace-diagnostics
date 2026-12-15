@@ -16,6 +16,7 @@ from tracelens.evaluation.samples import load_official_samples
 from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.sources import source_bundle, trace_with_source_summary
+from tracelens.trajectories.conversation_view import conversation_view
 from tracelens.trajectories.execution_view import workbench_execution
 from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
@@ -88,6 +89,14 @@ def attach_trace_routes(app, store, settings):
                 call.pop("resolved_completion", None)
                 call.pop("records", None)
         return view
+
+    @app.get("/api/traces/{trace_id}/conversation")
+    def trace_conversation(trace_id: str, offset: int = Query(0, ge=0)):
+        data = require_trace(store, trace_id, with_archive=True)["data"]
+        try:
+            return conversation_view(data, offset)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
 
     @app.get('/api/trace-library')
     def trace_library(
