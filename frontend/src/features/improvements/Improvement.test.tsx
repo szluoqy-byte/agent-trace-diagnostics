@@ -84,3 +84,43 @@ it('shows an empty scope without enabling an ungrounded generation', async () =>
   expect(screen.getByRole<HTMLButtonElement>('button',{name:'创建并生成建议'}).disabled).toBe(true)
   expect(post).not.toHaveBeenCalled()
 })
+
+it('copies the full original scope, goal, model and language into a new draft', async()=>{
+  const source={...report,config:{model_connection_id:'b',prompt_language:'en'},
+    snapshot:{...report.snapshot,goal:'审批校验',source_task_id:'task',source_run_id:'run',
+      records:[{trace_id:'included'},{trace_id:'excluded',reason:'rejected'}]}}
+  vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'?
+    {items:[{id:'a',name:'A',model:'default',is_default:true},{id:'b',name:'B',model:'other'}]}:
+    path.endsWith('/preview')?preview:source)
+  vi.mocked(post).mockResolvedValue({id:'copy'})
+  const go=vi.fn()
+  render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go,
+    action:async work=>work(),openSettings:vi.fn()}}>
+    <ImprovementCreate source="r" onCreated={vi.fn()}/>
+  </WorkspaceContext>)
+  await screen.findByText(/预计调用模型/)
+  const [,request]=vi.mocked(api).mock.calls.find(([path])=>path.endsWith('/preview'))!
+  const scope={trace_ids:['included','excluded'],source_task_id:'task',source_run_id:'run'}
+  expect(JSON.parse(String(request?.body))).toEqual(scope)
+  expect(screen.getByRole<HTMLInputElement>('radio',{name:/English/}).checked).toBe(true)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'保存草稿'}))
+  await waitFor(()=>expect(go).toHaveBeenCalledWith('/tasks/improvements/copy',true))
+  expect(post).toHaveBeenCalledWith('/improvement-tasks',{...scope,name:'专项 · 副本',goal:'审批校验',
+    start:false,revision:preview.revision,model_connection_id:'b',prompt_language:'en'})
+})
+
+it('requires an explicit new selection for legacy reports and a replacement for an unavailable model',async()=>{
+  vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'?
+    {items:[{id:'a',name:'A',model:'default',is_default:true}]}:
+    {...report,config:{model_connection_id:'deleted'}})
+  render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go:vi.fn(),
+    action:async work=>work(),openSettings:vi.fn()}}>
+    <ImprovementCreate source="old" onCreated={vi.fn()}/>
+  </WorkspaceContext>)
+  await screen.findByText(/原选模型不可用/)
+  expect(screen.getByText(/历史报告未保存完整轨迹范围/)).toBeTruthy()
+  expect(screen.getByRole<HTMLButtonElement>('button',{name:'保存草稿'}).disabled).toBe(true)
+  expect(vi.mocked(api).mock.calls.some(([path])=>path.endsWith('/preview'))).toBe(false)
+  expect(post).not.toHaveBeenCalled()
+})

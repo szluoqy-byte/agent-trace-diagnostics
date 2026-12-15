@@ -115,7 +115,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
 
   return <>
     <div className="ws-heading">
-      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「生成改进建议」。可跨任务、跨页选择。':'支持导入 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP。'}</p></div>
+      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。':'支持导入 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP。'}</p></div>
       <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept=".json,.jsonl,.zip,application/json,application/x-ndjson,application/zip"
         aria-label="选择要导入的轨迹文件" onChange={event => {void importFiles(Array.from(event.target.files ?? [])); event.target.value = ''}}/>
         <button className="secondary" disabled={importing} onClick={() => importInput.current?.click()}><Upload size={15}/>{importing ? '正在导入…' : '导入轨迹'}</button>
@@ -165,10 +165,10 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <div className="ws-actions">
         <button className="primary small" disabled={selectionBusy || !selected.length || !!reuseBlock} onClick={() =>
           openLibraryTask(params, currentSelection)}>
-          <Play size={14}/>启动分析
+          <Play size={14}/>新建诊断任务
         </button>
-        <button type="button" className="secondary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
-          onClick={()=>openImprovement({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>生成改进建议</button>
+        <button type="button" className="primary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
+          onClick={()=>openImprovement({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>新建改进建议任务</button>
         <button type="button" className="secondary small" disabled={selectionBusy || !hasUnknownSelection}
           onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>批量补充业务结果</button>
         <button type="button" className="secondary small" disabled={selectionBusy || selected.length !== 1}

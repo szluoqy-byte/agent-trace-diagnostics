@@ -154,3 +154,32 @@ def test_reanalysis_retains_pinned_evidence_until_improvement_deletion(tmp_path)
     assert client.delete('/api/tasks/'+task_id).status_code == 200
     store.prune_superseded_runs()
     assert store.job(job_id) is None and store.job(new_job)
+
+
+def test_improvement_draft_start_and_explicit_restart(tmp_path, provider):
+    url, requests, _ = provider
+    app = create_app(Settings(data_dir=tmp_path, base_url=url, model='default'))
+    client, store = TestClient(app), app.state.store
+    _, job, origin = diagnosed(client, store, delegated_trace(), '审批诊断')
+    body = submit(origin, client.post(PATH+'/preview', json=origin).json())
+    draft = client.post(PATH, json={**body, 'start': False, 'model_connection_id': None}).json()
+    path = PATH+'/'+draft['id']
+    frozen = client.get(path).json()['snapshot']
+    assert draft['status'] == 'draft' and store.claim_task_improvement() is None
+    assert client.get('/api/tasks?kind=improvement').json()[0]['status'] == 'draft'
+    assert client.post(path+'/retry').status_code == 409
+    model = store.model_connections.add(name='other', base_url=url, api_key='protected', model='other')
+    config = {'model_connection_id': model}
+    assert client.post(path+'/start', json={**config, 'restart':True}).status_code == 409
+    assert client.post(path+'/start', json={'model_connection_id':'missing'}).status_code == 409
+    assert client.post(path+'/start', json=config).status_code == 200
+    assert client.post(path+'/start', json=config).status_code == 409
+    assert store.claim_task_improvement()['model'] == 'other'
+    store.update_task_improvement(draft['id'], {'a':{'status':'completed'}}, status='completed')
+    assert client.post(path+'/start', json=config).status_code == 409
+    assert client.get(path).json()['results']
+    assert client.post(path+'/start', json={'model_connection_id':'environment','restart':True}).status_code == 200
+    current = client.get(path).json()
+    assert current['model'] == 'default' and current['results'] == {}
+    assert current['snapshot'] == frozen and job in current['available_jobs']
+    assert len(store.tasks('improvement')) == 1 and not requests

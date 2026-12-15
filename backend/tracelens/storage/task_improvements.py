@@ -66,7 +66,7 @@ class TaskImprovementStore:
             db.execute('BEGIN')
             return build_scope(db, task_id, run_id, trace_ids, goal)
 
-    def create_improvement(self, name, config, scope, expected):
+    def create_improvement(self, name, config, scope, expected, *, start=True):
         from tracelens.storage.sqlite import now
         task_id = uuid.uuid4().hex
         ids = [record['trace_id'] for record in scope['records']]
@@ -77,8 +77,22 @@ class TaskImprovementStore:
                 raise ValueError('诊断、复核或业务结果已更新，请刷新分析范围后重新确认。')
             if not scope['agents']:
                 raise ValueError('没有符合条件的失败轨迹，请调整选择。')
-            self._insert_improvement(db, task_id, name, now(), config, scope, 'queued', {})
+            self._insert_improvement(db, task_id, name, now(), config, scope, 'queued' if start else 'draft', {})
         return task_id
+
+    def start_improvement(self, task_id, config, *, restart):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT status,run_id FROM task_improvements WHERE id=?', (task_id,)).fetchone()
+            allowed = {'completed', 'partial', 'failed'} if restart else {'draft'}
+            if not row or row['status'] not in allowed:
+                raise ValueError('当前任务状态不允许此操作，请刷新后重试。')
+            if row['run_id']:
+                raise ValueError('历史报告请复制为独立任务后再生成。')
+            db.execute("""UPDATE task_improvements SET status='queued',error=NULL,results='{}',model=?,config=?
+                          WHERE id=?""", (config['model'], json.dumps(config), task_id))
+            db.execute('UPDATE analysis_tasks SET model_connection_id=? WHERE id=?',
+                       (config['model_connection_id'], task_id))
 
     def improvement_summaries(self):
         with self.connect() as db:

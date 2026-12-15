@@ -29,12 +29,18 @@ class ImprovementScope(Contract):
         return self
 
 
+class ImprovementStart(Contract):
+    model_connection_id: str = Field(min_length=1, max_length=100)
+    restart: bool = False
+
+
 class ImprovementCreate(ImprovementScope):
     revision: str = Field(min_length=64, max_length=64)
     name: str = Field(min_length=1, max_length=100)
     goal: str = Field(default='', max_length=1000)
     prompt_language: Literal['zh', 'en'] = 'zh'
-    model_connection_id: str = Field(min_length=1, max_length=100)
+    model_connection_id: str | None = Field(default=None, min_length=1, max_length=100)
+    start: bool = True
 
 
 def register_improvements(router, store, settings, checked):
@@ -46,18 +52,27 @@ def register_improvements(router, store, settings, checked):
     def inspect_inputs(body: ImprovementScope):
         return preview(resolve(body))
 
+    def configuration(model_id, language, start=True):
+        if start and not model_id:
+            raise HTTPException(422, '请选择分析模型。')
+        execution, connection_id = checked(lambda: selected_execution(store, settings, model_id))
+        if start and not execution.ready:
+            raise HTTPException(409, '所选分析模型不可用，请检查系统设置。')
+        config = snapshot(execution, connection_id, language)
+        config.pop('engine')
+        config.pop('upstream_commit')
+        return config
+
     @router.post('/improvement-tasks')
     def create(body: ImprovementCreate):
         if not body.name.strip():
             raise HTTPException(422, '请输入任务名称。')
-        execution, connection_id = checked(lambda: selected_execution(store, settings, body.model_connection_id))
-        if not execution.ready:
-            raise HTTPException(409, '所选分析模型不可用，请检查系统设置。')
-        config = snapshot(execution, connection_id, body.prompt_language)
-        config.pop('engine')
-        config.pop('upstream_commit')
+        config = configuration(body.model_connection_id, body.prompt_language, body.start)
         scope = resolve(body, body.goal.strip())
-        task_id = checked(lambda: store.create_improvement(body.name.strip(), config, scope, body.revision))
+        task_id = checked(lambda: store.create_improvement(body.name.strip(), config, scope, body.revision, start=body.start))
+        if not body.start:
+            log_event('improvement.draft_saved', task_id=task_id, trace_count=scope['included'])
+            return {'id': task_id, 'status': 'draft'}
         log_event('improvement.scheduled', task_id=task_id, report_id=task_id,
                   trace_count=scope['included'], outcome='queued')
         return {'id': task_id, 'status': 'queued'}
@@ -68,6 +83,16 @@ def register_improvements(router, store, settings, checked):
         if not result:
             raise HTTPException(404, '改进建议任务不存在。')
         return result
+
+    @router.post('/improvement-tasks/{task_id}/start')
+    def start(task_id: str, body: ImprovementStart):
+        original = store.improvement_config(task_id)
+        if original is None:
+            raise HTTPException(404, '改进建议任务不存在。')
+        config = configuration(body.model_connection_id, original.get('prompt_language', 'en'))
+        checked(lambda: store.start_improvement(task_id, config, restart=body.restart))
+        log_event('improvement.scheduled', task_id=task_id, report_id=task_id, outcome='queued')
+        return {'id': task_id, 'status': 'queued'}
 
     @router.post('/improvement-tasks/{task_id}/retry')
     def retry(task_id: str):

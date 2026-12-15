@@ -8,7 +8,7 @@ import {WorkspaceContext} from '../../workspace'
 vi.mock('../../api', async importOriginal => ({...await importOriginal<typeof import('../../api')>(), api:vi.fn(), post:vi.fn()}))
 afterEach(() => {cleanup(); vi.clearAllMocks()})
 
-function renderUpload() {
+function renderUpload(source:string|null=null) {
   const request = vi.mocked(api).getMockImplementation()
   vi.mocked(api).mockImplementation((path, options) => path === '/model-configurations'
     ? Promise.resolve({items:[
@@ -19,7 +19,7 @@ function renderUpload() {
   render(<WorkspaceContext value={{
     config: null, busy: false, version: 0,
     action: async work => work(), notify: vi.fn(), refresh: vi.fn(), go: vi.fn(), openSettings: vi.fn(),
-  }}><TaskCreate source={null}/></WorkspaceContext>)
+  }}><TaskCreate source={source}/></WorkspaceContext>)
 }
 
 it('accepts DeepAgent and OTel through the shared uploader', async () => {
@@ -130,4 +130,14 @@ it('preselects Standard, describes when to use each level, and saves Deep', asyn
   for(const field of ['agent','version','goal','auto_feedback'])expect(payload).not.toHaveProperty(field)
   fireEvent.click(screen.getByRole('button',{name:'创建并开始分析'}))
   expect(post).toHaveBeenLastCalledWith('/tasks', expect.objectContaining({model_connection_id:'alternate', start:true}))
+})
+
+it('keeps the selected non-default diagnosis model and depth when copying a task',async()=>{
+  vi.mocked(api).mockResolvedValue({id:'original',name:'审批诊断',model_connection_id:'alternate',
+    prompt_language:'en',diagnosis_mode:'deep',input_count:1,counts:{business_failed:1},formats:['deepagent']})
+  renderUpload('original')
+  await screen.findByDisplayValue('审批诊断 · 副本')
+  fireEvent.click(screen.getByRole('button',{name:'保存草稿'}))
+  expect(post).toHaveBeenCalledWith('/tasks',expect.objectContaining({start:false,source_task_id:'original',
+    diagnosis_mode:'deep',prompt_language:'en',model_connection_id:'alternate'}))
 })

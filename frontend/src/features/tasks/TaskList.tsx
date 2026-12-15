@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react'
-import {Plus, Copy, Sparkles} from 'lucide-react'
+import {CopyTask} from './TaskControls'
+import {Plus} from 'lucide-react'
 import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
 import Pagination from '../../components/Pagination'
 import TableSelection from '../../components/TableSelection'
@@ -34,8 +35,8 @@ export default function TaskList(){
     })
   }
   return <><div className="ws-heading"><div><h1>分析任务</h1><p>查看轨迹诊断和基于诊断证据生成的改进建议。</p></div><div className="ws-actions">
-    <a className="secondary" href="#/library?business=failed&diagnosis=completed&intent=improvement"><Sparkles size={15}/>选择轨迹生成建议</a>
-    <a className="primary" href="#/tasks/new"><Plus size={16}/>新建诊断任务</a></div></div>
+    <a className="primary" href="#/tasks/new"><Plus size={16}/>新建诊断任务</a>
+    <a className="primary" href="#/tasks/improvements/new"><Plus size={16}/>新建改进建议任务</a></div></div>
   <div className="ws-toolbar">
     <div className="ws-segments">{[['all','全部任务'],['attention','需处理'],['completed','已完成'],['draft','草稿']].map(([id,label])=><button key={id} className={status===id?'active':''} aria-pressed={status===id} onClick={()=>updateFilters({search,status:id})}>{label}</button>)}</div>
     <div className="ws-actions">
@@ -72,19 +73,20 @@ export default function TaskList(){
           <td data-label="轨迹数">{t.input_count} 条{improvement?<small>纳入 {t.included} 条</small>:null}</td>
           <td data-label="状态"><Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:undefined}</Badge>
             {t.counts.failed?<small className="ws-error">{t.counts.failed} 条分析失败</small>:null}</td>
-          <td data-label="处理进度或结果">{pattern?<span>{t.counts.repeated} 个重复模式</span>:
-            improvement?<span>{['running','queued'].includes(t.status)?`已处理 ${t.processed} / ${t.agent_count} 组`:`${t.suggestions} 条建议`}</span>
-            :<><span>{t.counts.completed??0} / {t.input_count}</span><progress aria-label={t.name+'诊断进度'} max={t.input_count||1} value={t.counts.completed??0}/></>}</td>
+          <td data-label="处理进度或结果">{t.status==='draft'?<span>尚未启动</span>:pattern?<span>{t.counts.repeated} 个重复模式</span>:
+            <><span>{improvement?(['running','queued'].includes(t.status)?`已处理 ${t.processed} / ${t.agent_count} 组`:`${t.suggestions} 条建议`):`${t.counts.completed??0} / ${t.input_count}`}</span>
+              <progress aria-label={t.name+(improvement?'生成进度':'诊断进度')} max={(improvement?t.agent_count:t.input_count)||1}
+                value={(improvement?t.processed:t.counts.completed)??0}/></>}</td>
           <td className="muted" data-label="创建时间">{dateLabel(t.created_at)}</td>
           <td><div className="ws-actions"><a href={href}>查看</a>
-            {!pattern&&!improvement?<a className="ws-copy" aria-label={`复制 ${t.name}`} href={`#/tasks/new?source=${t.id}`}><Copy size={13}/>复制任务</a>:null}
+            {!pattern?<CopyTask id={t.id} kind={improvement?'improvement':'diagnosis'} name={t.name}/>:null}
             <DeleteRecord id={t.id} name={t.name} kind={t.kind??'diagnosis'} compact onDeleted={()=>selectTasks([t.id],false)}/>
           </div></td></tr>
         })}</tbody>
       </table>
       {!filtered.length && !error ? <div className="empty" role="status">
         {tasks?.length ? <><h3>没有符合筛选条件的任务</h3><p>调整搜索关键词或清除筛选条件后重试。</p></> :
-          tasks ? <><h3>暂无分析任务</h3><p>新建任务并上传待诊断的轨迹。</p></> : <p>正在加载分析任务…</p>}
+          tasks ? <><h3>暂无分析任务</h3><p>可新建诊断任务，或基于已诊断的轨迹生成改进建议。</p></> : <p>正在加载分析任务…</p>}
       </div> : null}
     </div>
     {tasks?.length ? <Pagination entity="任务" unit="个" page={page} pages={pages} pageSize={pageSize} total={filtered.length} onPage={setPage} onSize={size=>{setPageSize(size);setPage(1)}}/> : null}

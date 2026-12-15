@@ -47,7 +47,7 @@ export default function App(){
   const patterns=parts[0]==='tasks'&&id==='patterns'
   const patternId=parts[2]
   const fromLibrary=page==='new'&&url.searchParams.get('from')==='library'
-  const libraryActive=parts[0]==='library'||fromLibrary
+  const libraryActive=parts[0]==='library'
   const returnParams=new URLSearchParams(url.searchParams)
   returnParams.delete('from')
   const selection:LibrarySelection[]=fromLibrary?workspaceState?.librarySelection??[]:[]
@@ -65,7 +65,7 @@ export default function App(){
   return <WorkspaceContext value={{openSettings,config,version,busy,action,notify:setNotice,refresh,go}}><div className="task-workbench"><header className="app-header"><a className="brand" href="#/library"><TraceMark/><strong>{PRODUCT_NAME}</strong></a></header><div className="ws-layout">
     <aside className="ws-sidebar"><nav className="ws-sidebar-nav" aria-label="工作台导航">
       <a href="#/library" aria-current={!settingsPage&&libraryActive?'page':undefined}>轨迹库</a>
-      <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'&&!fromLibrary?'page':undefined}>分析任务</a>
+      <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'?'page':undefined}>分析任务</a>
       <a href="#/playground" aria-current={!settingsPage&&url.pathname==='/playground'?'page':undefined}>Playground</a>
       <a href="#/knowledge" aria-current={!settingsPage&&url.pathname==='/knowledge'?'page':undefined}>诊断知识库</a>
       <div className="ws-sidebar-bottom">
@@ -78,7 +78,7 @@ export default function App(){
     <main ref={main} className={`ws-main${fitPage?' ws-fit-main':''}`}>{error||configError?<div role="alert" className="alert error"><span>{uiText(error||configError)}</span>{error?<button aria-label="关闭错误" onClick={()=>setError('')}><X size={16}/></button>:<button onClick={refresh}>重试</button>}</div>:null}{notice?<div role="status" className="alert notice ws-toast"><CircleCheck size={16}/><span>{uiText(notice)}</span><button aria-label="关闭提示" onClick={()=>setNotice('')}><X size={16}/></button></div>:null}
   {settingsPage?<SystemSettings onBack={settingsBack?closeSettings:undefined} initialPurpose={page==='playground'?'playground':'diagnosis'}/>:null}
   {!settingsPage||settingsBack?<div hidden={settingsPage} className={!settingsPage&&fitPage?'ws-fit-route':undefined}>
-  {improvements&&patternId==='new'?<ImprovementCreate selection={workspaceState?.improvement} onCreated={clearLibrarySelection}/>
+  {improvements&&patternId==='new'?<ImprovementCreate key={url.search} source={url.searchParams.get('source')} selection={workspaceState?.improvement} onCreated={clearLibrarySelection}/>
     :improvements&&patternId&&parts[3]==='traces'&&parts[4]?<ImprovementEvidence id={patternId} traceId={parts[4]} params={url.searchParams}/>
     :improvements&&patternId?<ImprovementDetail key={patternId} id={patternId} params={url.searchParams}/>
     :patterns&&patternId?<PatternDetail key={patternId} id={patternId} requestedRun={url.searchParams.get('run')} requestedPattern={url.searchParams.get('pattern_id')}/>

@@ -1,4 +1,4 @@
-export type ImprovementStatus = 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
+export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
 export const sources = {confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 分歧或结果不完整'}
 export const exclusions: Record<string,string> = {
   succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
@@ -7,7 +7,7 @@ export const exclusions: Record<string,string> = {
   business_outdated:'业务结果或偏差说明已更新，待重新分析',
 }
 export const statusLabels:Record<ImprovementStatus,string> = {
-  queued:'排队中', running:'生成中', completed:'已完成', partial:'部分完成', failed:'生成失败', insufficient:'可用证据不足',
+  draft:'草稿', queued:'排队中', running:'生成中', completed:'已完成', partial:'部分完成', failed:'生成失败', insufficient:'可用证据不足',
 }
 export const active = (status:ImprovementStatus) => status==='queued' || status==='running'
 
@@ -33,9 +33,10 @@ export type Preview = Counts & {
 }
 export type Improvement = {
   id:string; name:string; status:ImprovementStatus; model:string; created_at:string; error?:string
-  config:{prompt_language?:string; timeout?:number; max_tokens?:number; max_retries?:number}
+  run_id?:string|null
+  config:{model_connection_id?:string;prompt_language?:string; timeout?:number; max_tokens?:number; max_retries?:number}
   available_jobs:string[]
-  snapshot:Counts & {version:string; agents:AgentGroup[]; goal:string; source_task_id?:string; records?:ScopeRecord[]}
+  snapshot:Counts & {version:string; agents:AgentGroup[]; goal:string; source_task_id?:string; source_run_id?:string; records?:ScopeRecord[]}
   results:Record<string,GroupResult>
 }
 

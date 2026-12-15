@@ -137,10 +137,6 @@
 .library-table .library-source{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-status-filters{flex:none;flex-wrap:wrap;margin-bottom:5px}
 .library-status-filters button[aria-pressed=true]{background:#eef1ff;color:var(--accent)}
-.library-start-form>.ws-form-section{max-width:960px;margin:0 0 16px}
-.library-start-form .library-inputs{margin:0 0 20px}
-.library-start-form .ws-start-actions{flex-direction:row;flex-wrap:wrap;margin-top:18px}
-.library-start-form .ws-start-actions button{width:auto;padding-inline:15px}
 .library-history{padding:18px}
 .library-history h2{font-size:15px;margin:0 0 12px}
 .library-history :is(p,ul,.error-inline)+h2{margin-top:24px}
@@ -457,6 +453,11 @@
 .ws-table-frame>.ws-table-scroll :is(th,td){padding-block:10px}
 .ws-table-frame>.ws-pagination{flex-shrink:0;padding:9px 14px}
 .ws-table-frame>.empty{min-height:0;overflow:auto;padding:16px}
+@media(min-width:1051px){
+  .ws-task-title{flex-wrap:nowrap}
+  .ws-task-title h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ws-heading:has(.ws-task-title)>.ws-actions{flex-shrink:0}
+}
 .ws-task-frame,.ws-task-frame>.ws-table-scroll{flex:1}
 @media(min-width:651px){
   /* Keep task columns in place across filters, leaving the remaining space for the task name. */

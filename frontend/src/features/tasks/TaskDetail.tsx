@@ -3,10 +3,10 @@ import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
 import {openImprovement,improvementPath} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Copy,Download,Play,RotateCcw,Sparkles} from 'lucide-react'
+import {Play,RotateCcw,Sparkles} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
-import DeleteRecord from '../../components/DeleteRecord'
+import {TaskActions} from './TaskControls'
 import {Dialog} from '../../components/Dialog'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
@@ -67,8 +67,9 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
   if(!task)return <div className="empty">正在读取任务…</div>
   const active=task.counts.running>0||task.counts.queued>0||!!run?.improvement_active
   const taskContext=[task.agent,task.version,task.goal].filter(Boolean).join(' · ')
-  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>任务详情</span></div><div className="ws-heading"><div><div className="ws-heading-title"><h1>{task.name}</h1><Badge value={run?.status??task.status}/></div>{taskContext ? <p className="ws-task-context" title={taskContext}>{taskContext}</p> : null}</div><div className="ws-actions"><a className="secondary" href={`#/tasks/new?source=${id}`}><Copy size={15}/>复制任务</a>{run?<a className="secondary" href={`/api/tasks/${id}/runs/${run.id}/export`} download><Download size={15}/>导出当前分析</a>:null}<DeleteRecord id={id} name={task.name} kind="diagnosis"
-    blocked={active?'仍有诊断或改进建议在排队或运行，请处理完成后再删除。':undefined} onDeleted={()=>go('/tasks',true)}/></div></div>
+  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>轨迹诊断</span></div><div className="ws-heading"><div><div className="ws-heading-title ws-task-title"><h1 title={task.name}>{task.name}</h1><Badge value={run?.status??task.status}/></div>{taskContext ? <p className="ws-task-context" title={taskContext}>{taskContext}</p> : null}</div><TaskActions kind="diagnosis" id={id} name={task.name}
+    exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
+    blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}/></div>
   {run?<div className="ws-run-row">
     <span className="muted">{String(run.config.model||'历史配置')} · {diagnosisDepthLabel((run.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug')} · {run.config.concurrency?`轨迹并发上限 ${run.config.concurrency}`:'未记录并发上限'}</span>
     <div><button type="button" className="secondary" disabled={busy}

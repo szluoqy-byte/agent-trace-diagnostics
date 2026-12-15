@@ -1,9 +1,11 @@
 import {useEffect, useState} from 'react'
-import {ArrowLeft, RefreshCw, Sparkles} from 'lucide-react'
+import {RefreshCw, Plus} from 'lucide-react'
 import {api,post} from '../../api'
-import {useWorkspace} from '../../workspace'
+import {useResource, useWorkspace} from '../../workspace'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
-import {exclusions, improvementPath, type Preview, type ScopeRequest} from './improvements'
+import {exclusions, improvementPath, type Preview, type Improvement, type ScopeRequest} from './improvements'
+import {copyName,PromptLanguage,TaskCreateHeader,TaskSubmit} from '../tasks/TaskControls'
+import ImprovementPicker from './ImprovementPicker'
 import ScopeTable from './ScopeTable'
 
 function Range({preview}:{preview:Preview}) {
@@ -41,19 +43,35 @@ function Range({preview}:{preview:Preview}) {
   </>
 }
 
-export default function ImprovementCreate({selection,onCreated}:{
-  selection?:{scope:ScopeRequest;back:string}; onCreated:()=>void
-}) {
+type Props={source?:string|null;selection?:{scope:ScopeRequest;back:string};onCreated:()=>void}
+
+export default function ImprovementCreate(props:Props) {
+  const {source}=props
+  const {data,error}=useResource<Improvement>(source?'/improvement-tasks/'+encodeURIComponent(source):null)
+  if(source&&!data)return <div className="empty">{error?<><p role="alert">{error}</p><a href="#/tasks">返回分析任务</a></>:'正在读取来源任务…'}</div>
+  return <CreateForm {...props} original={data}/>
+}
+
+function copyScope(original:Improvement):ScopeRequest|undefined {
+  const {records,source_task_id,source_run_id}=original.snapshot
+  if(!records?.length)return
+  return {trace_ids:records.map(row=>row.trace_id),source_task_id,source_run_id}
+}
+
+function CreateForm({original,selection,onCreated}:Props & {original:Improvement|null}) {
   const {busy,action,go}=useWorkspace()
-  const [customName,setName]=useState<string|null>(null)
+  const [picker,setPicker]=useState(false)
+  const [scope,setScope]=useState(()=>original?copyScope(original):selection?.scope)
+  const [customName,setName]=useState<string|null>(()=>original?copyName(original.name):null)
   const [today]=useState(()=>new Date().toLocaleDateString('sv-SE'))
-  const [goal,setGoal]=useState(''), [language,setLanguage]=useState<'zh'|'en'>('zh')
-  const [model,setModel]=useState('')
-  const models=useDiagnosisModels(model,!!selection)
+  const [goal,setGoal]=useState(original?.snapshot.goal??'')
+  const [language,setLanguage]=useState<'zh'|'en'>(original?.config.prompt_language==='en'?'en':'zh')
+  const [model,setModel]=useState(original?.config.model_connection_id??'')
+  const models=useDiagnosisModels(model)
   const [preview,setPreview]=useState<Preview|null>(null)
   const [error,setError]=useState(''), [loadError,setLoadError]=useState('')
   const [reload,setReload]=useState(0)
-  const body=JSON.stringify(selection?.scope)
+  const body=JSON.stringify(scope)
   useEffect(()=>{
     if(!body)return
     const controller=new AbortController()
@@ -63,46 +81,62 @@ export default function ImprovementCreate({selection,onCreated}:{
       .catch(err=>{if(!controller.signal.aborted)setLoadError(err.message)})
     return ()=>controller.abort()
   },[body,reload])
-  if(!selection)return <div className="empty"><h1>请先选择轨迹</h1><a href="#/library?business=failed">前往轨迹库</a></div>
-  const fromTask=!!selection.scope.source_run_id
+  function choose(next:ScopeRequest){
+    setPicker(false);setPreview(null);setScope(next);setReload(n=>n+1)
+  }
+  const fromTask=!!scope?.source_run_id
   const origin=fromTask?preview?.records[0]?.task_name:preview?.agents.length===1?preview.agents[0].name:null
   const name=customName??((origin||'Agent').slice(0,74)+' 改进建议 · '+today)
-  async function create() {
-    if(!preview?.included || !models.selected || !name.trim())return
+  const ready=!!preview?.included&&!!name.trim()&&!busy&&!models.loading&&!models.missing&&!models.error
+  async function create(start:boolean) {
+    if(!ready||!preview||!scope||(start&&!models.selected))return
     const response=await action(()=>post<{id:string}>('/improvement-tasks',{
-      ...selection?.scope, revision:preview.revision, name:name.trim(), goal:goal.trim(),
-      model_connection_id:models.selected?.id, prompt_language:language,
-    }),'改进建议任务已创建',setError)
-    if(response){if(!fromTask)onCreated();go(improvementPath(response.id),true)}
+      ...scope, revision:preview.revision, name:name.trim(), goal:goal.trim(),
+      model_connection_id:models.selected?.id, prompt_language:language, start,
+    }),start?'改进建议任务已创建':'草稿已保存，尚未启动分析',setError)
+    if(response){if(selection?.scope.trace_ids&&!selection.scope.source_run_id)onCreated();go(improvementPath(response.id),true)}
   }
   return <>
-    <div className="ws-heading"><div><h1>新建改进建议任务</h1>
-      <p>{fromTask?'使用来源任务当时的业务结果和诊断。':'使用轨迹库当前可用的诊断结果。'}优先采用本次诊断的人工结论，已驳回的结果不纳入。</p></div>
-      <a className="secondary" href={'#'+selection.back}><ArrowLeft size={15}/>返回调整选择</a>
-    </div>
-    <div className="imp-create">
-      <section className="ws-surface imp-range">
-        <header><h2>分析范围</h2><button type="button" className="text-button" disabled={busy||(!preview&&!loadError)} onClick={()=>setReload(v=>v+1)}><RefreshCw size={14}/>刷新范围</button></header>
-        {loadError?<p role="alert" className="error-inline">{loadError}</p>:preview?<Range preview={preview}/>:<p role="status">正在核对诊断和证据…</p>}
-      </section>
-      <form className="ws-surface imp-settings" onSubmit={e=>{e.preventDefault();void create()}}>
-        <div className="ws-content-scroll">
-          <h2>任务配置</h2>
+    <TaskCreateHeader kind="improvement" copy={!!original} back={selection?'#'+selection.back:undefined}
+      description="按 Agent 汇总失败轨迹的诊断证据。优先采用人工结论，已驳回的结果不纳入。"/>
+    <div className="ws-create-layout">
+      <div>
+        <section className="ws-surface ws-form-section">
+          <h2><span>1</span>任务信息</h2>
           <label>任务名称<input required value={name} maxLength={100} onChange={e=>setName(e.target.value)}/></label>
-          <label>优化目标（可选）<textarea maxLength={1000} value={goal} rows={3} placeholder="例如，重点分析工具调用前的参数校验和异常恢复" onChange={e=>setGoal(e.target.value)}/></label>
+          <label>优化目标（可选）<textarea maxLength={1000} value={goal} rows={2} placeholder="例如，重点分析工具调用前的参数校验和异常恢复" onChange={e=>setGoal(e.target.value)}/></label>
+        </section>
+        <section className="ws-surface ws-form-section imp-range">
+          <header><h2><span>2</span>分析范围</h2>
+            {scope?<button type="button" className="text-button" disabled={busy||(!preview&&!loadError)} onClick={()=>setReload(v=>v+1)}><RefreshCw size={14}/>刷新范围</button>:null}
+          </header>
+          {original?<p className="ws-info">来源任务 · {original.name}。副本会重新核对诊断和复核结论，原报告保持不变。</p>:null}
+          {!scope&&original?<p className="improvement-warning">历史报告未保存完整轨迹范围，请重新选择轨迹。</p>:null}
+          <p className="muted">{fromTask?'使用指定诊断任务当时的业务结果和诊断。':'从轨迹库选取已诊断的失败轨迹，使用当前可用的诊断结果。'}</p>
+          <div className="ws-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={()=>setPicker(true)}><Plus size={15}/>{scope?'从轨迹库重新选择':'选择轨迹'}</button>
+            {fromTask&&scope?.trace_ids?.length?<button className="text-button" disabled={busy}
+              onClick={()=>choose({trace_ids:scope.trace_ids})}>相同轨迹改用最新诊断</button>:null}
+          </div>
+          {loadError?<p role="alert" className="error-inline">{loadError}</p>:preview?<Range preview={preview}/>:scope?<p role="status">正在核对诊断和证据…</p>:null}
+        </section>
+        <section className="ws-surface ws-form-section">
+          <h2><span>3</span>分析配置</h2>
           <DiagnosisModelField label="分析模型" options={models} onChange={setModel} disabled={busy}/>
-          <fieldset><legend>提示词语言</legend>
-            <label><input type="radio" name="language" checked={language==='zh'} onChange={()=>setLanguage('zh')}/>中文</label>
-            <label><input type="radio" name="language" checked={language==='en'} onChange={()=>setLanguage('en')}/>English</label>
-          </fieldset>
-        </div>
-        <footer>
-          {error?<p className="error-inline" role="alert">{error}</p>:null}
-          {preview?.included?<p className="muted">预计调用模型 {preview.agents.length} 次，重试可能增加调用。按组发送抽样轨迹的任务说明、验收偏差、诊断摘要、原文节选和优化目标。</p>:null}
-          <button className="primary" disabled={busy||!preview?.included||!models.selected||models.loading||!!models.error||!name.trim()}>
-            <Sparkles size={16}/>{busy?'正在提交…':'创建并生成建议'}</button>
-        </footer>
-      </form>
+          <PromptLanguage value={language} onChange={setLanguage}/>
+        </section>
+      </div>
+      <aside className="ws-surface ws-start-summary">
+        <span className="ws-eyebrow">本次任务</span><h2>{name||'未命名任务'}</h2>
+        <dl><dt>轨迹数量</dt><dd>{preview?.total??0} 条</dd><dt>可纳入</dt><dd>{preview?.included??0} 条</dd>
+          <dt>Agent</dt><dd>{preview?.agents.length??0} 个</dd><dt>分析模型</dt><dd>{models.missing?'原模型不可用，请重新选择':models.selected?.model??'未选择'}</dd>
+          <dt>提示词语言</dt><dd>{language==='zh'?'中文':'English'}</dd></dl>
+        {preview?.included?<p className="muted">预计调用模型 {preview.agents.length} 次，重试可能增加调用。</p>:<p className="muted">请选择至少一条可纳入的轨迹。</p>}
+        {error?<p className="error-inline" role="alert">{error}</p>:null}
+        <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label="创建并生成建议"/>
+        <p className="ws-help">保存时固定诊断证据。启动后按组向模型发送任务说明、验收偏差、诊断摘要、原文节选和优化目标。</p>
+      </aside>
     </div>
+    {picker?<ImprovementPicker onClose={()=>setPicker(false)} onConfirm={ids=>choose({trace_ids:ids})}/>:null}
   </>
 }
