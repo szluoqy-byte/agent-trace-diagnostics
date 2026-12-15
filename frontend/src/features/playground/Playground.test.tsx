@@ -53,7 +53,6 @@ function page(span:string|null='b',version=0){
 const field=(name:string)=>screen.getByLabelText(name) as HTMLInputElement
 const edit=(name:string,value:string)=>fireEvent.change(field(name),{target:{value}})
 const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}))
-const tab=(name:string|RegExp)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 it('keeps tool pairing and metadata across form, JSON and dry preview without running a model',async()=>{
   preview.mockResolvedValue(result('model-B'))
@@ -61,10 +60,15 @@ it('keeps tool pairing and metadata across form, JSON and dry preview without ru
   await screen.findByDisplayValue('原始问题')
   click('系统提示')
   edit('消息 1 正文','请先核实订单。')
-  tab('模型参数')
+  click('模型参数')
   expect(field('temperature').placeholder).toBe('默认 0.7')
   edit('temperature','0.2')
-  tab('JSON')
+  click('取消')
+  click('模型参数')
+  expect(field('temperature').value).toBe('')
+  edit('temperature','0.2')
+  click('应用')
+  click('高级编辑 JSON')
   const json=screen.getByRole('textbox',{name:'请求参数'}) as HTMLTextAreaElement
   const expected={...parameters,temperature:0.2,messages:[{role:'system',content:'请先核实订单。'},...parameters.messages]}
   expect(JSON.parse(json.value)).toEqual(expected)
@@ -86,12 +90,16 @@ it('scopes drafts and results to their invocation and retains edited search hits
   run.mockResolvedValue(result())
   const ui=render(page())
   await screen.findByDisplayValue('原始问题')
-  edit('搜索消息','原始问题')
-  edit('消息 1 正文','查询订单')
+  click('搜索消息')
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'原始问题'}})
+  fireEvent.click(screen.getByRole('button',{name:/#1.*User/}))
+  edit('消息正文','查询订单')
+  click('应用')
+  click('搜索消息')
   expect(field('消息 1 正文').value).toBe('查询订单')
   click('运行调试')
   await screen.findByText('调试输出')
-  click('上一次调用')
+  edit('模型调用','a')
   expect(go).toHaveBeenCalledWith('/playground?trace=t&span=a',true)
   ui.rerender(page('a'))
   await screen.findByDisplayValue('第一次调用')
@@ -100,6 +108,7 @@ it('scopes drafts and results to their invocation and retains edited search hits
   ui.rerender(page())
   await screen.findByDisplayValue('查询订单')
   expect(screen.getByText('调试输出')).toBeTruthy()
+  click('更多操作')
   click('空白调试')
   expect(screen.getByRole('dialog',{name:'切换调试内容'})).toBeTruthy()
   click('取消')
@@ -125,16 +134,20 @@ it('keeps the last success through errors and cancellation, compares and restore
   click('运行调试')
   await screen.findByText('第二次结果')
   expect(run.mock.calls[3][0].model_connection_id).toBe('two')
-  tab('输出对比')
+  click('对比')
   expect(screen.getByText('原始输出文本')).toBeTruthy()
   edit('对比基准','1')
   expect(screen.queryByText('原始输出文本')).toBeNull()
   expect(screen.getByText('调试输出')).toBeTruthy()
   expect(screen.getByText('第二次结果')).toBeTruthy()
-  tab('请求对比')
+  click('返回结果')
+  click('结果操作')
+  click('请求对比')
   edit('对比请求','effective')
   expect(screen.getByText('+ 实际发送')).toBeTruthy()
+  click('返回结果')
   edit('调试记录','1')
+  click('结果操作')
   click('复用请求')
   expect(field('Playground 模型').value).toBe('one')
   expect(field('消息 1 正文').value).toBe('原始问题')
@@ -151,7 +164,7 @@ it('can compare a blank-session edit with its first run and bounds session histo
   click('运行调试')
   await screen.findByText('调试输出')
   edit('消息 1 正文','第二版')
-  tab('请求对比')
+  click('请求对比')
   expect(screen.getByText('+ 当前编辑')).toBeTruthy()
   for(let i=2;i<=historyLimit+1;i++){
     click('运行调试')
@@ -169,9 +182,10 @@ it('appends a complete text reply only on demand and never sends the empty follo
   await screen.findByDisplayValue('原始问题')
   click('运行调试')
   await screen.findByText('调试输出')
-  tab('JSON')
+  click('高级编辑 JSON')
+  click('结果操作')
   click('继续对话')
-  expect(field('消息 4 正文').value).toBe('调试输出')
+  expect(screen.queryByText('历史上下文')).toBeTruthy()
   expect(field('消息 5 正文')).toBe(document.activeElement)
   click('运行调试')
   expect(screen.getByRole('alert').textContent).toContain('最后一条用户消息')
@@ -182,6 +196,7 @@ it('appends a complete text reply only on demand and never sends the empty follo
   expect(run.mock.calls[1][0].parameters).toEqual({...parameters,messages:[
     ...parameters.messages,{role:'assistant',content:'调试输出'},{role:'user',content:'继续查看'},
   ]})
+  click('结果操作')
   expect(screen.queryByRole('button',{name:'继续对话'})).toBeNull()
 })
 
@@ -197,4 +212,67 @@ it('does not fall back to the default connection after the selected model is rem
   expect(field('Playground 模型').value).toBe('')
   expect((screen.getByRole('button',{name:'运行调试'}) as HTMLButtonElement).disabled).toBe(true)
   expect(run).not.toHaveBeenCalled()
+})
+
+it('edits a long history in place and keeps interleaved instructions and content blocks in their recorded positions',async()=>{
+  const messages:Parameters['messages']=Array.from({length:142},(_,i)=>({
+    role:i%2?'user':'assistant',content:'内容 '+(i+1),
+  }))
+  messages[0]={role:'system',content:'系统规则'}
+  messages[66]={role:'developer',content:'交错指令'}
+  messages[141]={role:'user',content:[{type:'text',text:'问库存',extra:1},{type:'image_url',image_url:{url:'example'}}]}
+  vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({...source,parameters:{messages}})
+  run.mockResolvedValue(result())
+  render(page())
+  await screen.findByDisplayValue('系统规则')
+  expect(field('消息 67 正文').value).toBe('交错指令')
+  expect(field('消息 142 正文 · 内容块 1').value).toBe('问库存')
+  const history=screen.getByRole('button',{name:/历史上下文.*139/})
+  expect(history.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(history)
+  expect(screen.queryByText('#141')).toBeNull()
+  const rows=screen.getByText('#2').closest('.pg-rows')!
+  fireEvent.scroll(rows,{target:{scrollTop:46*134}})
+  expect(screen.getByText('#141')).toBeTruthy()
+  fireEvent.click(history)
+  click('搜索消息')
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'内容 56'}})
+  fireEvent.click(screen.getByRole('button',{name:/#56 /}))
+  edit('消息正文','已更正')
+  fireEvent.keyDown(field('消息正文'),{ctrlKey:true,key:'Enter'})
+  expect(run).not.toHaveBeenCalled()
+  click('应用')
+  click('搜索消息')
+  edit('消息 67 正文','新指令')
+  edit('消息 142 正文 · 内容块 1','问价格')
+  click('运行调试')
+  await screen.findByText('调试输出')
+  const expected=structuredClone(messages)
+  expected[55].content='已更正'
+  expected[66].content='新指令'
+  expected[141].content=[{type:'text',text:'问价格',extra:1},{type:'image_url',image_url:{url:'example'}}]
+  expect(run.mock.calls[0][0].parameters.messages).toEqual(expected)
+})
+
+it('keeps trailing tool results, call IDs and tool definitions through collapsed sections',async()=>{
+  const messages=[...parameters.messages,
+    {role:'assistant',tool_calls:[{id:'other',type:'function',function:{name:'lookup',arguments:'{}'}}]},
+    {role:'tool',tool_call_id:'other',content:'第二次工具返回'},
+  ]
+  vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({...source,parameters:{...parameters,messages}})
+  preview.mockResolvedValue(result())
+  render(page())
+  await screen.findByDisplayValue('原始问题')
+  expect(screen.getByRole('button',{name:/本轮中间消息/}).getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(screen.getByRole('button',{name:/工具定义/}))
+  expect(screen.getByText('lookup')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:/#5 .*Tool.*other/}))
+  expect(screen.queryByLabelText('消息角色')).toBeNull()
+  edit('消息正文','核对后的数据')
+  click('应用')
+  click('发送预览')
+  await screen.findByLabelText('报文内容')
+  expect(preview.mock.calls[0][0].parameters).toEqual({...parameters,messages:[
+    ...messages.slice(0,-1),{role:'tool',tool_call_id:'other',content:'核对后的数据'},
+  ]})
 })
