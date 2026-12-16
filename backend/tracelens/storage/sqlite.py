@@ -9,7 +9,8 @@ from tracelens.trajectories.agent_identity import AgentOwnership
 from tracelens.diagnosis.review_policy import active_reviews
 from tracelens.trajectories.models import Trajectory
 from tracelens.storage.deletion import DeletionStore
-from tracelens.storage.business_results import outdated_business_sql
+from tracelens.storage.trace_identity import SCHEMA as SOURCE_SCHEMA, backfill_sources
+from tracelens.storage.business_results import job_input_sql, outdated_business_sql
 from tracelens.model_runtime.connections import ModelConnections
 from tracelens.storage.task_improvements import TaskImprovementStore
 from tracelens.storage.tasks import TaskStore
@@ -56,6 +57,9 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             CREATE UNIQUE INDEX IF NOT EXISTS one_active_feedback ON feedback_runs(job_id)
                 WHERE status IN ('queued', 'running');
             """)
+            db.executescript(SOURCE_SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            backfill_sources(db)
         self.migrate_business_inputs()
         self.migrate_tasks()
         self.migrate_run_business_inputs()
@@ -139,8 +143,23 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def add_trace(self, trace: Trajectory):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            trace_id = self._insert_trace(db, trace)
-            return self.row(db.execute("SELECT * FROM traces WHERE id=?", (trace_id,)).fetchone())
+            conflicts = []
+            trace_id = self._insert_trace(db, trace, conflicts=conflicts)
+            saved = self.row(db.execute("SELECT * FROM traces WHERE id=?", (trace_id,)).fetchone())
+            if conflicts:
+                saved["outcome_conflict"] = True
+            return saved
+
+    def import_traces(self, traces: list[Trajectory]):
+        """Atomically preserve existing verdicts and identify conflicts to the caller."""
+        conflicts = []
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ids = [self._insert_trace(db, trace, conflicts=conflicts) for trace in traces]
+        result = {"trace_ids": ids}
+        if conflicts:
+            result["outcome_conflicts"] = list(dict.fromkeys(conflicts))
+        return result
 
     def traces(self):
         with self.connect() as db:
@@ -162,15 +181,22 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def enqueue(self, trace_id, mode, *, config=None, retry_of=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM traces WHERE id=?", (trace_id,)).fetchone():
+            item = db.execute(f"""SELECT j.id AS previous_id,{job_input_sql('t.data','j.business_input')}
+                FROM traces t LEFT JOIN jobs j ON j.trace_id=t.id AND j.id=? WHERE t.id=?""",
+                              (retry_of, trace_id)).fetchone()
+            if not item:
                 raise ValueError("轨迹已删除，请刷新后重试")
             if retry_of is not None:
+                if not item["previous_id"]:
+                    raise ValueError("原诊断作业不属于当前轨迹")
                 self.assert_job_writable(retry_of, db)
             active = db.execute("SELECT * FROM jobs WHERE trace_id=? AND status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM run_attempts WHERE job_id=jobs.id)", (trace_id,)).fetchone()
             if active:
+                if json.loads(active["business_input"]) != json.loads(item["business_input"]):
+                    raise ValueError("该轨迹已有采用不同业务结果的诊断在排队或运行，请稍后重试。")
                 return self.row(active)
             job_id = uuid.uuid4().hex
-            self._insert_job(db, job_id, trace_id, mode, now())
+            self._insert_job(db, job_id, trace_id, mode, now(), item)
             if config is not None:
                 db.execute("INSERT INTO standalone_job_configs VALUES (?, ?)", (job_id, json.dumps(config)))
         return self.job(job_id)

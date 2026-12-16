@@ -3,29 +3,28 @@
 from contextlib import nullcontext
 
 from .adapters.deepagent import call_scope
-from .adapters.otel_genai import INPUT, OUTPUT, _attributes
-from .deepagent_observations import observed_tools
+from .adapters.otel_genai import INPUT, OUTPUT
 from .diagnostic_content import decoded, model_choice, obj
-from .execution_view import execution_view
+from .execution_model import execution_trace
 from .quality_delivery import AGENT_KINDS, Delivery, candidate, end_time, model_kind, tool_kind
 from .quality_evidence import QualitySource
 
 
 def deepagent_quality(trace):
-    return nullcontext(DeepAgentQuality(trace, execution_view(trace.model_dump())))
+    return nullcontext(DeepAgentQuality(trace, execution_trace(trace)))
 
 
 def otel_quality(trace):
-    return nullcontext(OTelQuality(trace, execution_view(trace.model_dump())))
+    return nullcontext(OTelQuality(trace, execution_trace(trace)))
 
 
 class DeepAgentQuality(QualitySource):
-    def __init__(self, trace, view):
-        super().__init__(trace, view)
+    def __init__(self, trace, facts):
+        super().__init__(trace, facts.as_view())
         for call in self.calls:
             call["source_error"] = call.get("deepagent_error")
         # These bounds describe the evidence interval, not an inferred tool runtime.
-        for index, row in enumerate(observed_tools(self.calls)):
+        for index, row in enumerate(facts.observed_tools(self.calls)):
             source = row["observation"]
             key = ("observed", index)
             self.scopes[key] = row["owner"]
@@ -69,13 +68,62 @@ class DeepAgentQuality(QualitySource):
         return candidate(model, choice.get("message") or output, "model_output", finish_reason=choice.get("finish_reason"))
 
 
+def branch_delivery(calls, owners, attrs):
+    """Shared by the conversation view and quality evidence for non-linear OTLP."""
+    def is_model(call):
+        fields = attrs[call["span_id"]]
+        return (not tool_kind(call) and str(call["kind"]).upper() not in AGENT_KINDS
+                and (INPUT in fields or OUTPUT in fields))
+
+    # Completion time cannot select an answer across concurrent branches.
+    # Require a single, explicit Agent result covering the observed calls.
+    roots = [c for c in calls if str(c["kind"]).upper() in AGENT_KINDS and owners[c["span_id"]] is None]
+    if not roots:
+        models = [call for call in calls if is_model(call)]
+        for call in models:
+            output = decoded(call["output"])
+            if isinstance(output, list) and len(output) > 1:
+                return Delivery("ambiguous_output", call)
+        return Delivery("ambiguous_scope") if len(models) > 1 else Delivery()
+    if len(roots) > 1:
+        return Delivery("ambiguous_scope")
+    root = roots[0]
+    output = decoded(root["output"])
+    if not isinstance(output, list) or not output:
+        return Delivery("empty", root)
+    if len(output) != 1:
+        return Delivery("ambiguous_output", root)
+    # The execution view orders parents before their children.
+    members = {root["span_id"]}
+    for call in calls:
+        if call["parent_id"] in members:
+            members.add(call["span_id"])
+        if (call["span_id"] not in members or end_time(call) > end_time(root)) and (
+                tool_kind(call) or model_kind(call) or is_model(call)):
+            return Delivery("ambiguous_scope", root)
+    return candidate(root, output[0], "agent_output")
+
+
 class OTelQuality(QualitySource):
-    def __init__(self, trace, view):
-        super().__init__(trace, view)
+    def __init__(self, trace, facts):
+        super().__init__(trace, facts.as_view())
+        self.attrs = {span.span_id: span.attributes for span in facts.spans}
         self.last_user = next((message for message in reversed(trace.messages) if message.role == "user"), None)
+        if trace.linear_error:
+            # Two unrelated branches can share an Agent or lack Agent spans entirely.
+            # Restrict possible retries to siblings under a recorded direct parent.
+            for call in self.tools:
+                parent = call["parent_id"]
+                self.scopes[call["span_id"]] = (("parent", parent) if parent in self.by_span
+                                                 else ("isolated", call["span_id"]))
 
     def attributes(self, call):
-        return _attributes(call["raw"].get("attributes") or [])
+        return self.attrs[call["span_id"]]
+
+    def delivery(self):
+        if not self.trace.linear_error:
+            return super().delivery()
+        return branch_delivery(self.calls, self.scopes, self.attrs)
 
     def root(self):
         root = super().root()

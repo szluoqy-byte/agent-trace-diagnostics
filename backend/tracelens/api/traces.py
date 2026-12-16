@@ -262,10 +262,11 @@ def attach_trace_routes(app, store, settings):
             if trajectory.outcome == "unknown" and outcome:
                 trajectory.outcome = outcome
         # Validate the entire batch before writing anything.
-        trace_ids = [store.add_trace(t)["id"] for t in parsed]
+        result = write_or_conflict(lambda: store.import_traces(parsed))
+        trace_ids = result["trace_ids"]
         log_event("trace.imported", file_count=len(files), trace_count=len(trace_ids), request_bytes=total,
                   trace_id=trace_ids[0] if len(trace_ids) == 1 else None)
-        return {"trace_ids": trace_ids}
+        return result
 
     @app.post("/api/samples")
     def samples():

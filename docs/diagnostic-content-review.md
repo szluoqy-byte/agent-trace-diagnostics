@@ -45,3 +45,17 @@
 1,449 个步骤的来源和 169 次回放核对一致。GDEClaw 部分展示或延后读取的步骤由 105 降到 101，仍受既有预算约束。输入规模仅统计统一正文，不含各阶段提示词、模型响应及重试。本文没有测量实际 token 消耗、关键步骤命中率或根因准确率。
 
 回归入口为 [DeepAgent](../backend/tests/test_deepagent.py)、[GDEClaw](../backend/tests/test_gdeclaw_archive.py)、[OTel GenAI](../backend/tests/test_otel_genai.py) 和 [TRACE-S](../backend/tests/test_trace_quality.py)。
+
+## 统一执行模型兼容性复验
+
+以 `fd6346f` 为对照，在临时目录中离线重放 18 条可串行诊断的轨迹。两份真实 GDEClaw ZIP 和 11 条解压后独立读取的 DeepAgent 样本与 5 条模板实例共计 1,456 步。每个诊断步骤都能找到唯一的主定位，允许有其他来源。
+
+| 采集来源 | 轨迹数 | 执行 Span | 事件 | 步骤到来源的映射数 |
+| --- | ---: | ---: | ---: | ---: |
+| DeepAgent | 12 | 292 | 7 条间接观察 | 292 |
+| GDEClaw | 3 | 384 | 1,152 条原始事件 | 1,152 |
+| OTel GenAI | 3 | 9 | 0 | 21 |
+
+每条轨迹分别构造业务成功和失败副本。三路失败引擎的原生输入、TRACE-S 证据库、引用及统计的摘要逐条一致。解析结果、诊断正文、原文偏移、消息快照、对话、调用与概览也一致。来源指纹按新规则变化，单独验证相同诊断文本下不同原始工具入参可以分别入库。没有调用外部模型，结果仅说明样本的输入及引用兼容性。
+
+新增并发、多候选、历史截断等情形通过[OTel 用例](../backend/tests/test_otel_genai.py)验证，未将这些过去拒绝导入的记录计入前后对照。[执行模型用例](../backend/tests/test_execution_model.py) · [来源身份用例](../backend/tests/test_source_identity.py)

@@ -110,7 +110,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const summary = complete
     ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '') : uiText(synthesis?.summary || report?.attribution?.summary)
     : ''
-  const showExecution = !job && !!onFilter && !!(trace.data.gdeclaw?.archive?.indexed || trace.data.deepagent || trace.data.adapter_source?.has_calls)
+  const showExecution = !job && !!onFilter && !!(trace.data.linear_error || trace.data.gdeclaw?.archive?.indexed || trace.data.deepagent || trace.data.adapter_source?.has_calls)
   const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
@@ -173,7 +173,9 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
       {data?.calls.filter(root=>(root.facts?.entry || root.kind==='API') && root.facts?.files?.length).map(root=><section key={root.span_id}>
         <h3>输入附件</h3>{root.facts?.files?.map((name,i)=><p key={i}>{name}</p>)}
       </section>)}
-      {showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
+      {trace.data.linear_error ? <section><h3>诊断范围</h3><p>{trace.data.linear_error}</p>
+        <p>可在执行记录中查看各分支。业务成功时可评估有明确证据的调用。</p></section>
+        : showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
         ? '对照任务要求和执行输出，补充业务结果后即可分析。执行中的报错不一定代表任务失败。'
         : '已记录业务结果，可从轨迹库发起分析。'}</p></section> : null}
       {acceptance?.trim() ? <section><h3>{analyzedAcceptance!=null ? '分析时的验收说明' : '业务验收说明'}</h3><BriefText text={acceptance}/></section> : null}

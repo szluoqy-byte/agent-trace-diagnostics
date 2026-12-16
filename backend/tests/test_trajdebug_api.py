@@ -23,6 +23,14 @@ def test_import_requires_an_explicit_outcome_before_native_diagnosis(tmp_path, d
         assert 'api_key' not in client.get('/api/config').json()
         data['outcome'] = 'succeeded'
         response = client.post('/api/import', files={'files':('ok.json',json.dumps(data),'application/json')}, data={'outcome':'failed'})
+        # A new label cannot overwrite a known business result for the same capture.
+        assert response.json() == {'trace_ids': [trace_id], 'outcome_conflicts': [trace_id]}
+        assert client.get('/api/traces/'+trace_id).json()['data']['outcome'] == 'failed'
+        # On a distinct capture the result declared in the file still wins over the form.
+        for span in data['result']['spans']:
+            span['trace_id'] = 'distinct-run'
+        response = client.post('/api/import', files={'files':('ok.json',json.dumps(data),'application/json')}, data={'outcome':'failed'})
+        assert response.json()['trace_ids'][0] != trace_id
         assert client.get('/api/traces/'+response.json()['trace_ids'][0]).json()['data']['outcome'] == 'succeeded'
 
 

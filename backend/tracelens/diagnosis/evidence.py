@@ -2,37 +2,6 @@
 
 This is display metadata, never a filter on upstream triggers or attribution.
 """
-TIERS = ("th1", "th2", "th3")
-EVIDENCE_PROTOCOL = "official_views_v1"
-
-
-def compression_views(payload, trace):
-    pool = {}
-    for key, value in (payload.get("step_compressions") or {}).items():
-        try:
-            step = int(key)
-        except (TypeError, ValueError):
-            continue
-        if not 0 <= step < len(trace.messages) or not isinstance(value, dict):
-            continue
-        pool[str(step)] = {tier: value[tier] for tier in TIERS if isinstance(value.get(tier), str) and value[tier]}
-    return pool
-
-
-def detector_tier(trace, pool, step, focus):
-    """Mirror only upstream Stage B's view selection, not its diagnosis logic.
-
-    Current: th1 -> th2 -> th3. History: compress-role override, then
-    distance <=2 / <=5; fallback order from _stage_common.pool_line.
-    """
-    views = pool.get(str(step), {})
-    if step == focus:
-        order = TIERS
-    else:
-        distance = abs(step - focus)
-        desired = "th3" if trace.messages[step].compress_role == "compress" else "th1" if distance <= 2 else "th2" if distance <= 5 else "th3"
-        order = tuple(dict.fromkeys((desired, "th2", "th3", "th1")))
-    return next((tier for tier in order if views.get(tier)), None)
 
 
 def evidence_field(message, start, end):
@@ -72,7 +41,11 @@ def locate_quote(quote, trace, *, preferred=None, through=None, exact_step=False
             if quote in text:
                 return {**evidence, "source_id": source_id, "matched": True,
                         "original_matched": True, "source_kind": "task" if source_id == "task_description" else "framework"}
-    pool = pool or {}
+    if not pool:
+        return evidence
+    # Only TrajDebug supplies compressed views. Other engines need no tier policy.
+    from .engines.trajdebug.input import TIERS, detector_tier
+
     matches = []
     for step in steps:
         tiers = (detector_tier(trace, pool, step, focus),) if type(focus) is int else TIERS

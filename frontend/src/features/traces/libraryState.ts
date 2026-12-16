@@ -1,6 +1,6 @@
 import type {DiagnosisMode, Job, Trace, TraceSummary} from '../../types'
 
-export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string}
+export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string; linear_error?:string|null}
 export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'dataset' | 'source' | 'steps'> & {
   outcome_deviation?: string
   business_revision?: number

@@ -11,17 +11,17 @@ from pydantic import Field, ValidationError
 
 from tracelens.trajectories.adapters.deepagent import content_text
 from tracelens.trajectories.diagnostic_content import decoded, model_choice, payload as safe_payload
-from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.execution_model import execution_trace, execution_view
+from tracelens.trajectories.span_execution import replayable_otel
 from tracelens.trajectories.models import trajectory_format
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
-from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 from tracelens.trajectories.replay import system_already_recorded
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
 from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
 from tracelens.contracts import Contract
-from tracelens.trajectories.adapters.otel_genai import INPUT, SYSTEM, _attributes, _parts
+from tracelens.trajectories.adapters.otel_genai import INPUT, SYSTEM, _parts
 from .records import json_packet
 
 
@@ -229,8 +229,9 @@ def captured_output(call, is_otel, format_id):
     message = {}
     if is_otel and value == []:
         message = {"content": None}
-    elif is_otel and isinstance(value, list) and isinstance(value[0], dict):
-        # Compare the first recorded response, like a new Chat Completions result.
+    elif is_otel and isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+        # A multi-candidate capture has no selected answer. Keep the entire list
+        # in the comparison and the full packet rather than choosing a candidate.
         try:
             message = output_fields(otel_chat_message(value[0])[0])
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -242,7 +243,7 @@ def captured_output(call, is_otel, format_id):
 
 
 def gdeclaw_call(trace, span_id):
-    calls = [(number, call) for number, call in enumerate(build_gdeclaw_view(trace["data"], hydrate=False)["calls"], 1)
+    calls = [(number, call) for number, call in enumerate(execution_view(trace["data"], hydrate=False)["calls"], 1)
              if call.get("has_request")]
     selected = next((call for _, call in calls if call["span_id"] == span_id), None) if span_id else (
         calls[-1][1] if calls else None
@@ -294,12 +295,12 @@ def trace_request(trace, span_id):
     is_otel = bool(data.get("otel"))
     calls = []
     chosen = None
-    for number, call in enumerate(execution_view(data)["calls"], 1):
+    facts = execution_trace(data, hydrate=True)
+    otel_attrs = {s.span_id: s.attributes for s in facts.spans} if is_otel else {}
+    for number, call in enumerate(facts.as_view()["calls"], 1):
         if is_otel:
-            if call["kind"] in {"execute_tool", "invoke_agent", "invoke_workflow", "create_agent", "embeddings"}:
-                continue
-            raw = _attributes(call["raw"].get("attributes", []))
-            if not raw.get(INPUT):
+            raw = otel_attrs[call["span_id"]]
+            if not replayable_otel(raw):
                 continue
         elif call["kind"] == "LLM":
             raw = decoded(call["input"])
@@ -328,7 +329,8 @@ def trace_request(trace, span_id):
                 "parameters": parameters or {"messages": []}, "capture": capture,
                 "original_output": captured_output(call, is_otel, trajectory_format(data))}
     fallback = []
-    for message in data["messages"]:
+    # Nonlinear OTLP traces may have only display locators, never model prompts.
+    for message in (() if data.get("linear_error") else data["messages"]):
         if message["role"] not in {"system", "developer", "user"}:
             break
         if message["content"].strip():
@@ -402,16 +404,16 @@ async def run_model(connection, effective, settings):
 
 
 def captured_request_packet(data, span_id):
-    call = next((c for c in execution_view(data)["calls"] if c["span_id"] == span_id), None)
-    if not call:
+    span = next((s for s in execution_trace(data).spans if s.span_id == span_id), None)
+    if not span:
         return None
     if data.get("otel"):
-        attrs = _attributes(call["raw"].get("attributes", []))
+        attrs = span.attributes
         if INPUT not in attrs:
             return None
         return safe_payload({k: decoded(v) for k, v in attrs.items() if k in OTEL_PACKET_ATTRIBUTES})
-    if call["kind"] == "LLM":
-        request = decoded(call["input"])
+    if span.as_call()["kind"] == "LLM":
+        request = span.input
         if isinstance(request, dict) and isinstance(request.get("messages"), list):
             return safe_payload({k: v for k, v in request.items()
                                  if k in PlaygroundParameters.model_fields or k in ("model", "stream")})

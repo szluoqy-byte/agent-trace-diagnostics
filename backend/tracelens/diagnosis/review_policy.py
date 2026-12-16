@@ -20,8 +20,12 @@ def valid_review_step(step, messages, algorithm):
         return True
     if type(step) is not int or not 0 <= step < len(messages):
         return False
+    if algorithm in {"AgentDebugX", "CHIEF"}:
+        return True
+    from .engines.trajdebug.input import can_attribute
+
     message = messages[step]
-    return algorithm in {"AgentDebugX", "CHIEF"} or (message["role"] != "user" and message.get("judgable") is not False)
+    return can_attribute(message["role"], message.get("judgable"))
 
 
 def review_status(comparison_state, decision=None):

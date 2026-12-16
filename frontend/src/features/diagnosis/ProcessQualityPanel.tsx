@@ -16,6 +16,7 @@ const deliveryReasons:Record<string,string> = {
   empty:'候选事件没有可读取的交付内容。',
   external_reference:'候选引用的外部正文未随轨迹采集。',
   missing_reference:'完成事件引用的消息未在本轮找到。',
+  ambiguous_output:'同一次调用返回多个候选，无法确认实际采用的输出。',
   ambiguous_reference:'完成事件引用了多条同 ID 的消息，无法唯一定位。',
   ambiguous_scope:'轨迹中有多个执行范围，无法确认交付归属。',
   prior_turn:'候选输出来自之前的交互轮次。',

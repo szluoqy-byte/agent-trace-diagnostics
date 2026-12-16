@@ -11,10 +11,17 @@ class DiagnosisInput:
     messages: tuple[Message, ...]
 
 
-def diagnosis_input(trace: Trajectory) -> DiagnosisInput:
-    """Preserve canonical ordering and IDs; never mutate stored or replay messages."""
+def require_linear_diagnosis(trace: Trajectory) -> None:
+    """Reject an ambiguous history before projection, cache lookup or model use."""
     if trace.outcome == "unknown":
         raise ValueError("请先明确轨迹运行结果（失败或成功），再运行诊断")
+    if trace.linear_error:
+        raise ValueError(trace.linear_error)
+
+
+def diagnosis_input(trace: Trajectory) -> DiagnosisInput:
+    """Preserve canonical ordering and IDs; never mutate stored or replay messages."""
+    require_linear_diagnosis(trace)
     visible = {}
     for source in trace.runtime_inputs:
         visible.setdefault(source.available_from, []).append(

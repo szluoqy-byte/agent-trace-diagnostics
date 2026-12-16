@@ -33,6 +33,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
   const pinned = !!jobId && jobId !== data.current_job_id
   const running = isAnalyzing(latest?.status)
   const showingPrevious = !jobId && !!job && !!latest && latest.job_id !== job.id
+  const failureBlock = trace.data.outcome === 'failed' ? trace.data.linear_error : undefined
   const needsOutcome = trace.data.outcome === 'unknown'
 
   const context = selected ? <>
@@ -68,7 +69,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>编辑业务结果
     </button>
-    <button type="button" className={job?.status==='completed' ? 'secondary small' : 'primary small'} disabled={busy || running}
+    <button type="button" className={job?.status==='completed' ? 'secondary small' : 'primary small'} disabled={busy || running || !!failureBlock} title={failureBlock}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:traceSource(trace).format, diagnosis:latest?.status}])}>
       <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '新建分析任务' : '启动分析'}

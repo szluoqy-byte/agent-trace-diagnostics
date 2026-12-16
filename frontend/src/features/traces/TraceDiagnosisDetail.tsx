@@ -25,16 +25,18 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
   trace:Trace; status:string; context?:ReactNode; actions:ReactNode
 }) {
   const {formatLabel} = useTrajectoryFormats()
-  const {title,outcome,deepagent,messages,gdeclaw,agent_identity} = trace.data
+  const {title,outcome,deepagent,messages,gdeclaw,agent_identity,linear_error,otel} = trace.data
   return <div className="ws-heading ws-detail-heading">
     <div>
       <div className="ws-heading-title">
         <h1>{title}</h1>
         <Badge value={outcome}>{businessOutcomes[outcome as keyof typeof businessOutcomes]}</Badge>
-        <Badge value={status}>{libraryDiagnosis[status] ?? status}</Badge>
+        {linear_error && outcome==='failed' && status==='pending'
+          ? <Badge value="unknown">无法归因</Badge>
+          : <Badge value={status}>{libraryDiagnosis[status] ?? status}</Badge>}
       </div>
       <p>{context ? <>{context} · </> : null}
-        {deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : messages.length + ' 条消息'} · {gdeclaw?.archive ? 'GDEClaw ZIP' : formatLabel(traceSource(trace).format)}
+        {deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : linear_error && otel ? otel.spans.length + ' 个调用' : messages.length + ' 条消息'} · {gdeclaw?.archive ? 'GDEClaw ZIP' : formatLabel(traceSource(trace).format)}
         {agent_identity ? <span className="trace-detail-agent"> · Agent <strong>{agent_identity.name}</strong></span> : null}
       </p>
     </div>
@@ -124,8 +126,11 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
           {state.status === 'running' ? ' · ' + state.progress + '%' : ''}</span> : null}
         <div className="ws-actions">
           {actions}
-          <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
-            title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
+          {trace.data.linear_error && (view!=='execution' || !replaySpan)
+            ? <button type="button" className="secondary small" onClick={()=>showCalls('model')}
+                title="从执行记录中选择已采集请求的模型调用"><Terminal size={14} aria-hidden="true"/>选择调用调试</button>
+            : <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
+                title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>}
           {!evidenceOnly && <button className="secondary small" disabled={job?.status !== 'completed'}
             onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
             <Download size={14} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}

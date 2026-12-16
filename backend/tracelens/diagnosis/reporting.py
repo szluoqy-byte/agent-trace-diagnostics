@@ -198,6 +198,7 @@ def quality_markdown(trace, report):
             "no_candidate": "未找到本轮的交付候选", "empty": "候选内容为空",
             "external_reference": "外部正文未随轨迹采集", "missing_reference": "完成事件引用的消息未在本轮找到",
             "ambiguous_reference": "消息引用无法唯一定位", "ambiguous_scope": "交付归属不明确",
+            "ambiguous_output": "同一次调用返回多个候选，无法确认实际采用的输出",
             "prior_turn": "候选输出来自之前的交互轮次", "failed_output": "候选输出失败或被拦截",
             "intermediate": "候选仍处于未完成阶段", "later_tool": "候选之后还有工具活动，缺少后续交付",
         }

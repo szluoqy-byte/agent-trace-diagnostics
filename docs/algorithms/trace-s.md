@@ -39,7 +39,9 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 | [OTel GenAI](../../backend/tracelens/trajectories/span_quality.py) | 从 GenAI 属性读取工具调用及结果，按最近用户输入、消息索引与 span 引用核对回复所属轮次。与 DeepAgent 一样，异常 HTTP 状态与错误类型记录在 execution，缺失的结果仍按缺失处理，根 Agent 明确失败时停止回退。 |
 | [GDEClaw](../../backend/tracelens/trajectories/gdeclaw_quality.py) | 通过同一归档读取器按需展开交付、引用和入选工具报文，保留事件顺序。引擎先按索引计算采样范围，未入选工具的正文不展开。 |
 
-本次职责调整保持三种内建来源的评估规则、提示词、证据缓存版本及计分方法不变。验证覆盖工具报文与执行信号分离、回复所属轮次、交付回退限制、恢复候选、引用位置，以及新格式无时间戳时的步骤排序。 [来源扩展回归](../../backend/tests/test_adapter_registry.py) · [过程证据回归](../../backend/tests/test_trace_quality.py) · [DeepAgent 回归](../../backend/tests/test_deepagent.py) · [OTel 回归](../../backend/tests/test_otel_genai.py) · [样本验证](../diagnostic-content-review.md)
+**新增 · 非线性来源核验。** 在[选取交付和构建恢复候选](../../backend/tracelens/trajectories/span_quality.py)前读取[统一执行模型](../trajectory-dsl.md)。OTel 出现并发分支、历史改写、多个输出候选或缺失对话时，交付只接受能覆盖本次相关调用且输出唯一的根 Agent。独立分支或多个未选定输出分别标为 `ambiguous_scope` 和 `ambiguous_output`。缺少可核验交付时不评估冗余，仍保留工具异常。恢复只关联有相同直接父调用且时间不重叠的后续工具。DeepAgent 使用带有两处来源的观察事件，不增加虚构的工具 span。GDEClaw 使用事件序号与调用生命周期关联。上述步骤在请求模型前完成，不增加模型请求。
+
+原有串行样本的提示词、计分方法和调用引用保持兼容。三个平台引擎共用的结果缓存版本见[公共运行层](shared.md#3-引擎运行)。验证覆盖工具报文与执行信号分离、回复所属轮次、交付回退限制、恢复候选、引用位置，以及新格式无时间戳时的步骤排序。 [来源扩展回归](../../backend/tests/test_adapter_registry.py) · [过程证据回归](../../backend/tests/test_trace_quality.py) · [DeepAgent 回归](../../backend/tests/test_deepagent.py) · [OTel 回归](../../backend/tests/test_otel_genai.py) · [样本验证](../diagnostic-content-review.md)
 
 ## 运行、结果与验证
 

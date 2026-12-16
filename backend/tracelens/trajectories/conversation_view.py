@@ -9,7 +9,8 @@ from .adapters.deepagent import (
 )
 from .adapters.otel_genai import INPUT, OUTPUT, _structured
 from .diagnostic_content import decoded, failed_finish, model_choice, obj, payload
-from .execution_view import execution_view
+from .execution_model import execution_trace, execution_view
+from .span_quality import branch_delivery
 from .models import trajectory_format
 from .registry import registered_adapters
 from .gdeclaw_reader import GDEClawReader, read_gdeclaw
@@ -242,7 +243,14 @@ def deepagent_turns(data):
 
 
 def otel_turns(data):
-    index, owners = scoped_calls(execution_view(data)["calls"])
+    facts = execution_trace(data)
+    calls = facts.as_view()["calls"]
+    index, owners = scoped_calls(calls)
+    if data.get("linear_error"):
+        delivery = branch_delivery(calls, owners, {span.span_id: span.attributes for span in facts.spans})
+        if delivery.text:
+            return [turn(output=excerpt(delivery.text, origin="agent", span_id=delivery.source["span_id"]))]
+        return [turn(output=excerpt("", origin="agent", status="unconfirmed"))]
     turns = []
     current = None
     last_by_root = {}
@@ -443,6 +451,8 @@ def conversation_view(data, offset=0):
     adapter = registered_adapters().get(trajectory_format(data))
     if adapter and adapter.conversation:
         return adapter.conversation(data, offset)
+    if data.get("linear_error"):
+        return turn_page(data, [], offset)
     rows = []
     if data.get("adapter_source"):
         # Only the last assistant message in a user turn can be a recorded answer.

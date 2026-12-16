@@ -44,11 +44,14 @@ ADAPTER = TrajectoryAdapter(
 | 同一文件内多条记录构成一个会话 | 用 `convert_batch` 代替 `convert`。同格式记录保持文件内相对顺序，先按组转换，再处理独立记录 | 例如 OTel 按 Trace ID 关联跨行的 span |
 | 专用归档或二进制文件 | 声明 `extensions`、`matches_file` 和 `parse_file(content, filename, remaining_bytes)`。先匹配专用签名，最后匹配仅识别容器的 `file_fallback`。按解包预算读取，使用 `expanded_bytes` 统计跨文件用量 | 例如 GDEClaw ZIP。仅上传其中的 JSONL 会因缺少归档而被拒绝 |
 | 私有原文、调用和来源索引 | 在 `Trajectory.adapter_source` 填写版本、可选 `payload` 和 `calls`。原文默认不拼入提示词，详情摘要仅返回版本与调用可用性 | 存储、指纹、回查、通用调用视图 |
-| 调用父子关系、工具与交付 | `CapturedCall` 记录唯一 ID、名称、类型、映射步骤，可附输入输出、相对微秒和状态。父调用在子调用之前，每个已映射步骤只能属于一个调用 | 调用时序、失败证据、TRACE-S。通用类型使用 `AGENT`、`LLM`、`TOOL` |
+| 调用父子关系、工具与交付 | `CapturedCall` 记录唯一 ID、名称、类型、映射步骤，可附输入输出、相对微秒和状态。父调用在子调用之前，同一个步骤可关联多个调用，按录入顺序以第一个为主关联。单个调用中不得重复填写同一步骤 | 调用时序、失败证据、TRACE-S。通用类型使用 `AGENT`、`LLM`、`TOOL` |
 | 多阶段或特殊报文 | `prepare_failure` 提供本次失败诊断正文与快照，`diagnosis_sources` 提供按步骤索引的来源事实。`quality` 提供成功评估的证据读取上下文，输入规则变化时更新 `quality_profile` | 引擎仍自行转换原生输入，调度器无需识别来源 |
-| 特殊阅读语义 | `execution` 和 `conversation` 可覆盖默认调用与对话视图 | 工作台展示。标准 `LLM` 调用若记录了 `input.messages`，可将该次请求带入 Playground |
+| 原生调用或事件结构 | `normalize(data, hydrate)` 构建 [ExecutionTrace](trajectory-dsl.md)，提供调用、事件、步骤与原始记录映射。未实现时复用通用调用结构 | 原文、工作台与引擎证据。默认读取索引，归档正文按用途读取 |
+| 特殊阅读语义 | `conversation` 可覆盖对话视图。已有 `execution` 回调在未提供 `normalize` 时保留兼容 | 工作台展示。标准 `LLM` 调用若记录了 `input.messages`，可将该次请求带入 Playground |
 
 ## 边界与验证
+
+- 可采集与可串行归因分别判断。仅有非线性调用索引时设置 `linear_error` 并保留来源，避免把索引当作执行消息。成功评估应为无法可靠排序的来源提供保守的取证逻辑。
 
 - `Trajectory` 记录稳定的任务、运行时输入和连续步骤。消息的 `source_step` 定位到采集来源。失败诊断投影不能重排、删除或新增步骤。投影发生变化时返回新轨迹与含版本和消息的快照。历史报告用当次快照回查。
 - 只把执行时可见的文本放进消息。禁止将事后验收、标注答案、凭据或内部请求头作为模型可见内容。调用的输入输出可在工作台显示，`DiagnosisSource.metadata` 可能随引擎事件发送，适配器需主动筛选。

@@ -51,3 +51,12 @@ it('shows execution efficiency and recovery separately when final delivery canno
   expect(overview.getByText('已评估 2 / 2 次工具异常。')).toBeTruthy()
   expect(overview.queryByText('未经确认即提交退款。')).toBeNull()
 })
+
+it('explains the limits of failure diagnosis without suggesting the user can launch it',()=>{
+  const blocked = {...trace,data:{...trace.data,linear_error:'存在并发分支，无法确认单一消息顺序。'}}
+  render(<TraceOverview trace={blocked} job={null} critical={null}
+    onJump={vi.fn()} onAnalysis={vi.fn()} onFilter={vi.fn()}/>)
+  expect(screen.getByRole('heading',{name:'诊断范围'})).toBeTruthy()
+  expect(screen.getByText(blocked.data.linear_error)).toBeTruthy()
+  expect(screen.queryByText(/可从轨迹库发起分析/)).toBeNull()
+})

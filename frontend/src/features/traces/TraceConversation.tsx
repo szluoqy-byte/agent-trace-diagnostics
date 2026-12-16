@@ -7,7 +7,7 @@ interface Excerpt {
   text:string
   truncated:boolean
   origin:'agent'|'model'|'input'
-  status:'recorded'|'incomplete'|'missing'|'unavailable'
+  status:'recorded'|'incomplete'|'missing'|'unavailable'|'unconfirmed'
   source:{span_id:string|null;step:number|null}|null
 }
 interface Turn {number:number; input:Excerpt|null; output:Excerpt|null}
@@ -43,6 +43,7 @@ function Body({label,item,onJump}:{
   const source = item?.source
   const modelOutput = item?.origin==='model' && !!text
   const status = item?.status==='unavailable' ? '正文未能还原'
+    : item?.status==='unconfirmed' ? '无法确认唯一的最终输出，请查看各次调用。'
     : item?.status==='incomplete' ? '执行未正常结束'
     : !text ? (label==='任务输入' ? '未采集到任务输入' : '未采集到最终输出') : ''
   return <div className="trace-conversation-side">

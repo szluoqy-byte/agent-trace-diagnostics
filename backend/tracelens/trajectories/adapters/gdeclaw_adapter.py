@@ -7,7 +7,7 @@ from ..conversation_view import archive_turns, turn_page
 from ..diagnosis_sources import DiagnosisSource, EventType
 from ..models import Trajectory
 from ..gdeclaw_quality import GDECLAW_TOOL_EVIDENCE_VERSION, gdeclaw_quality
-from ..gdeclaw_view import build_gdeclaw_view, gdeclaw_sources
+from ..gdeclaw_view import gdeclaw_execution, gdeclaw_sources
 from ..registry import TrajectoryAdapter
 
 
@@ -64,7 +64,7 @@ ADAPTER = TrajectoryAdapter(
         content, name, expanded_limit=limit),
     expanded_bytes=archive_import_bytes, validate_import=validate_import,
     prepare_failure=project_failure_trace, diagnosis_sources=gdeclaw_diagnosis_sources,
-    execution=build_gdeclaw_view,
+    normalize=gdeclaw_execution,
     conversation=lambda data, offset: turn_page(data, archive_turns(data["gdeclaw"]["records"]), offset),
     quality=gdeclaw_quality, quality_profile=GDECLAW_TOOL_EVIDENCE_VERSION,
 )

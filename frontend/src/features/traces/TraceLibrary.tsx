@@ -66,6 +66,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const hasUnknownSelection = currentSelection.some(row => row.outcome === 'unknown')
   const reuseBlock = selected.length > libraryLimit ? '每次最多分析 500 条轨迹' :
     hasUnknownSelection ? '请先补齐所选轨迹的业务结果' :
+    currentSelection.some(row => row.outcome === 'failed' && row.linear_error) ? '请取消选择无法还原对话顺序的失败轨迹' :
       currentSelection.some(row => isAnalyzing(row.diagnosis)) ? '请取消选择仍在排队或分析中的轨迹' : ''
   const hasFilters = !!filterQuery
 
@@ -104,8 +105,10 @@ export default function TraceLibrary({params, selected, onSelect}: {
     try {
       const form = new FormData()
       files.forEach(file => form.append('files', file))
-      const result = await api<{trace_ids: string[]}>('/import', {method: 'POST', body: form})
-      notify(`已导入 ${result.trace_ids.length} 条轨迹`)
+      const result = await api<{trace_ids: string[]; outcome_conflicts?: string[]}>('/import', {method: 'POST', body: form})
+      const conflicts = result.outcome_conflicts?.length
+      notify(conflicts ? `有 ${conflicts} 条重复轨迹的业务结果或验收说明不一致，已保留库中记录`
+        : `已导入 ${result.trace_ids.length} 条轨迹`)
       refresh()
     } catch (error) {
       setImportError((error as Error).message)
@@ -193,14 +196,16 @@ export default function TraceLibrary({params, selected, onSelect}: {
               disabled={selectionBusy}
               onChange={event => onSelect(event.target.checked ? [...selected, row] : selected.filter(item => item.id !== row.id))}/></td>
             <td><a className="ws-trace-title" href={'#' + libraryPath(params, row.id)}>{row.title}</a>
-              <small>{formatLabel(row.input_format ?? '')} · {row.steps} 条消息</small>
+              <small>{formatLabel(row.input_format ?? '')} · {row.steps} {row.linear_error ? '条调用索引' : '条消息'}</small>
               {row.source ? <small className="library-source" title={sourceLabel(row.source)}>{sourceLabel(row.source)}</small> : null}</td>
             <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
               {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
                 title={isAnalyzing(row.diagnosis) ? '分析结束后可修改业务结果' : undefined}
                 onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small> : null}</td>
-            <td><Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge></td>
+            <td>{row.outcome === 'failed' && row.linear_error
+              ? <span title={row.linear_error}>无法归因</span>
+              : <Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge>}</td>
             <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
             <td>{row.review_decision ? <Badge value={row.review_decision}>{reviewStatus[row.review_decision]}</Badge> : '—'}</td>
             <td>{row.task_count} 个</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>

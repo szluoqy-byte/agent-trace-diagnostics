@@ -10,6 +10,7 @@ from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajecto
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.ingest import expanded_bytes, parse_upload, fingerprint
+from tracelens.trajectories.identity import has_source
 from tracelens.trajectories.registry import adapter_for, workbench_format_error
 from tracelens.trajectories.adapters import ImportExpansionLimit
 from tracelens.observability import log_event
@@ -147,9 +148,13 @@ def attach_task_routes(app, store, settings, job_view):
                 if digest in seen:
                     duplicates += 1
                 seen.add(digest)
+                verdicts = {}
+                if trajectory.outcome == 'unknown':
+                    verdicts = {outcome: digest if has_source(trajectory) else fingerprint(
+                        trajectory.model_copy(update={'outcome': outcome})) for outcome in ('failed', 'succeeded')}
                 rows.append({'id': digest, 'file_id': file['id'], 'title': trajectory.title,
                              'task_id': trajectory.task_id, 'outcome': trajectory.outcome,
-                             'fingerprints': {outcome: fingerprint(trajectory.model_copy(update={'outcome':outcome})) for outcome in ('failed','succeeded')} if trajectory.outcome=='unknown' else {},
+                             'fingerprints': verdicts,
                              'steps': len(trajectory.messages), 'input_format': trajectory_format(value)})
         return {'id': token, 'files': [{k:v for k,v in f.items() if k!='traces'} for f in files], 'rows': rows, 'duplicates': duplicates}
 
@@ -244,6 +249,10 @@ def attach_task_routes(app, store, settings, job_view):
             raise HTTPException(422, '历史合成轨迹仅供查看，请选择待诊断的轨迹')
         if any(t.outcome=='unknown' for t in traces):
             raise HTTPException(422, '请补齐未知业务结果后保存任务，不会自动将未知项视为失败')
+        if start:
+            blocked = next((t for t in traces if t.outcome == 'failed' and t.linear_error), None)
+            if blocked:
+                raise HTTPException(422, f'「{blocked.title}」{blocked.linear_error}')
         if start and any(t.kind!='demo' for t in traces) and not execution.ready:
             raise HTTPException(409, '请选择可用的诊断模型，或先保存草稿。')
 
@@ -279,7 +288,13 @@ def attach_task_routes(app, store, settings, job_view):
                         t.outcome_deviation = body.unknown_outcome_deviation
                     digest = fingerprint(t)
                     existing = by_digest.get(digest)
-                    if existing is None or (t.outcome_deviation and not existing.outcome_deviation):
+                    if existing and {existing.outcome, t.outcome} == {'failed', 'succeeded'}:
+                        raise HTTPException(409, '重复轨迹的业务结果不一致，请核对或排除相应文件。')
+                    if (existing and existing.outcome_deviation and t.outcome_deviation
+                            and existing.outcome_deviation != t.outcome_deviation):
+                        raise HTTPException(409, '重复轨迹的业务结果偏差分析不一致，请核对或排除相应文件。')
+                    if (existing is None or existing.outcome == 'unknown'
+                            or (t.outcome_deviation and not existing.outcome_deviation)):
                         by_digest[digest] = t
             traces = list(by_digest.values())
         else:

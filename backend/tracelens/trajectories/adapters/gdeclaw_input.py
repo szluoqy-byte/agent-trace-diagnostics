@@ -12,7 +12,7 @@ from tracelens.trajectories.adapters.gdeclaw_blobs import (
 )
 from tracelens.trajectories.gdeclaw_performance import without_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
-from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
+from tracelens.trajectories.execution_model import execution_trace
 
 
 PROJECTION_VERSION = "gdeclaw-evidence-v7"
@@ -566,12 +566,15 @@ def evidence_weights(records, focused):
 
 
 def project_failure_trace(trace):
-    source = trace.gdeclaw.model_dump()
-    call_view = build_gdeclaw_view({"gdeclaw": source, "messages": []}, hydrate=False)
-    tool_calls = {number: call["span_id"] for call in call_view["calls"] if call["kind"] == "TOOL"
-                  for number in call["records"]}
+    data = trace.model_dump()
+    source = data["gdeclaw"]
+    facts = execution_trace(data)
+    tool_calls = {ref.record: span.span_id for span in facts.spans if span.operation == "execute_tool"
+                  for ref in span.source_refs}
     count = len(trace.messages)
-    numbers = [int(message.source_step.split(":")[-1]) for message in trace.messages]
+    numbers = [edge.source_ref.record for edge in facts.step_sources if edge.primary]
+    if len(numbers) != count:
+        raise ValueError("GDEClaw 诊断步骤与原始事件未能一一对应")
     records = [source["records"][number - 1] for number in numbers]
     errors = {step for step, record in enumerate(records) if event_failed(record)}
     failed_calls = {tool_calls[numbers[step]] for step in errors if numbers[step] in tool_calls}
@@ -587,7 +590,7 @@ def project_failure_trace(trace):
     deferred = []
     with read_gdeclaw(source) as reader:
         for message in trace.messages:
-            number = int(message.source_step.split(":")[-1])
+            number = numbers[message.step]
             kind = reader.records[number - 1]["type"]
             fields = selected_fields(kind)
             pending_messages, pending_bodies = {}, {}

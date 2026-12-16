@@ -2,6 +2,7 @@
 
 from .adapters.deepagent import finish_reason, span_kind, span_timeline, span_title
 from .diagnostic_content import obj
+from .execution_model import execution_trace
 from .models import trajectory_format
 from .registry import registered_adapters
 
@@ -10,7 +11,7 @@ def trace_with_source_summary(trace, *, include_gdeclaw=False):
     data = trace["data"]
     if source := data.get("adapter_source"):
         adapter = registered_adapters().get(trajectory_format(data))
-        summary = {"version": source["version"], "has_calls": bool(source.get("calls") or (adapter and adapter.execution))}
+        summary = {"version": source["version"], "has_calls": bool(source.get("calls") or (adapter and (adapter.normalize or adapter.execution)))}
         return {**trace, "data": {**data, "adapter_source": summary}}
     if (gdeclaw := data.get("gdeclaw")) and not include_gdeclaw:
         summary = {"session_id": gdeclaw["session_id"], "record_count": len(gdeclaw["records"]),
@@ -44,22 +45,16 @@ def span_display_layout(spans):
 def deepagent_sources(trace):
     if not trace.deepagent:
         return {}
-    spans = {span["span_id"]: span for span in trace.deepagent.spans}
-    by_span = {}
-    for message in trace.messages:
-        span_id, _, _ = message.source_step.rpartition(":")
-        if span_id in spans:
-            by_span[span_id] = message.step
+    facts = execution_trace(trace)
+    by_span = {edge.span_id: edge.step for edge in facts.step_sources if edge.primary}
     sources, owners = {}, {}
-    for span, _, _, _ in span_display_layout(spans.values()):
-        span_id = span["span_id"]
-        kind = span_kind(span, obj(span.get("attributes")))
-        name = span.get("span_name") if kind == "AGENT" else owners.get(span.get("parent_id"))
-        owners[span_id] = name
-        if span_id not in by_span:
-            continue
-        parent_step = by_span.get(span.get("parent_id"))
-        sources[by_span[span_id]] = (span_id, kind, name, parent_step)
+    for span in facts.spans:
+        call = span.as_call()
+        kind = call["kind"]
+        name = call["raw"].get("span_name") if kind == "AGENT" else owners.get(span.parent_span_id)
+        owners[span.span_id] = name
+        if span.span_id in by_span:
+            sources[by_span[span.span_id]] = (span.span_id, kind, name, by_span.get(span.parent_span_id))
     return sources
 
 

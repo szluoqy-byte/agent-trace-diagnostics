@@ -9,6 +9,12 @@ def business_snapshot_sql(data):
     )"""
 
 
+def job_input_sql(data, frozen):
+    """Use the same business snapshot for eligibility checks and the queued job."""
+    return f"""COALESCE({frozen},{business_snapshot_sql(data)}) AS business_input,
+               json_extract({data},'$.linear_error') AS linear_error"""
+
+
 def outdated_business_sql(snapshot, data):
     return f"""({snapshot} IS NOT NULL AND
         (json_extract({snapshot},'$.outcome') IS NOT json_extract({data},'$.outcome')

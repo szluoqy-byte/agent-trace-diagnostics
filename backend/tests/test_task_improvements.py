@@ -31,8 +31,12 @@ def delegated_trace():
     return trace
 
 
-def otel_trace():
-    [trace] = parse_upload((TEMPLATES / 'otel-genai-template.json').read_bytes(), 'refund.json')
+def otel_trace(trace_id=None):
+    envelope = json.loads((TEMPLATES / 'otel-genai-template.json').read_bytes())
+    if trace_id:
+        for item in envelope['resourceSpans'][0]['scopeSpans'][0]['spans']:
+            item['traceId'] = trace_id
+    [trace] = parse_upload(json.dumps(envelope).encode(), 'refund.json')
     trace.outcome = 'failed'
     return trace
 
@@ -161,7 +165,7 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
     client = TestClient(app)
     store = app.state.store
     first, second = delegated_trace(), otel_trace()
-    pending = otel_trace().model_copy(update={'task_id': 'pending-review'})
+    pending = otel_trace('e' * 32)
     traces = [first, second, pending]
     trace_ids = [store.add_trace(trace)['id'] for trace in traces]
     created = client.post('/api/tasks', json={'name': 'Agent improvements', 'trace_ids': trace_ids, 'start': True,

@@ -12,6 +12,7 @@ from .adapters.gdeclaw_blobs import BODY, BlobResolver, open_archive
 from .gdeclaw_performance import PERFORMANCE_FIELDS, capture_performance
 from .gdeclaw_reader import read_gdeclaw
 from .sources import span_display_layout
+from .execution_model import Event, SourceRef, StepSource, captured_span, execution, execution_view
 
 
 LIFECYCLES = {"AGENT", "LLM", "TOOL", "COMPACTION", "APPROVAL"}
@@ -246,10 +247,45 @@ def grouped_calls(data, *, inlined_events=None, resolver=None):
     return {"calls": calls, "message_sources": mappings, "time_origin_unix_us": origin if times else None}
 
 
+def gdeclaw_execution(data, hydrate=False):
+    """Keep all original events. Only lifecycle groups describe actual spans."""
+    source = data["gdeclaw"]
+    view = build_gdeclaw_view(data, hydrate=hydrate)
+    spans, owners = [], {}
+    for call in view["calls"]:
+        lifecycle = call["kind"] in LIFECYCLES
+        for number in call["records"]:
+            owners[number] = call["span_id"] if lifecycle else call["parent_id"]
+        if not lifecycle:
+            continue
+        attrs = {}
+        for row in call["raw"]["records"]:
+            fields = object_value(row.get("data"))
+            for name, key in (("tool_call_id", "gen_ai.tool.call.id"), ("tool_name", "gen_ai.tool.name"),
+                              ("model", "gen_ai.request.model"), ("agent_id", "gen_ai.agent.id")):
+                if fields.get(name):
+                    attrs.setdefault(key, fields[name])
+            if row.get("agent"):
+                attrs.setdefault("gen_ai.agent.name", row["agent"])
+        refs = tuple(SourceRef(number) for number in call["records"])
+        spans.append(captured_span(call, refs, view["time_origin_unix_us"], attributes=attrs))
+    events = []
+    for number, row in ordered_records(source["records"]):
+        timestamp = timestamp_us(row.get("time"))
+        events.append(Event(
+            name=row["type"], span_id=owners[number], sequence=row["seq"],
+            time_unix_nano=timestamp * 1000 if timestamp is not None else None,
+            source_refs=(SourceRef(number),), attributes=object_value(row.get("data")),
+        ))
+    edges = (StepSource(**row, source_ref=SourceRef(mapped_record_number(data, row["step"])))
+             for row in view["message_sources"])
+    return execution(data, source["session_id"], view, spans, events, edges=edges)
+
+
 def gdeclaw_sources(trace):
     if not trace.gdeclaw:
         return {}
-    view = build_gdeclaw_view(trace.model_dump(), hydrate=False)
+    view = execution_view(trace.model_dump(), hydrate=False)
     first_steps = {}
     for item in view["message_sources"]:
         first_steps.setdefault(item["span_id"], item["step"])

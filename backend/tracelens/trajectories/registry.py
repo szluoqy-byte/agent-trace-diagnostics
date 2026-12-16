@@ -17,6 +17,7 @@ from .diagnosis_sources import DiagnosisSource
 from .models import FORMAT_ID, AdapterSource, Trajectory
 
 if TYPE_CHECKING:
+    from .execution_model import ExecutionTrace
     from .quality_evidence import QualitySource
 
 
@@ -38,6 +39,7 @@ class TrajectoryAdapter:
     diagnosis_sources: Callable[[Trajectory], dict[int, DiagnosisSource]] | None = None
     quality: Callable[[Trajectory], AbstractContextManager[QualitySource]] | None = None
     quality_profile: str | None = None
+    normalize: Callable[[dict, bool], ExecutionTrace] | None = None
     execution: Callable[[dict], dict] | None = None
     conversation: Callable[[dict, int], dict] | None = None
 
@@ -102,6 +104,8 @@ def adapter_for(trace: Trajectory) -> TrajectoryAdapter | None:
 
 def prepare_failure_trace(trace: Trajectory) -> tuple[Trajectory, dict | None]:
     """Run a source-specific projection once, before fan-out. References must remain stable."""
+    if trace.linear_error:
+        raise ValueError(trace.linear_error)
     adapter = adapter_for(trace)
     if not adapter or not adapter.prepare_failure:
         return trace, None
@@ -136,7 +140,16 @@ def diagnosis_sources(trace: Trajectory) -> dict[int, DiagnosisSource]:
         return sources
     if not trace.adapter_source:
         return {}
-    steps = {call.span_id: min(call.steps) for call in trace.adapter_source.calls}
-    return {step: DiagnosisSource(span_id=call.span_id, span_kind=call.kind,
-                                  parent_step=steps.get(call.parent_id))
-            for call in trace.adapter_source.calls for step in call.steps}
+    from .execution_model import execution_trace
+    facts = execution_trace(trace)
+    spans = {span.span_id: span for span in facts.spans}
+    steps = {}
+    for edge in facts.step_sources:
+        steps[edge.span_id] = min(edge.step, steps.get(edge.span_id, edge.step))
+    sources = {}
+    for edge in facts.step_sources:
+        if edge.primary and (span := spans.get(edge.span_id)):
+            parent = steps.get(span.parent_span_id)
+            sources[edge.step] = DiagnosisSource(span_id=span.span_id, span_kind=span.as_call()["kind"],
+                                                  parent_step=parent if parent != edge.step else None)
+    return sources

@@ -9,7 +9,8 @@ from .adapters.gdeclaw_blobs import ArchiveBodyLimit, UNAVAILABLE
 from .diagnostic_content import decoded, failed_finish, model_choice, obj, payload
 from .gdeclaw_reader import read_gdeclaw
 from .gdeclaw_replay import stream_response
-from .gdeclaw_view import build_gdeclaw_view, payload_field
+from .execution_model import execution_view
+from .gdeclaw_view import payload_field
 from .quality_delivery import (
     Delivery, MODEL_TERMINALS, STOP_REASONS, TOOL_BOUNDARIES, UNAVAILABLE_DELIVERY,
     candidate, finish_reasons, is_descendant, tool_kind,
@@ -28,9 +29,9 @@ def gdeclaw_quality(trace):
     source = data["gdeclaw"]
     if source.get("archive"):
         with read_gdeclaw(source) as reader:
-            yield GDEClawQuality(trace, build_gdeclaw_view(data, hydrate=False), reader)
+            yield GDEClawQuality(trace, execution_view(data, hydrate=False), reader)
     else:
-        yield GDEClawQuality(trace, build_gdeclaw_view(data))
+        yield GDEClawQuality(trace, execution_view(data))
 
 
 class GDEClawQuality(QualitySource):

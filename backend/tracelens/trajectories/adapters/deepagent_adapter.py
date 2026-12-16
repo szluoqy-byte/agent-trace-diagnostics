@@ -5,7 +5,7 @@ from ..conversation_view import deepagent_turns, turn_page
 from ..diagnosis_sources import DiagnosisSource
 from ..models import Trajectory
 from ..sources import deepagent_sources
-from ..execution_view import _deepagent_execution
+from ..span_execution import deepagent_execution
 from ..span_quality import deepagent_quality
 from ..registry import TrajectoryAdapter
 from ..snapshots import refresh_projection
@@ -41,6 +41,6 @@ def deepagent_diagnosis_sources(trace: Trajectory) -> dict[int, DiagnosisSource]
 ADAPTER = TrajectoryAdapter(
     id="deepagent", label="DeepAgent", matches=deepagent.is_deepagent, convert=deepagent.convert_deepagent,
     prepare_failure=refresh, diagnosis_sources=deepagent_diagnosis_sources,
-    execution=_deepagent_execution, conversation=lambda data, offset: turn_page(data, deepagent_turns(data), offset),
+    normalize=deepagent_execution, conversation=lambda data, offset: turn_page(data, deepagent_turns(data), offset),
     quality=deepagent_quality, quality_profile="span-tool-evidence-v3",
 )

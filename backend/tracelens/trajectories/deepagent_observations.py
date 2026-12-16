@@ -73,7 +73,8 @@ def observed_tools(calls):
                 if not same(results[token]["result"], value):
                     ambiguous.add(token)
                 continue
-            results[token] = {"name": function[0], "arguments": function[1], "result": value,
+            results[token] = {"tool_call_id": key,
+                              "name": function[0], "arguments": function[1], "result": value,
                               "request": origin, "observation": call, "owner": owner}
     return [row for token, row in results.items() if token not in ambiguous]
 

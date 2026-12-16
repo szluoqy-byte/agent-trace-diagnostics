@@ -9,8 +9,9 @@ from tracelens.diagnosis.review_policy import review_status, valid_review_step
 from tracelens.diagnosis.synthesis import participating_attributions, resolve_synthesis, review_target
 from tracelens.contracts import Review
 from tracelens.trajectories.models import Trajectory
-from tracelens.trajectories.ingest import fingerprint
-from tracelens.storage.business_results import business_snapshot_sql, outdated_business_sql, with_analysis_business
+from tracelens.trajectories.identity import fingerprint, has_source
+from tracelens.storage.trace_identity import matching_source
+from tracelens.storage.business_results import business_snapshot_sql, job_input_sql, outdated_business_sql, with_analysis_business
 
 
 SCHEMA = """
@@ -178,6 +179,7 @@ class TaskStore:
                 json_extract(t.data,'$.source') AS source,
                 json_extract(t.data,'$.task_id') AS source_task_id,
                 json_extract(t.data,'$.outcome') AS outcome,
+                json_extract(t.data,'$.linear_error') AS linear_error,
                 json_extract(t.data,'$.agent_identity.name') AS agent_name,
                 json_array_length(t.data,'$.messages') AS steps,
                 COALESCE(json_extract(t.data,'$.input_format'),
@@ -210,9 +212,9 @@ class TaskStore:
         where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
         with self.connect() as db:
             if selection:
-                items = db.execute(query + 'SELECT id,title,outcome,input_format,diagnosis FROM library' + where
+                items = db.execute(query + 'SELECT id,title,outcome,input_format,diagnosis,linear_error FROM library' + where
                                    + ' ORDER BY created_at DESC,id', args)
-                return {'items': [dict(row) for row in items]}
+                return {'items': [{key: row[key] for key in row.keys() if key != 'linear_error' or row[key]} for row in items]}
             db.execute('BEGIN')
             total = db.execute(query + 'SELECT COUNT(*) FROM library' + where, args).fetchone()[0]
             pages = max(1, (total + page_size - 1) // page_size)
@@ -302,12 +304,15 @@ class TaskStore:
         if trace.outcome == outcome:
             return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, deviation)
         TaskStore._assert_business_editable(db, trace_id)
-        digest = fingerprint(trace.model_copy(update={'outcome':outcome}))
-        if db.execute("""SELECT 1 FROM traces WHERE hash=? AND id!=?
-            UNION ALL SELECT 1 FROM trace_import_aliases WHERE hash=? AND trace_id!=? LIMIT 1""",
-                      (digest, trace_id, digest, trace_id)).fetchone():
-            raise ValueError('相同轨迹已按目标业务结果入库，请在轨迹库核对重复记录。')
-        db.execute('INSERT OR IGNORE INTO trace_import_aliases VALUES (?,?)', (row['hash'], trace_id))
+        digest = row['hash']
+        if not has_source(trace):
+            # Only historical message-only imports still encode the verdict in their hash.
+            digest = fingerprint(trace.model_copy(update={'outcome':outcome}))
+            if db.execute("""SELECT 1 FROM traces WHERE hash=? AND id!=?
+                UNION ALL SELECT 1 FROM trace_import_aliases WHERE hash=? AND trace_id!=? LIMIT 1""",
+                          (digest, trace_id, digest, trace_id)).fetchone():
+                raise ValueError('相同轨迹已按目标业务结果入库，请在轨迹库核对重复记录。')
+            db.execute('INSERT OR IGNORE INTO trace_import_aliases VALUES (?,?)', (row['hash'], trace_id))
         db.execute("""UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?,
                         '$.business_revision',?) WHERE id=?""",
                    (digest, outcome, deviation, trace.business_revision + 1, trace_id))
@@ -425,32 +430,48 @@ class TaskStore:
             return saved["files"]
 
     @staticmethod
-    def _insert_trace(db, trace):
+    def _insert_trace(db, trace, *, conflicts=None):
         from tracelens.storage.sqlite import now
         digest = fingerprint(trace)
-        if alias := db.execute('SELECT trace_id FROM trace_import_aliases WHERE hash=?', (digest,)).fetchone():
-            return alias['trace_id']
-        if trace.outcome == 'unknown':
-            labelled = [fingerprint(trace.model_copy(update={'outcome':outcome})) for outcome in ('failed','succeeded')]
-            existing = {row['hash'] for row in db.execute('SELECT hash FROM traces WHERE hash IN (?,?,?)', (digest, *labelled))}
-            if len(existing) == 1:
-                # Reuse a trace whose missing outcome was filled in the library.
-                digest = existing.pop()
+        captured = has_source(trace)
+        if captured:
+            if existing := matching_source(db, digest, trace):
+                if trace.outcome != 'unknown' and existing['outcome'] != trace.outcome:
+                    if existing['outcome'] == 'unknown':
+                        TaskStore._fill_trace_outcome(db, existing['id'], trace.outcome, trace.outcome_deviation)
+                    elif conflicts is None:
+                        raise ValueError('重复轨迹的业务结果与轨迹库不一致，请核对后再创建任务。')
+                    else:
+                        conflicts.append(existing['id'])
+                return existing['id']
+        else:
+            alias = db.execute("""SELECT a.trace_id FROM trace_import_aliases a
+                JOIN trace_sources s ON s.trace_id=a.trace_id WHERE a.hash=? AND s.digest IS NULL""",
+                               (digest,)).fetchone()
+            if alias:
+                return alias['trace_id']
+            if trace.outcome == 'unknown':
+                labelled = [fingerprint(trace.model_copy(update={'outcome':outcome})) for outcome in ('failed','succeeded')]
+                existing = {row['hash'] for row in db.execute(
+                    """SELECT t.hash FROM traces t JOIN trace_sources s ON s.trace_id=t.id
+                       WHERE t.hash IN (?,?,?) AND s.digest IS NULL""", (digest, *labelled))}
+                if len(existing) == 1:
+                    # Reuse a legacy trace whose missing outcome was filled in the library.
+                    digest = existing.pop()
+            if existing := db.execute('SELECT id FROM traces WHERE hash=?', (digest,)).fetchone():
+                return existing['id']
         trace_id = uuid.uuid4().hex
         archive = trace.gdeclaw.archive if trace.gdeclaw else None
         exclude = {"gdeclaw": {"archive": {"content_base64"}}} if archive and archive.indexed else None
-        inserted = db.execute('INSERT OR IGNORE INTO traces VALUES (?,?,?,?,?)',
-                              (trace_id, digest, trace.title, trace.model_dump_json(exclude=exclude), now()))
-        if inserted.rowcount and archive and archive.indexed:
+        db.execute('INSERT INTO traces VALUES (?,?,?,?,?)',
+                   (trace_id, digest, trace.title, trace.model_dump_json(exclude=exclude), now()))
+        db.execute('INSERT INTO trace_sources VALUES (?,?)', (trace_id, digest if captured else None))
+        if archive and archive.indexed:
             if archive.content_base64:
                 db.execute('INSERT OR IGNORE INTO gdeclaw_archives VALUES (?,?)',
                            (archive.sha256, b64decode(archive.content_base64)))
             db.execute('INSERT INTO gdeclaw_trace_archives VALUES (?,?)', (trace_id, archive.sha256))
-        if not inserted.rowcount and trace.deepagent is not None:
-            db.execute("""UPDATE traces SET data=json_set(data,'$.deepagent',json(?),'$.agent_identity',json(?))
-                       WHERE hash=? AND json_extract(data,'$.deepagent') IS NULL""",
-                       (trace.deepagent.model_dump_json(), trace.agent_identity.model_dump_json() if trace.agent_identity else 'null', digest))
-        return db.execute('SELECT id FROM traces WHERE hash=?', (digest,)).fetchone()['id']
+        return trace_id
 
     def create_task(self, fields, *, traces=None, trace_ids=None, config=None, reject_active=False):
         from tracelens.storage.sqlite import now
@@ -532,10 +553,12 @@ class TaskStore:
         return run_id
 
     @staticmethod
-    def _insert_job(db, job_id, trace_id, mode, stamp, *, business_input=None):
-        db.execute(f"""INSERT INTO jobs(id,trace_id,mode,status,stage,progress,attempts,created_at,updated_at,business_input)
-            SELECT ?,id,?,'queued','等待调度',0,0,?,?,COALESCE(?,{business_snapshot_sql('data')}) FROM traces WHERE id=?""",
-                   (job_id, mode, stamp, stamp, business_input, trace_id))
+    def _insert_job(db, job_id, trace_id, mode, stamp, item):
+        if item['linear_error'] and json.loads(item['business_input'])['outcome'] == 'failed':
+            raise ValueError(item['linear_error'])
+        db.execute("""INSERT INTO jobs(id,trace_id,mode,status,stage,progress,attempts,created_at,updated_at,business_input)
+            VALUES (?,?,?,'queued','等待调度',0,0,?,?,?)""",
+                   (job_id, trace_id, mode, stamp, stamp, item['business_input']))
 
     @staticmethod
     def _enqueue_item(db, run_id, trace_id, *, regenerate=False):
@@ -544,14 +567,14 @@ class TaskStore:
         if latest and latest['status'] != ('completed' if regenerate else 'failed'):
             return None
         job_id, stamp = uuid.uuid4().hex, now()
-        item = db.execute("""SELECT json_extract(t.data,'$.kind') AS kind,x.business_input FROM run_items x
+        item = db.execute(f"""SELECT json_extract(t.data,'$.kind') AS kind, x.business_input IS NULL AS pending,
+            {job_input_sql('t.data','x.business_input')} FROM run_items x
             JOIN traces t ON t.id=x.trace_id WHERE x.run_id=? AND x.trace_id=?""", (run_id, trace_id)).fetchone()
-        TaskStore._insert_job(db, job_id, trace_id, 'demo' if item['kind']=='demo' else 'live', stamp,
-                              business_input=item['business_input'])
-        if item['business_input'] is None:
+        TaskStore._insert_job(db, job_id, trace_id, 'demo' if item['kind']=='demo' else 'live', stamp, item)
+        if item['pending']:
             # A pending item from a legacy run may only have been labeled after migration.
-            db.execute('''UPDATE run_items SET business_input=(SELECT business_input FROM jobs WHERE id=?)
-                WHERE run_id=? AND trace_id=?''', (job_id, run_id, trace_id))
+            db.execute('UPDATE run_items SET business_input=? WHERE run_id=? AND trace_id=?',
+                       (item['business_input'], run_id, trace_id))
         db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt,fresh_cache) VALUES (?,?,?,?,?)',
                    (run_id, trace_id, job_id, latest['attempt']+1 if latest else 1,
                     int(regenerate or bool(latest and latest['fresh_cache']))))

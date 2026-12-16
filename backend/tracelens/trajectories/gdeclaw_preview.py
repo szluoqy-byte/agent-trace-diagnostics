@@ -6,7 +6,7 @@ from .diagnostic_content import decoded, payload
 from .adapters.gdeclaw import blob_count, object_value
 from .adapters.gdeclaw_blobs import ArchiveBodyLimit
 from .gdeclaw_reader import read_gdeclaw
-from .gdeclaw_view import build_gdeclaw_view
+from .execution_model import execution_view
 
 
 LIMIT = 2400
@@ -82,7 +82,7 @@ def call_preview(data, span_id):
     source = data.get("gdeclaw")
     if not source or not source.get("archive"):
         return None
-    calls = build_gdeclaw_view(data, hydrate=False)["calls"]
+    calls = execution_view(data, hydrate=False)["calls"]
     call = next((item for item in calls if item["span_id"] == span_id), None)
     if not call:
         return None

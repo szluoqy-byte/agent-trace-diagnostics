@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### OPT-009 隔离压缩视图回查和关键步骤约束（2026-12-16）
+
+- [失败诊断入口](../backend/tracelens/diagnosis/input.py)在模型调用前检查串行历史是否可用，保留成功轨迹的过程评估路径。[TrajDebug-S 输入适配器](../backend/tracelens/diagnosis/engines/trajdebug/input.py)统一管理 Stage B 引文的压缩层级选择与报告、复核的关键步骤约束。保留历史消息标记，上游阶段、提示词和缓存均未修改。
+- [边界验证](../backend/tests/test_diagnosis_boundaries.py)和[引文回归](../backend/tests/test_citation_views.py)通过。复用 OPT-008 的 18 条串行轨迹，三路共 54 份原生输入 SHA-256 仍逐份一致。未重测关键步骤命中率。
+- 如发生压缩视图错配或已可复核的历史步骤失效，恢复此前的引文选择和报告判定代码，对照原步骤与视图验证。无法确定串行历史的轨迹仍应保留诊断限制。
+
 ### OPT-008 隔离 TrajDebug-S 原生输入（2026-12-16）
 
 - Stage A 前，[公共输入](../backend/tracelens/diagnosis/input.py)负责运行时可见性，[引擎适配器](../backend/tracelens/diagnosis/engines/trajdebug/input.py)独立封装并校验 Unified。保留旧版 `to_unified` 调用路径。未改变上游算法、提示词和模型调用次数。

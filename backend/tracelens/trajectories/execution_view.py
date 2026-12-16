@@ -1,114 +1,10 @@
-"""Project persisted span sources into the workbench call viewer."""
+"""Presentation policy for the shared execution model."""
 
-from tracelens.trajectories.agent_identity import is_subagent
-from .models import trajectory_format
-from .registry import registered_adapters
-from tracelens.trajectories.sources import source_bundle, span_display_layout
-from tracelens.trajectories.adapters.deepagent import (
-    agent_text, error_signal, file_metadata, span_error,
-)
+from .adapters.deepagent import agent_text, file_metadata, span_error
+from .deepagent_observations import observation_summary
 from .diagnostic_content import decoded, http_status, model_choice, obj, payload
-from tracelens.trajectories.deepagent_observations import observation_summary, observed_tools
-from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish
-from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, mapped_record_number
-
-
-def _deepagent_execution(data):
-    bundle = source_bundle(data)
-    spans = {span["span_id"]: span for span in bundle["spans"]}
-    calls = []
-    for node in bundle["nodes"]:
-        span = spans[node["span_id"]]
-        attrs = obj(span.get("attributes"))
-        output = obj(span.get("span_output"))
-        error = span_error(attrs, output)
-        calls.append({
-            **node,
-            "subagent": node["kind"] == "AGENT" and is_subagent(span),
-            "deepagent_error": error_signal(span, attrs, node["finish_reason"], error),
-            "parent_id": span.get("parent_id"),
-            "input": span.get("span_input"),
-            "output": span.get("span_output"),
-            "raw": span,
-        })
-    origin_us = min((span["start_time"] for span in spans.values()), default=0)
-    return {
-        "calls": calls,
-        "message_sources": [{**source, "primary": True} for source in bundle["message_sources"]],
-        # Some DeepAgent exports use a relative clock. Only expose an epoch-scale origin.
-        "time_origin_unix_us": origin_us if 10**15 <= origin_us < 10**17 else None,
-    }
-
-
-def _otel_execution(data):
-    spans = []
-    for record in data["otel"]["spans"]:
-        raw = record["span"]
-        spans.append({
-            "span_id": raw["spanId"].lower(),
-            "parent_id": (raw.get("parentSpanId") or "").lower() or None,
-            "start_time": int(raw["startTimeUnixNano"]),
-            "end_time": int(raw["endTimeUnixNano"]),
-            "raw": raw,
-        })
-    calls = []
-    for span, start, end, depth in span_display_layout(spans):
-        raw = span["raw"]
-        attrs = _attributes(raw.get("attributes", []))
-        tool = attrs.get("gen_ai.operation.name") == "execute_tool"
-        status = raw.get("status")
-        calls.append({
-            "span_id": span["span_id"],
-            "parent_id": span["parent_id"],
-            "title": raw.get("name") or span["span_id"],
-            "kind": attrs.get("gen_ai.operation.name") or raw.get("kind") or "span",
-            # Subtract as integers before converting, preserving sub-microsecond intervals.
-            "start_offset_us": start / 1000,
-            "end_offset_us": end / 1000,
-            "duration_us": (end - start) / 1000,
-            "depth": depth,
-            "status_code": status.get("code") if isinstance(status, dict) else None,
-            "finish_reason": response_finish(attrs),
-            "input": attrs.get("gen_ai.tool.call.arguments") if tool else attrs.get(INPUT, attrs.get(SYSTEM)),
-            "output": attrs.get("gen_ai.tool.call.result") if tool else attrs.get(OUTPUT),
-            "raw": raw,
-        })
-    mappings = []
-    for message in data["messages"]:
-        refs = message.get("source_refs") or []
-        primary = next((ref for ref in refs if ref["attribute"] == "gen_ai.tool.call.result"), None)
-        if primary is None and refs:
-            primary = refs[0]
-        mappings.extend({
-            "step": message["step"],
-            "span_id": ref["span_id"].lower(),
-            "field": ref["attribute"],
-            "primary": ref is primary,
-        } for ref in refs)
-    origin_ns = min((span["start_time"] for span in spans), default=0)
-    return {"calls": calls, "message_sources": mappings,
-            "time_origin_unix_us": origin_ns // 1000 if spans else None}
-
-
-def execution_view(data):
-    adapter = registered_adapters().get(trajectory_format(data))
-    if adapter and adapter.execution:
-        return adapter.execution(data)
-    source = data.get("adapter_source") or {}
-    calls, mappings, depths = [], [], {}
-    for item in source.get("calls", []):
-        call = item.copy()
-        steps = call.pop("steps")
-        span = call["span_id"]
-        start, end = call["start_offset_us"], call["end_offset_us"]
-        depth = depths[span] = depths.get(call["parent_id"], -1) + 1
-        calls.append({**call, "raw": {}, "depth": depth, "start_order": min(steps), "end_order": max(steps),
-                      "duration_us": end - start if end is not None and start is not None else None})
-        mappings.extend({"step": step, "span_id": span, "field": "content", "primary": True} for step in steps)
-    view = {"calls": calls, "message_sources": mappings}
-    if source:
-        view["time_origin_unix_us"] = source.get("time_origin_unix_us")
-    return view
+from .execution_model import execution_trace, execution_view as execution_view
+from .gdeclaw_view import mapped_record_number
 
 
 def _deepagent_facts(call):
@@ -185,7 +81,8 @@ def _recorded_issue(call, data):
 def workbench_execution(data, *, summary):
     """Keep call identity and ordering without resolving archive bodies for the overview."""
     gdeclaw = data.get("gdeclaw")
-    view = build_gdeclaw_view(data, hydrate=False) if summary and gdeclaw else execution_view(data)
+    execution = execution_trace(data, hydrate=not summary)
+    view = execution.as_view()
     if data.get("deepagent"):
         agent_owner = {}
         ids = {call["span_id"] for call in view["calls"]}
@@ -202,7 +99,7 @@ def workbench_execution(data, *, summary):
             if call["kind"] == "LLM":
                 messages = obj(call.get("input")).get("messages")
                 facts["model_request"] = isinstance(messages, list) and bool(messages)
-        for row in observed_tools(view["calls"]):
+        for row in execution.observed_tools(view["calls"]):
             facts = row["observation"]["facts"]
             facts.setdefault("tools", []).append(observation_summary(row) if not summary else {"name": row["name"]})
     for call in view["calls"]:

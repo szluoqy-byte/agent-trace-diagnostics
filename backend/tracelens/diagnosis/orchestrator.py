@@ -12,6 +12,7 @@ from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .caching import run_cached_engine
+from .input import require_linear_diagnosis
 from .synthesis import synthesize
 
 
@@ -43,6 +44,7 @@ def compare_results(trace, runs):
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
         return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
+    require_linear_diagnosis(trace)
     trace, snapshot = await asyncio.to_thread(prepare_failure_trace, trace)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]

@@ -32,7 +32,11 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 ## 轨迹输入适配
 
+**新增 · 线性历史检查。** 进入失败分支后，[公共入口](../../backend/tracelens/diagnosis/input.py)在准备证据和查询缓存前检查能否还原串行历史。若来源只提供调用索引，直接说明限制，不把索引当作模型对话。检查不调用模型。
+
 **改造 · 原生输入转换。** Stage A 前由 [TrajDebug-S 输入适配器](../../backend/tracelens/diagnosis/engines/trajdebug/input.py) 调用 `to_unified`，将可见任务和消息转为上游 Unified，按白名单保留步骤、角色、正文、名称及判定和压缩标记。仅本引擎构造 `reward` 与空 `annotation`，校验接入轨迹的原生格式。旧评测脚本可继续使用原导入路径。转换不调用模型。[隔离与兼容性验证](../../backend/tests/test_engine_inputs.py)
+
+**改造 · 压缩视图回查与关键步骤约束。** 兼容消息保留 `compress_role` 和 `judgable` 提示。Stage B 的引文回查在本引擎按焦点距离与压缩标记还原当时可见的视图，例如历史 OTel 工具结果优先使用 `th3`。报告投影和人工复核共用 `can_attribute`，排除用户消息及明确不可判定的步骤。规则仅用于本引擎，沿用原有模型输出和阶段缓存。[报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) · [引文回归](../../backend/tests/test_citation_views.py) · [引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [回归验证](../../backend/tests/test_deepagent.py)
 

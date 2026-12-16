@@ -50,7 +50,7 @@ def test_deepagent_keeps_main_agent_and_marks_terminal_content_filter():
     assert agent.judgable and "[Finish reason]\ncontent-filter" in agent.content
     assert [node["span_id"] for node in source_bundle(trace.model_dump())["nodes"]] == ["agent", "step", "helper", "llm"]
     assert "internal metadata" not in json.dumps(unified)
-    assert fingerprint(trace) == fingerprint(trace.model_copy(update={"deepagent": None}))
+    assert fingerprint(trace) != fingerprint(trace.model_copy(update={"deepagent": None}))
 
 
 def test_deepagent_reconstructs_model_history_and_keeps_unknown_outcome():
@@ -295,7 +295,15 @@ def test_deepagent_observed_results_require_correlated_calls(variant):
     evidence, refs, meta = build_evidence(trace.model_copy(update={"outcome": "succeeded"}))
     assert evidence["final_delivery"]["text"] == "Ready"
     assert meta["tools"] == int(variant in ("valid", "explicit"))
+    from tracelens.trajectories.execution_model import SourceRef, execution_trace
+    facts = execution_trace(trace)
+    assert len(facts.spans) == len(rows)
+    assert len(facts.events) == int(variant == "valid")
     if variant == "valid":
+        event, = facts.events
+        assert event.evidence_kind == "observed" and event.time_unix_nano is None
+        assert event.attributes["gen_ai.tool.call.id"] == "id1"
+        assert event.source_refs == (SourceRef("first", "/span_output"), SourceRef("observed", "/span_input"))
         assert tools[0]["request_span"] == "first" and tools[0]["result"] == "ready"
         assert refs["T1"]["span_id"] == "observed" and evidence["efficiency_candidates"] == ["T1"]
     else:

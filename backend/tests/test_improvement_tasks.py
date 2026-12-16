@@ -46,7 +46,7 @@ def test_independent_task_cross_task_freeze_and_retry(tmp_path, provider):
                                         headers={'X-Project': 'test'}, request_parameters={'temperature': 0.4})
     first, job, origin = diagnosed(client, store, delegated_trace(), '订单诊断')
     second, second_job, _ = diagnosed(client, store, otel_trace(), '退款诊断')
-    other = store.add_trace(otel_trace().model_copy(update={'task_id': 'unrelated', 'outcome': 'succeeded'}))['id']
+    other = store.add_trace(otel_trace('f' * 32).model_copy(update={'outcome': 'succeeded'}))['id']
     selection = {'trace_ids': [first, second, other, first]}
     preview = client.post(PATH+'/preview', json=selection).json()
     assert preview['total'] == 3 and preview['included'] == 2 and len(preview['agents']) == 2

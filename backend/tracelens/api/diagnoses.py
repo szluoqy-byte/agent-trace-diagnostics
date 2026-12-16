@@ -111,6 +111,8 @@ def attach_diagnosis_routes(app, store, settings):
                 raise HTTPException(422, "公开和业务轨迹必须使用真实模型诊断")
             if body.mode == "live" and trace["data"]["outcome"] == "unknown":
                 raise HTTPException(422, "轨迹缺少业务结果，请重新导入并标记为业务成功或业务失败")
+            if trace["data"]["outcome"] == "failed" and trace["data"].get("linear_error"):
+                raise HTTPException(422, trace["data"]["linear_error"])
         frozen = snapshot(execution, connection_id) if body.mode == "live" else None
         jobs = [write_or_conflict(lambda: store.enqueue(t, body.mode, config=frozen)) for t in dict.fromkeys(body.trace_ids)]
         for job in jobs:
@@ -149,6 +151,8 @@ def attach_diagnosis_routes(app, store, settings):
         trace = with_analysis_business(require_trace(store, current['trace_id']), current)['data']
         if trace['outcome'] == 'unknown':
             raise HTTPException(422, '轨迹缺少业务结果，请先补齐结果')
+        if trace['outcome'] == 'failed' and trace.get('linear_error'):
+            raise HTTPException(422, trace['linear_error'])
         if not job_settings(store, settings, job_id).ready:
             raise HTTPException(409, '原诊断使用的模型配置不可用，请使用当前默认模型重新分析')
         new_id = write_or_conflict(lambda:store.regenerate_attempt(job_id))

@@ -42,7 +42,6 @@ interface ExecutionView {
 
 const timelineTab = {id:'timeline', label:'调用时序'}
 const callsTab = {id:'calls', label:'调用列表'}
-const stepsTab = {id:'steps', label:'诊断步骤'}
 
 function capturedText(raw: unknown): string | null {
   let value = raw
@@ -65,8 +64,8 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep, onCall}: {
-  traceId: string
+function CallRecord({call, stepLabel, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep, onCall}: {
+  traceId: string; stepLabel: string
   call: MainlineRow<Call & {number: number}>; parentTitle?: string; steps: number[]; sources:Map<number,StepSource>; critical: boolean;
   gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void; onCall:(spanId:string)=>void
 }) {
@@ -111,7 +110,7 @@ function CallRecord({call, traceId, parentTitle, steps, sources, critical, gdecl
       {steps.length || hasModelInput ? <div className={gdeclaw ? 'trace-event-links' : 'execution-step-links'}>
         {steps.map(step => <button type="button" key={step} className="text-button" onClick={() => onStep(step)}>
           {gdeclaw ? <strong>{eventLabel(sources.get(step))}</strong> : null}
-          <span>诊断步骤 #{step}</span>
+          <span>{stepLabel} #{step}</span>
         </button>)}
         {hasModelInput ? <a className="text-button" href={playgroundLink(traceId, call.span_id)}>在 Playground 调试此调用</a> : null}
       </div> : null}
@@ -225,6 +224,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
     setTab('steps')
   }
 
+  const stepsTab = {id:'steps', label:trace.data.linear_error ? '调用索引' : '诊断步骤'}
   const tabs = totalUs != null ? [callsTab, timelineTab, stepsTab] : calls.length ? [callsTab, stepsTab] : [stepsTab]
   const active = tabs.find(item => item.id === tab)?.id ?? tabs[0].id
   const term = query.trim().toLowerCase()
@@ -298,7 +298,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
 
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
     <div className="panel-heading">
-      <h2>执行轨迹 <span className="count">{calls.length ? `${calls.length} ${gdeclaw ? '条记录' : '个调用'} · ` : ''}{messages.length} 步</span></h2>
+      <h2>执行轨迹 <span className="count">{calls.length ? `${calls.length} ${gdeclaw ? '条记录' : '个调用'} · ` : ''}{messages.length} {trace.data.linear_error ? '条索引' : '步'}</span></h2>
       {download ? <a className="text-button" href={`/api${download}`} download>
         {gdeclaw?.archive ? '下载原始 ZIP' : gdeclaw ? '下载原始 JSONL' : '下载原始 span 和步骤映射'}
       </a> : null}
@@ -348,7 +348,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
         </div>
         {pagination}
       </div>
-      {focus ? <CallRecord key={focus.rowId} call={focus} traceId={trace.id}
+      {focus ? <CallRecord key={focus.rowId} stepLabel={stepsTab.label} call={focus} traceId={trace.id}
         parentTitle={focus.parent_id ? byId.get(focus.parent_id)?.title : undefined}
         steps={focusSteps} sources={sources} critical={isCritical(focus)}
         gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={indexed} onStep={openStep} onCall={openCall}/>

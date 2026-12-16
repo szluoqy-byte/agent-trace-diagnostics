@@ -8,6 +8,7 @@ from tracelens.diagnosis.engines.agentdebugx import AGENTDEBUGX_COMMIT
 from tracelens.diagnosis.engines.agentdebugx.prompts import prompt_profile as agentdebugx_profile
 from tracelens.diagnosis.engines.chief import CHIEF_COMMIT
 from tracelens.diagnosis.engines.chief.prompts import prompt_profile as chief_profile
+from tracelens.trajectories.models import Trajectory
 from tracelens.trajectories.registry import adapter_for
 from tracelens.diagnosis.engines.trace.runner import ENGINE_VERSION as TRACE_VERSION
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
@@ -16,7 +17,7 @@ from tracelens.storage.engine_cache import CACHE_LABELS, cache_directory, read_e
 
 
 # Bump when a platform input adapter or report projection changes compatibility.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 ENGINE_IDENTITIES = {
     "agentdebugx": ("AgentDebugX", AGENTDEBUGX_COMMIT, agentdebugx_profile),
     "chief": ("CHIEF", CHIEF_COMMIT, chief_profile),
@@ -26,11 +27,25 @@ MODEL_FIELDS = ("base_url", "model", "prompt_language", "api_key", "headers", "r
                 "llm_concurrency", "timeout", "max_retries")
 
 
+def evidence_digest(trace: Trajectory) -> str:
+    """Hash the prepared run and evidence addresses, independently of import deduplication."""
+    # Keep source identities, recorded evidence and post-run acceptance context.
+    # The archive manifest already includes its digest. Never copy the ZIP body.
+    excluded = {"annotation": True, "gdeclaw": {"archive": {"content_base64"}}}
+    digest = hashlib.sha256(trace.model_dump_json(exclude=excluded).encode())
+    # In-memory citation maps deliberately do not appear in persisted messages.
+    # Identical excerpts can point to different original fields and character ranges.
+    for message in trace.messages:
+        if message.evidence_fields:
+            digest.update(json.dumps([message.step, message.evidence_fields], ensure_ascii=False,
+                                     sort_keys=True, separators=(",", ":")).encode())
+    return digest.hexdigest()
+
+
 def cache_path(engine, trace, settings):
     _, version, profile = ENGINE_IDENTITIES[engine]
-    evidence = trace.cache_evidence()
-    if engine == "trace" and (adapter := adapter_for(trace)) and adapter.quality_profile:
-        evidence["evidence_profile"] = adapter.quality_profile
+    adapter = adapter_for(trace) if engine == "trace" else None
+    evidence = [trace.format_id, evidence_digest(trace), adapter.quality_profile if adapter else None]
     model = {key: getattr(settings, key) for key in MODEL_FIELDS}
     # Connection settings contribute only to the hash. Cache files store reports.
     key = json.dumps([CACHE_VERSION, engine, version, profile(settings.prompt_language), evidence, model],

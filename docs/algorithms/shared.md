@@ -5,6 +5,9 @@
 ```mermaid
 flowchart LR
     Import["注册适配器识别并解析轨迹"] --> Store["Trajectory 与原文映射"] --> Queue["任务快照与分流"]
+    Store --> Facts["按需构建 ExecutionTrace"]
+    Facts -.->|映射和可见性核验| Failure
+    Facts -.->|调用和观察事件| Success
     Queue --> Failure["失败诊断输入"]
     Queue --> Success["过程评估证据"]
     Failure --> Engines["TrajDebug-S / AgentDebugX-S / CHIEF-S"]
@@ -31,6 +34,10 @@ flowchart LR
 ## 1. 轨迹接入与来源映射
 
 **适用范围为四个引擎。** DeepAgent、OTel GenAI 和 GDEClaw 导入统一的轨迹模型，并保存原始 span 或会话事件。轨迹模型保留诊断步骤号、采集来源及可用的 Agent 和父子关系。调用视图服务于时序展示和过程评估。需要回查证据时，步骤号与调用编号通过来源映射关联。 [接入契约](../../backend/tracelens/trajectories/ingest.py) · [轨迹模型](../../backend/tracelens/trajectories/models.py) · [调用视图](../../backend/tracelens/trajectories/execution_view.py)
+
+**新增 · 执行事实与步骤映射，覆盖四个引擎。** [统一执行模型](../trajectory-dsl.md)在来源读取时构建，不额外调用模型。Span、Event 与原生 Link 描述执行关系，步骤引用单独关联原始记录和字段。DeepAgent 的后续工具观察保留声明与观察两处来源，GDEClaw 的事件保留序号和记录位置。失败引擎沿用可验证的消息投影，来源适配器为原生引擎提供必要的关系和证据地址。成功评估读取调用事实，不需要先构造失败诊断输入。
+
+**新增 · 失败诊断可用性检查，适用三个失败引擎。** 在任务入队及失败引擎转换前检查业务快照和串行历史。无法可靠还原的 OTel 调用可入库、核对和按次调试，调用索引不能进入归因提示词。已知业务成功时走过程证据路径。检查本身无模型请求。[队列回归](../../backend/tests/test_enqueue_eligibility.py) · [引擎边界](../../backend/tests/test_diagnosis_boundaries.py)
 
 **新增 · 来源能力注册，覆盖四个引擎。** 服务启动时发现已安装的[适配器](../../backend/tracelens/trajectories/registry.py)，导入时用内容识别来源，分析时按已保存的格式 ID 查找读取能力。任务调度只按业务结果和诊断等级分流。普通来源提供消息和可选的调用映射即可，特殊来源可独立实现延迟读取。无额外模型调用。[扩展契约与验证](../trajectory-adapters.md)
 
@@ -77,7 +84,7 @@ flowchart LR
 | AgentDebugX-S、CHIEF-S | 工作台按输入、模型配置和版本隔离结果缓存。只有具备可定位关键步骤及该步原文证据的结果可复用。 | 跳过引擎结果缓存。 |
 | TRACE-S | 使用同一结果缓存机制，并区分 GDEClaw 工具证据版本。模型完成计划内评估且生成两个维度报告后可复用。 | 跳过引擎结果缓存。 |
 
-缓存对应引擎响应或结果，正式报告按任务保存。 [TrajDebug 运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共结果缓存](../../backend/tracelens/diagnosis/caching.py)
+**改造 · 结果缓存 v2，覆盖 AgentDebugX-S、CHIEF-S 和 TRACE-S。** 归库指纹仅用于识别原始采集。引擎[结果缓存](../../backend/tracelens/diagnosis/caching.py)另行摘要本次输入及原文定位范围，区分验收与模型配置，忽略评测标注和 ZIP 正文。旧结果缓存首次不命中，正式报告与 TrajDebug-S 阶段缓存不受影响。 [TrajDebug 运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共结果缓存](../../backend/tracelens/diagnosis/caching.py)
 
 ## 4. 结果核验与报告投影
 

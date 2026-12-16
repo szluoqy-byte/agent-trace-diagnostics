@@ -1,7 +1,7 @@
-import hashlib
 import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
+from .identity import fingerprint as fingerprint
 from .models import Message, Trajectory
 from .registry import registered_adapters, workbench_format_error
 
@@ -121,8 +121,3 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
 def expanded_bytes(traces: list[Trajectory]) -> int:
     return sum(a.expanded_bytes([t for t in traces if t.format_id == a.id])
                for a in registered_adapters().values() if a.expanded_bytes)
-
-
-def fingerprint(trace: Trajectory) -> str:
-    return hashlib.sha256(trace.input_json(fingerprint=True).encode()).hexdigest()
-

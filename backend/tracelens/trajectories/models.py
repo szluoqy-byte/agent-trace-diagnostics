@@ -1,4 +1,4 @@
-"""Canonical trajectory and evidence-source contracts shared across engines."""
+"""Persisted source envelope and backwards-compatible diagnosis projections."""
 
 from typing import Annotated, Literal
 
@@ -56,6 +56,7 @@ class GDEClawProvenance(Contract):
 
 
 class Message(Contract):
+    """Linear projection. Execution identity and topology live in execution_model."""
     step: int = Field(ge=0)
     role: Literal["system", "user", "assistant", "tool"]
     content: str
@@ -117,6 +118,7 @@ class Trajectory(Contract):
     outcome_deviation: OutcomeDeviation = ""
     business_revision: int = Field(default=0, ge=0, exclude=True)
     messages: list[Message] = Field(min_length=1, max_length=20000)
+    linear_error: str = Field(default="", exclude_if=lambda v: not v)
     context: str = ""
     source: str = ""
     annotation: dict = Field(default_factory=dict)
@@ -151,25 +153,19 @@ class Trajectory(Contract):
         if sum(s is not None for s in (self.otel, self.deepagent, self.gdeclaw, self.adapter_source)) > 1:
             raise ValueError("一条轨迹只能绑定一种原始来源")
         if self.adapter_source:
-            seen, mapped = set(), set()
+            seen = set()
             for call in self.adapter_source.calls:
                 if call.span_id in seen or (call.parent_id is not None and call.parent_id not in seen):
                     raise ValueError("调用 ID 必须唯一，父调用必须排在子调用之前")
                 if call.start_offset_us is not None and call.end_offset_us is not None and call.end_offset_us < call.start_offset_us:
                     raise ValueError("调用结束时间早于开始时间")
                 seen.add(call.span_id)
+                mapped = set()
                 for step in call.steps:
                     if not 0 <= step < len(self.messages) or step in mapped:
                         raise ValueError("调用引用了重复或越界的诊断步骤")
                     mapped.add(step)
         return self
-
-    def cache_evidence(self) -> dict:
-        """The archive manifest already includes its digest. Do not duplicate the ZIP in cache keys."""
-        evidence = self.model_dump(mode="json", exclude={"annotation": True, "gdeclaw": {"archive": {"content_base64"}}})
-        if not self.outcome_deviation:
-            evidence.pop("outcome_deviation")
-        return evidence
 
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.

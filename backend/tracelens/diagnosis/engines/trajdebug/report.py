@@ -1,9 +1,11 @@
 """Project TrajDebug output into the workbench report."""
 
 import hashlib
-from tracelens.diagnosis.evidence import EVIDENCE_PROTOCOL, compression_views, locate_quote, summarize_evidence
+from tracelens.diagnosis.evidence import locate_quote, summarize_evidence
 from tracelens.diagnosis.engines.upstream import VENDOR_ROOT, verify_source_tree
+from .input import TIERS, can_attribute
 
+EVIDENCE_PROTOCOL = "official_views_v1"
 UPSTREAM_COMMIT = "5b04f98b1995ec758d9aba70940d17bb7d2d169b"
 UPSTREAM_URL = "https://github.com/THU-KEG/TrajDebug"
 VENDOR = VENDOR_ROOT / "trajdebug"
@@ -15,6 +17,19 @@ STAGES = [("stage_a", "多粒度压缩", 8, 25), ("stage_b", "错误触发检测
 
 def verify_upstream():
     return verify_source_tree(VENDOR, "TrajDebug")
+
+
+def compression_views(payload, trace):
+    pool = {}
+    for key, value in (payload.get("step_compressions") or {}).items():
+        try:
+            step = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= step < len(trace.messages) or not isinstance(value, dict):
+            continue
+        pool[str(step)] = {tier: value[tier] for tier in TIERS if isinstance(value.get(tier), str) and value[tier]}
+    return pool
 
 
 def attribution_fields(critical, instances, step):
@@ -59,7 +74,7 @@ def previous_diagnostic_step(trace, raw_step):
     if type(raw_step) is not int or raw_step <= 0:
         return None
     for message in reversed(trace.messages[:raw_step]):
-        if message.role != "user" and message.judgable is not False:
+        if can_attribute(message.role, message.judgable):
             return message.step
     return None
 
@@ -101,7 +116,9 @@ def present_report(trace, outputs, *, model, usage, run_id=None, mode="live", st
                           "explanation": raw.get("chain_explanation") or raw.get("merged_reasoning") or ""})
     critical = final.get("critical_error") or {}
     raw_step = critical.get("unified_critical_step")
-    valid_step = type(raw_step) is int and 0 <= raw_step < len(trace.messages) and trace.messages[raw_step].role != "user" and trace.messages[raw_step].judgable is not False
+    valid_step = type(raw_step) is int and 0 <= raw_step < len(trace.messages) and can_attribute(
+        trace.messages[raw_step].role, trace.messages[raw_step].judgable,
+    )
     step = raw_step if valid_step else None
     projected_previous_step = None
     if step is None:

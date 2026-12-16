@@ -6,6 +6,27 @@ from tracelens.trajectories.models import Trajectory
 
 
 MESSAGE_FIELDS = {"step", "role", "content", "name", "judgable", "compress_role"}
+TIERS = ("th1", "th2", "th3")
+
+
+def can_attribute(role: str, judgable: bool | None) -> bool:
+    """Apply the workbench's TrajDebug step constraint to reports and review."""
+    return role != "user" and judgable is not False
+
+
+def detector_tier(trace: Trajectory, pool: dict, step: int, focus: int) -> str | None:
+    """Replay the same compression hints sent to Stage B when matching citations."""
+    views = pool.get(str(step), {})
+    if step == focus:
+        order = TIERS
+    else:
+        distance = abs(step - focus)
+        if trace.messages[step].compress_role == "compress":
+            desired = "th3"
+        else:
+            desired = "th1" if distance <= 2 else "th2" if distance <= 5 else "th3"
+        order = tuple(dict.fromkeys((desired, "th2", "th3", "th1")))
+    return next((tier for tier in order if views.get(tier)), None)
 
 
 def to_unified(trace: Trajectory) -> dict:
