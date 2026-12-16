@@ -84,7 +84,10 @@ it.each(['deepagent', 'otel_genai'])('uses the same timeline and call list for %
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/traces/trace/execution')
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['调用列表', '调用时序', '诊断步骤'])
   expect(within(timeline).getByRole('button', {name:/#1 Model call.*关键调用/})).toBeTruthy()
-  const child = within(timeline).getByRole('button', {name:/#2 Safety check.*开始于 \+1.2 s.*29.74 ms/})
+  for (const label of ['开始时间','结束时间','耗时']) expect(within(timeline).getByText(label)).toBeTruthy()
+  const child = within(timeline).getByRole('button', {name:/#2 Safety check.*开始于 \+1.2 s.*结束于 \+1.23 s.*29.74 ms/})
+  expect(within(child).getByText('+1.2 s')).toBeTruthy()
+  expect(within(child).getByText('+1.23 s')).toBeTruthy()
   expect(child.querySelector('.execution-waterfall-bar')).not.toBeNull()
   fireEvent.click(child)
   const list = screen.getByRole('tabpanel', {name:'调用列表'})
@@ -112,6 +115,19 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
   expect(screen.queryByRole('tablist')).toBeNull()
   expect(api).not.toHaveBeenCalled()
+})
+
+it('keeps the recorded start and duration when the end timestamp is missing', async () => {
+  vi.mocked(api).mockResolvedValue({...source,time_origin_unix_us:1_700_000_000_000_000,
+    calls:[{...source.calls[0],start_offset_us:1200,end_offset_us:null,duration_us:4300}]})
+  render(<ExecutionTrace trace={trace} criticalStep={null} selection={null}/>)
+  fireEvent.click(await screen.findByRole('tab',{name:'调用时序'}))
+  const timeline = screen.getByRole('tabpanel',{name:'调用时序'})
+  const call = within(timeline).getByRole('button',{name:/开始于 \+1.2 ms.*结束于 未采集.*耗时 4.3 ms/})
+  expect(within(call).getByText('—')).toBeTruthy()
+  expect(call.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.001Z')
+  expect(call.querySelector('.execution-waterfall-point')).toBeTruthy()
+  expect(call.querySelector('.execution-waterfall-bar')).toBeNull()
 })
 
 it('shows inlined GDEClaw content in diagnosis steps and complete call packets', async () => {

@@ -35,13 +35,15 @@
 
 .trace-overview-grid {
   display: grid;
-  align-items: start;
+  align-items: stretch;
   max-width: 1730px;
   grid-template-columns: minmax(0,1fr) minmax(270px,31%);
   grid-template-rows: minmax(0,1fr);
   gap: 16px;
 }
-.trace-overview-primary,.trace-overview-context { max-height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.trace-overview-primary,.trace-overview-context {
+  min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable;
+}
 .trace-overview-body,.trace-overview-context { padding: clamp(18px,1.5vw,34px); }
 .trace-overview-body { min-height: min-content; }
 .trace-overview-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

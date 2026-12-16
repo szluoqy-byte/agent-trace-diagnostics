@@ -243,7 +243,7 @@ def grouped_calls(data, *, inlined_events=None, resolver=None):
         record = message["source_step"].removeprefix("gdeclaw:")
         if record.isdecimal() and int(record) in by_record:
             mappings.append({"step": message["step"], "span_id": by_record[int(record)], "field": "record", "primary": True})
-    return {"calls": calls, "message_sources": mappings}
+    return {"calls": calls, "message_sources": mappings, "time_origin_unix_us": origin if times else None}
 
 
 def gdeclaw_sources(trace):

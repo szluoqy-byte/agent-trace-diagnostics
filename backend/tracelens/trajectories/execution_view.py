@@ -29,9 +29,13 @@ def _deepagent_execution(data):
             "output": span.get("span_output"),
             "raw": span,
         })
-    return {"calls": calls, "message_sources": [
-        {**source, "primary": True} for source in bundle["message_sources"]
-    ]}
+    origin_us = min((span["start_time"] for span in spans.values()), default=0)
+    return {
+        "calls": calls,
+        "message_sources": [{**source, "primary": True} for source in bundle["message_sources"]],
+        # Some DeepAgent exports use a relative clock. Only expose an epoch-scale origin.
+        "time_origin_unix_us": origin_us if 10**15 <= origin_us < 10**17 else None,
+    }
 
 
 def _otel_execution(data):
@@ -79,7 +83,9 @@ def _otel_execution(data):
             "field": ref["attribute"],
             "primary": ref is primary,
         } for ref in refs)
-    return {"calls": calls, "message_sources": mappings}
+    origin_ns = min((span["start_time"] for span in spans), default=0)
+    return {"calls": calls, "message_sources": mappings,
+            "time_origin_unix_us": origin_ns // 1000 if spans else None}
 
 
 def execution_view(data):
@@ -198,6 +204,7 @@ def workbench_execution(data, *, summary):
             call["has_agent_output"] = (not call["parent_id"] and call["kind"] in {"invoke_agent", "invoke_workflow"}
                                         and bool(decoded(call["output"])))
     if summary:
+        view.pop("time_origin_unix_us", None)
         fields = ("span_id", "title", "kind", "duration_us", "recorded_issue")
         if gdeclaw:
             fields += ("milestone", "parent_id")

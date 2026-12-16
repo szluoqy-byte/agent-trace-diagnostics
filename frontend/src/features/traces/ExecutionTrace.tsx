@@ -36,6 +36,7 @@ interface ExecutionView {
   calls: Call[]
   message_sources: StepSource[]
   performance_steps?: number[]
+  time_origin_unix_us?: number | null
 }
 
 const timelineTab = {id:'timeline', label:'调用时序'}
@@ -160,8 +161,10 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       byStep.set(source.step, source.span_id)
       sources.set(source.step,source)
     }
-    const totalUs = calls.reduce<number | null>((total, call) => call.start_offset_us == null || call.end_offset_us == null
-      ? total : Math.max(total ?? 0, call.end_offset_us), null)
+    const totalUs = calls.reduce<number | null>((total, call) => {
+      if (call.start_offset_us == null && call.end_offset_us == null) return total
+      return Math.max(total ?? 0, call.start_offset_us ?? 0, call.end_offset_us ?? 0)
+    }, null)
     return {calls, byId, byStep, sources, stepsBySpan, callCategories:new Map(calls.map(call=>[call.span_id,recordCategory(call)])), totalUs}
   }, [data])
   const performanceSteps = useMemo(() => new Set(data?.performance_steps), [data?.performance_steps])
@@ -290,7 +293,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
     <TraceRecordCategories active={exact ? 'all' : filter} hasPrimary={hasPrimary} deepagent={deep} hasIssues={calls.some(call=>!!call.issue)} hasDelivery={!!delivery?.span_id && byId.has(delivery.span_id)}
       onChange={next=>{setCategory(next);if(exact)setQuery('');changePage(0)}}/>
     <div className="trace-record-list-meta" aria-live="polite"><span>{visible.length} 条记录</span>
-      {filter==='primary' && !exact ? <span>{active==='timeline' ? '按实际调用耗时展示' : '输入、Agent、模型、工具与执行结果'}</span> : null}</div>
+      {filter==='primary' && !exact && active!=='timeline' ? <span>输入、Agent、模型、工具与执行结果</span> : null}</div>
   </div>
 
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
@@ -355,7 +358,8 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       id={`${tabsId}-panel-timeline`} aria-labelledby={`${tabsId}-tab-timeline`}>
       {filters}
       <div className="messages execution-calls" ref={timelineViewport}>
-        {current.length ? <CallTimeline calls={current} totalUs={totalUs} criticalSpan={criticalSpan} onOpen={openCall}/> : null}
+        {current.length ? <CallTimeline calls={current} totalUs={totalUs} originUs={data?.time_origin_unix_us}
+          criticalSpan={criticalSpan} onOpen={openCall}/> : null}
         {!visible.length ? reset : null}
       </div>
       {pagination}
