@@ -9,15 +9,15 @@ from tracelens.api.improvements import register_improvements
 from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
-from tracelens.trajectories.ingest import GDECLAW_ZIP_REQUIRED, WORKBENCH_FORMAT_ERROR, parse_upload, fingerprint
-from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
-from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
+from tracelens.trajectories.ingest import expanded_bytes, parse_upload, fingerprint
+from tracelens.trajectories.registry import adapter_for, workbench_format_error
+from tracelens.trajectories.adapters import ImportExpansionLimit
 from tracelens.observability import log_event
 from tracelens.model_runtime.execution import selected_execution, snapshot, run_settings
 from tracelens.evaluation.samples import load_official_samples
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.diagnosis.modes import DEFAULT_MODE, DiagnosisMode
-from tracelens.diagnosis.gdeclaw_input import trace_for_report
+from tracelens.trajectories.snapshots import trace_for_report
 from tracelens.storage.business_results import with_analysis_business
 
 
@@ -170,12 +170,12 @@ def attach_task_routes(app, store, settings, job_view):
                                       expanded_archive_limit=expanded_limit - expanded)
                 if not parsed:
                     errors.append('文件中没有可用轨迹')
-            except GDEClawExpansionLimit as exc:
+            except ImportExpansionLimit as exc:
                 log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(exc).__name__)
-                raise HTTPException(413, str(GDEClawExpansionLimit(expanded_limit))) from exc
+                raise HTTPException(413, str(type(exc)(expanded_limit))) from exc
             except (ValueError, UnicodeDecodeError) as exc:
                 errors.append(str(exc))
-            expanded += archive_import_bytes(parsed)
+            expanded += expanded_bytes(parsed)
             count += len(parsed)
             if count>500:
                 raise HTTPException(413, '每个任务最多 500 条轨迹')
@@ -266,10 +266,14 @@ def attach_task_routes(app, store, settings, job_view):
                     raise HTTPException(422, '请修正或排除有格式错误的文件')
                 for value in file['traces']:
                     if trajectory_format(value) == 'messages' and not (settings.enable_validation_data and file['id'] == 'official'):
-                        raise HTTPException(422, WORKBENCH_FORMAT_ERROR)
+                        raise HTTPException(422, workbench_format_error())
                     t = Trajectory.model_validate(value)
-                    if t.gdeclaw and not t.gdeclaw.archive:
-                        raise HTTPException(422, GDECLAW_ZIP_REQUIRED)
+                    try:
+                        adapter = adapter_for(t)
+                        if adapter and adapter.validate_import:
+                            adapter.validate_import(t)
+                    except ValueError as exc:
+                        raise HTTPException(422, str(exc)) from exc
                     if t.outcome=='unknown' and body.unknown_outcome:
                         t.outcome = body.unknown_outcome
                         t.outcome_deviation = body.unknown_outcome_deviation

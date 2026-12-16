@@ -6,7 +6,7 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 **新增 · 事后验收上下文。** 失败轨迹填写偏差说明后，六个阶段均在现有模型提示词尾部附加独立的验收观察。子任务分解与后续因果分析可围绕验收问题组织排查，步骤编号及引文仅从执行历史核验。输入的 `question`、`history` 和原生参考答案位置保持原样。复用已有阶段请求。 [CHIEF 运行器](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [公共输入](shared.md#2-任务分流与分析输入)
 
-引擎适配层从公共输入生成 `question` 和 `history`，保留 `stepN`、角色、原始操作、可诊断标记与可用的 Agent、父步关系。GDEClaw ZIP 和已入库的历史 JSONL 在生成执行历史前完成消息块取证及字段精简。v6 在子任务划分前压缩重复上下文，按事件分配正文预算。此步骤不调用模型。回归逐项核对执行历史的步骤数量、顺序和业务证据。 [公共输入](shared.md#2-任务分流与分析输入) · [CHIEF 输入适配](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+引擎适配层从公共输入生成 `question` 和 `history`，保留 `stepN`、角色、原始操作、可诊断标记与可用的 Agent、父步关系。GDEClaw 适配器在生成执行历史前处理 ZIP 和已入库的历史 JSONL，压缩重复上下文，按事件分配正文预算。此步骤不调用模型。回归逐项核对执行历史的步骤数量、顺序和业务证据。 [公共输入](shared.md#2-任务分流与分析输入) · [CHIEF 输入适配](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 
 | 阶段 | 原始算法 | CHIEF-S 当前实现 |
 | --- | --- | --- |
@@ -29,7 +29,9 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 ## 轨迹输入适配
 
-DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。在 `to_chief` 生成 history 时保留 Agent 归属、span 类型和已采集的父步骤。无归属时按类型区分 Agent 动作、工具与其他观测。检查每步正文、角色及父步骤引用，分段和归因逻辑保持不变。 [代码入口](../../backend/tracelens/diagnosis/engines/chief/runner.py) · [回归验证](../../backend/tests/test_deepagent.py)
+**改造 · 执行历史转换。** 子任务划分前，[`to_chief`](../../backend/tracelens/diagnosis/engines/chief/runner.py) 从可见任务、消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成执行历史，不再经过 TrajDebug 的 Unified 校验。优先使用来源标明的 Agent，无归属时按角色及观测类型区分 Agent 动作、工具与其他观测。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)
+
+DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 span 类型和已采集的父步骤。检查每步正文、角色及父步骤引用，分段和归因逻辑保持不变。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在子任务划分前核对 history 的 content、顺序与所属角色，工具结果不可提前出现在请求步骤。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 

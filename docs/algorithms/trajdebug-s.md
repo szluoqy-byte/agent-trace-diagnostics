@@ -4,7 +4,7 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 
 ## 原始阶段与服务侧改动
 
-引擎直接使用上游统一消息结构。运行时输入拼接及 GDEClaw ZIP 和已入库的历史 JSONL 取证由失败诊断公共层处理。GDEClaw 投影在 Stage A 前完成，按原位置展开消息块，精简采集性能字段和相同副本，保留原步骤号和证据来源。v6 在 Stage A 前对累积快照取差分，优先保留错误对应的工具入参、执行信号和末轮输出。此步骤不调用模型。回归核对了业务字段、错误证据和原始报文。 [公共输入与阶段标记](shared.md#2-任务分流与分析输入) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+Stage A 前，来源适配器按需准备证据，共享层将运行时输入加入首次可见的任务或消息。GDEClaw 适配器在这个阶段处理 ZIP 和历史 JSONL，按原位置展开消息块，对累积快照取差分，优先保留错误对应的工具入参、执行信号和末轮输出。此步骤不调用模型。 [公共输入与阶段标记](shared.md#2-任务分流与分析输入) · [归档回归](../../backend/tests/test_gdeclaw_archive.py)
 
 | 阶段 | 原始算法 | TrajDebug-S 当前实现 |
 | --- | --- | --- |
@@ -32,7 +32,9 @@ TrajDebug-S 在 Deep 等级定位业务失败的关键步骤。它沿用 TrajDeb
 
 ## 轨迹输入适配
 
-DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [代码入口](../../backend/tracelens/diagnosis/input.py) · [回归验证](../../backend/tests/test_deepagent.py)
+**改造 · 原生输入转换。** Stage A 前由 [TrajDebug-S 输入适配器](../../backend/tracelens/diagnosis/engines/trajdebug/input.py) 调用 `to_unified`，将可见任务和消息转为上游 Unified，按白名单保留步骤、角色、正文、名称及判定和压缩标记。仅本引擎构造 `reward` 与空 `annotation`，校验接入轨迹的原生格式。旧评测脚本可继续使用原导入路径。转换不调用模型。[隔离与兼容性验证](../../backend/tests/test_engine_inputs.py)
+
+DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在 Stage A 前核对统一正文、运行时输入的首次可见步骤和证据编号，后续检测和归因阶段保持原逻辑。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 

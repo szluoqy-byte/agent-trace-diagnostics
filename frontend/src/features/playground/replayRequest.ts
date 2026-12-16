@@ -19,7 +19,7 @@ export interface TraceInput {
   selected_span:string | null
   parameters:Parameters
   capture?:{mode:'captured'|'reconstructed'|'partial'; unsupported:string[]; original_model?:string; request_packet:boolean; finish_reason?:string}
-  original_output:({format:'deepagent'|'otel_genai'|'gdeclaw'; message:Record<string,unknown>; partial?:boolean;
+  original_output:({format:string; message:Record<string,unknown>; partial?:boolean;
     reconstructed?:boolean; finish_reason?:string} & PacketBody) | null
 }
 export interface ModelResult {

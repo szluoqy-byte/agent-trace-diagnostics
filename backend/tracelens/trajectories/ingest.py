@@ -2,11 +2,8 @@ import hashlib
 import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
-from tracelens.trajectories.adapters.deepagent import convert_deepagent, is_deepagent
-from tracelens.trajectories.adapters.gdeclaw import is_gdeclaw
-from tracelens.trajectories.adapters.gdeclaw_archive import parse_gdeclaw_archive
-from tracelens.trajectories.models import Message, Trajectory
-from tracelens.trajectories.adapters.otel_genai import convert_envelopes, is_otlp
+from .models import Message, Trajectory
+from .registry import registered_adapters, workbench_format_error
 
 
 def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:
@@ -70,22 +67,19 @@ def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:
                       agent_framework_description=str(extra.get("agent_framework_description", "")))
 
 
-WORKBENCH_FORMAT_ERROR = "工作台仅支持 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP 轨迹"
-GDECLAW_ZIP_REQUIRED = "GDEClaw 轨迹仅支持 ZIP 导入，请上传包含事件文件及相关正文的 ZIP 归档"
-
-
-def parse_upload_item(data, filename: str, *, workbench=False) -> list[Trajectory]:
-    if is_deepagent(data):
-        return convert_deepagent(data, filename)
-    if workbench:
-        raise ValueError(WORKBENCH_FORMAT_ERROR)
-    return [normalize(data, filename)]
+def unique_adapter(matches):
+    if len(matches) > 1:
+        raise ValueError("轨迹同时匹配多个格式：" + "、".join(sorted(a.label for a in matches)))
+    return matches[0] if matches else None
 
 
 def parse_upload(content: bytes, filename: str, *, workbench=False,
                  expanded_archive_limit=GDECLAW_IMPORT_MAX_BYTES) -> list[Trajectory]:
-    if filename.lower().endswith(".zip") or content.startswith((b"PK\x03\x04", b"PK\x05\x06")):
-        return parse_gdeclaw_archive(content, filename, expanded_limit=expanded_archive_limit)
+    adapters = registered_adapters().values()
+    files = [a for a in adapters if a.matches_file and a.matches_file(content, filename)]
+    binary = unique_adapter([a for a in files if not a.file_fallback] or files)
+    if binary:
+        return binary.bind(binary.parse_file(content, filename, expanded_archive_limit))
     encoding = "utf-16" if content.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
     try:
         text = content.decode(encoding)
@@ -98,21 +92,35 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
             data = [json.loads(line) for line in text.split("\n") if line.strip()]
         except json.JSONDecodeError as e:
             raise ValueError(f"无效 JSON / JSONL：第 {e.lineno} 行") from e
-    if is_otlp(data):
-        return convert_envelopes([data], filename)
-    if is_gdeclaw(data if isinstance(data, list) else [data]):
-        raise ValueError(GDECLAW_ZIP_REQUIRED)
-    if isinstance(data, list):
-        if data and all(isinstance(x, dict) and "role" in x for x in data):
-            data = [{"messages": data}]
-        envelopes = [item for item in data if is_otlp(item)]
-        others = [item for item in data if not is_otlp(item)] if envelopes else data
-        traces = convert_envelopes(envelopes, filename) if envelopes else []
-        for index, item in enumerate(others, 1):
-            name = filename if len(data) == 1 else f"{filename}:{index}"
-            traces.extend(parse_upload_item(item, name, workbench=workbench))
-        return traces
-    return parse_upload_item(data, filename, workbench=workbench)
+    records = data if isinstance(data, list) else [data]
+    batches, singles = {}, []
+    for record in records:
+        adapter = unique_adapter([a for a in adapters if isinstance(record, dict) and a.matches and a.matches(record)])
+        if adapter and adapter.convert_batch:
+            batches.setdefault(adapter.id, []).append(record)
+        else:
+            singles.append((adapter, record))
+    # A plain message array is accepted only by internal/offline callers. Never hide a matched adapter.
+    if singles and not batches and all(not a and isinstance(row, dict) and "role" in row for a, row in singles):
+        singles = [(None, {"messages": records})]
+    traces = []
+    for format_id, batch in batches.items():
+        adapter = registered_adapters()[format_id]
+        traces.extend(adapter.bind(adapter.convert_batch(batch, filename)))
+    for index, (adapter, record) in enumerate(singles, 1):
+        name = filename if len(records) == 1 else f"{filename}:{index}"
+        if adapter:
+            traces.extend(adapter.bind(adapter.convert(record, name)))
+        elif workbench:
+            raise ValueError(workbench_format_error())
+        else:
+            traces.append(normalize(record, name))
+    return traces
+
+
+def expanded_bytes(traces: list[Trajectory]) -> int:
+    return sum(a.expanded_bytes([t for t in traces if t.format_id == a.id])
+               for a in registered_adapters().values() if a.expanded_bytes)
 
 
 def fingerprint(trace: Trajectory) -> str:

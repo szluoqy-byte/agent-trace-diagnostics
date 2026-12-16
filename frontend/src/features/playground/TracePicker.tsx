@@ -2,13 +2,14 @@ import {useState} from 'react'
 import {Search} from 'lucide-react'
 import {Dialog} from '../../components/Dialog'
 import Pagination from '../../components/Pagination'
-import {formatLabel,useResource,useWorkspace} from '../../workspace'
+import {useTrajectoryFormats,useResource,useWorkspace} from '../../workspace'
 import {dateLabel} from '../../api'
 import type {LibraryPage} from '../traces/libraryState'
 
 export default function TracePicker({onClose,onSelect,current}:{
   onClose:()=>void;onSelect:(id:string)=>void;current:string|null
 }){
+  const {formatLabel} = useTrajectoryFormats()
   const {refresh,version}=useWorkspace()
   const [text,setText]=useState('')
   const [search,setSearch]=useState('')

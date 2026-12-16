@@ -7,10 +7,11 @@ import {playgroundLink} from '../playground/replayRequest'
 import {businessOutcomes,isAnalyzing,libraryDiagnosis} from './libraryState'
 import type {LibraryDiagnosis} from './libraryState'
 import type {Evidence,Job,Trace} from '../../types'
-import {Badge,formatLabel,useWorkspace} from '../../workspace'
+import {Badge,useTrajectoryFormats,useWorkspace} from '../../workspace'
 import {modelCriticalStep} from '../diagnosis/DiagnosisComparison'
 import DiagnosisUsage from '../diagnosis/DiagnosisUsage'
 import {ExportDialog,ReviewDialog} from '../diagnosis/Dialogs'
+import {traceSource} from './traceSource'
 import ExecutionTrace from './ExecutionTrace'
 import Inspector from '../diagnosis/Inspector'
 import ProcessQualityPanel from '../diagnosis/ProcessQualityPanel'
@@ -23,7 +24,8 @@ import type {CallFilter} from './TraceRecordCategories'
 export function TraceDiagnosisHeading({trace, status, context, actions}: {
   trace:Trace; status:string; context?:ReactNode; actions:ReactNode
 }) {
-  const {title,outcome,deepagent,messages,input_format,otel,gdeclaw,agent_identity} = trace.data
+  const {formatLabel} = useTrajectoryFormats()
+  const {title,outcome,deepagent,messages,gdeclaw,agent_identity} = trace.data
   return <div className="ws-heading ws-detail-heading">
     <div>
       <div className="ws-heading-title">
@@ -32,7 +34,7 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
         <Badge value={status}>{libraryDiagnosis[status] ?? status}</Badge>
       </div>
       <p>{context ? <>{context} · </> : null}
-        {deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : messages.length + ' 条消息'} · {gdeclaw?.archive ? 'GDEClaw ZIP' : formatLabel(input_format ?? (otel ? 'otel_genai' : 'messages'))}
+        {deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : messages.length + ' 条消息'} · {gdeclaw?.archive ? 'GDEClaw ZIP' : formatLabel(traceSource(trace).format)}
         {agent_identity ? <span className="trace-detail-agent"> · Agent <strong>{agent_identity.name}</strong></span> : null}
       </p>
     </div>

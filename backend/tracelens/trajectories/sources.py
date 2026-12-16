@@ -1,10 +1,17 @@
 """Summarize stored provenance and map DeepAgent spans to canonical steps."""
 
-from .adapters.deepagent import finish_reason, obj, span_kind, span_timeline, span_title
+from .adapters.deepagent import finish_reason, span_kind, span_timeline, span_title
+from .diagnostic_content import obj
+from .models import trajectory_format
+from .registry import registered_adapters
 
 
 def trace_with_source_summary(trace, *, include_gdeclaw=False):
     data = trace["data"]
+    if source := data.get("adapter_source"):
+        adapter = registered_adapters().get(trajectory_format(data))
+        summary = {"version": source["version"], "has_calls": bool(source.get("calls") or (adapter and adapter.execution))}
+        return {**trace, "data": {**data, "adapter_source": summary}}
     if (gdeclaw := data.get("gdeclaw")) and not include_gdeclaw:
         summary = {"session_id": gdeclaw["session_id"], "record_count": len(gdeclaw["records"]),
                    "warnings": gdeclaw["warnings"]}

@@ -2,12 +2,14 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, JsonValue, StringConstraints, model_validator
 
 from tracelens.contracts import Contract
 
 
 OutcomeDeviation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+FORMAT_ID = r"^[a-z][a-z0-9_]{0,63}$"
+FormatId = Annotated[str, StringConstraints(pattern=FORMAT_ID)]
 
 
 class OTelSource(Contract):
@@ -83,6 +85,29 @@ class AgentIdentity(Contract):
     field: str
 
 
+class CapturedCall(Contract):
+    """Optional portable execution evidence. Steps are diagnosis indices, not display ordinals."""
+    span_id: str = Field(min_length=1, max_length=500)
+    parent_id: str | None = None
+    title: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    steps: list[int] = Field(min_length=1)
+    start_offset_us: int | None = Field(default=None, ge=0)
+    end_offset_us: int | None = Field(default=None, ge=0)
+    status_code: int | str | None = None
+    finish_reason: str | None = None
+    input: JsonValue = None
+    output: JsonValue = None
+
+
+class AdapterSource(Contract):
+    """Source-private JSON is kept apart from the model-visible message stream."""
+    version: str = Field(default="1", min_length=1)
+    payload: dict[str, JsonValue] = Field(default_factory=dict)
+    calls: list[CapturedCall] = Field(default_factory=list, max_length=20000)
+    time_origin_unix_us: int | None = Field(default=None, ge=0)
+
+
 class Trajectory(Contract):
     title: str
     task_id: str
@@ -99,10 +124,19 @@ class Trajectory(Contract):
     runtime_inputs: list[RuntimeInput] = Field(default_factory=list)
     agent_framework_description: str = ""
     otel: OTelProvenance | None = None
-    input_format: Literal["deepagent", "gdeclaw"] | None = None
+    input_format: FormatId | None = None
     deepagent: DeepAgentProvenance | None = None
     gdeclaw: GDEClawProvenance | None = None
     agent_identity: AgentIdentity | None = None
+    adapter_source: AdapterSource | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def format_id(self) -> str:
+        return self.input_format or self.legacy_format
+
+    @property
+    def legacy_format(self) -> str:
+        return _legacy_format(self.otel, self.deepagent, self.gdeclaw)
 
     @model_validator(mode="after")
     def indices(self):
@@ -114,12 +148,37 @@ class Trajectory(Contract):
             raise ValueError("runtime_inputs.source_id 必须唯一")
         if any(s.available_from >= len(self.messages) for s in self.runtime_inputs):
             raise ValueError("运行时输入的可见时间超出轨迹范围")
+        if sum(s is not None for s in (self.otel, self.deepagent, self.gdeclaw, self.adapter_source)) > 1:
+            raise ValueError("一条轨迹只能绑定一种原始来源")
+        if self.adapter_source:
+            seen, mapped = set(), set()
+            for call in self.adapter_source.calls:
+                if call.span_id in seen or (call.parent_id is not None and call.parent_id not in seen):
+                    raise ValueError("调用 ID 必须唯一，父调用必须排在子调用之前")
+                if call.start_offset_us is not None and call.end_offset_us is not None and call.end_offset_us < call.start_offset_us:
+                    raise ValueError("调用结束时间早于开始时间")
+                seen.add(call.span_id)
+                for step in call.steps:
+                    if not 0 <= step < len(self.messages) or step in mapped:
+                        raise ValueError("调用引用了重复或越界的诊断步骤")
+                    mapped.add(step)
         return self
+
+    def cache_evidence(self) -> dict:
+        """The archive manifest already includes its digest. Do not duplicate the ZIP in cache keys."""
+        evidence = self.model_dump(mode="json", exclude={"annotation": True, "gdeclaw": {"archive": {"content_base64"}}})
+        if not self.outcome_deviation:
+            evidence.pop("outcome_deviation")
+        return evidence
 
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.
         # Outcome deviation is post-run metadata with its own report snapshot.
         excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "outcome_deviation"}
+        if fingerprint and self.adapter_source is not None:
+            excluded.discard("input_format")
+        else:
+            excluded.add("adapter_source")
         if self.gdeclaw is None or not fingerprint:
             excluded.add("gdeclaw")
         if fingerprint:
@@ -152,5 +211,10 @@ class Trajectory(Contract):
         return self.model_dump_json(exclude=excluded_fields)
 
 
+def _legacy_format(otel, deepagent, gdeclaw) -> str:
+    # Historical rows (notably OTLP) can predate an explicit format id.
+    return "otel_genai" if otel else "deepagent" if deepagent else "gdeclaw" if gdeclaw else "messages"
+
+
 def trajectory_format(data: dict) -> str:
-    return data.get("input_format") or ("otel_genai" if data.get("otel") else "messages")
+    return data.get("input_format") or _legacy_format(data.get("otel"), data.get("deepagent"), data.get("gdeclaw"))

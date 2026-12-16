@@ -6,6 +6,7 @@ import {playgroundLink} from '../playground/replayRequest'
 import {useResource} from '../../workspace'
 import CallTimeline, {durationLabel} from './CallTimeline'
 import Tabs from '../../components/Tabs'
+import {traceSource} from './traceSource'
 import TraceViewer from './TraceViewer'
 import DeepAgentDetails from './DeepAgentDetails'
 import GDEClawPreview from './GDEClawPreview'
@@ -28,7 +29,7 @@ interface Call extends CallSummary {
 }
 
 function canReplay(call:Call,gdeclaw:boolean) {
-  if (gdeclaw) return !!call.has_request
+  if (gdeclaw || call.has_request!=null) return !!call.has_request
   return call.facts ? !!call.facts.model_request : !!call.input && callCategory(call.kind)==='model'
 }
 
@@ -130,10 +131,9 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   callFilter?:{category:CallFilter}|null
   onReplaySpan?:(span?:string)=>void
 }) {
-  const {deepagent, otel, gdeclaw, messages, input_format} = trace.data
+  const {deepagent, otel, gdeclaw, messages} = trace.data
   const path = `/traces/${trace.id}`
-  const download = gdeclaw ? `${path}/gdeclaw${gdeclaw.archive ? '?archive=true' : ''}` : deepagent ? `${path}/deepagent?download=true` : `${path}/otel`
-  const hasExecutionView = !!(deepagent || otel || gdeclaw)
+  const {format,download,hasCalls} = traceSource(trace)
   const tabsId = useId()
   const [tab, setTab] = useState<string>()
   const [focusedSpan, setFocusedSpan] = useState<string | null>(null)
@@ -146,7 +146,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   const timelineViewport = useRef<HTMLDivElement>(null)
   const [page,setPage] = useState(0)
   const [version, setVersion] = useState(0)
-  const {data, error, loading} = useResource<ExecutionView>(hasExecutionView ? `${path}/execution` : null, version)
+  const {data, error, loading} = useResource<ExecutionView>(hasCalls ? `${path}/execution` : null, version)
   const {calls, byId, byStep, sources, stepsBySpan, callCategories, totalUs} = useMemo(() => {
     const calls = (data?.calls ?? []).map((call, index) => ({...call, rowId:call.span_id, title:callTitle(call), number: index + 1,issue:callIssue(call)}))
     const byId = new Map(calls.map(call => [call.span_id, call]))
@@ -299,11 +299,11 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
     <div className="panel-heading">
       <h2>执行轨迹 <span className="count">{calls.length ? `${calls.length} ${gdeclaw ? '条记录' : '个调用'} · ` : ''}{messages.length} 步</span></h2>
-      {hasExecutionView ? <a className="text-button" href={`/api${download}`} download>
+      {download ? <a className="text-button" href={`/api${download}`} download>
         {gdeclaw?.archive ? '下载原始 ZIP' : gdeclaw ? '下载原始 JSONL' : '下载原始 span 和步骤映射'}
       </a> : null}
     </div>
-    {input_format === 'deepagent' && !deepagent ? <p className="execution-notice">重新上传原文件后可查看调用时序。</p> : null}
+    {format === 'deepagent' && !deepagent ? <p className="execution-notice">重新上传原文件后可查看调用时序。</p> : null}
     {warnings.length ? <details className="execution-notice"><summary>导入提示（{warnings.length}）</summary>
       <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
     </details> : null}

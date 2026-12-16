@@ -1,11 +1,13 @@
 """Project persisted span sources into the workbench call viewer."""
 
 from tracelens.trajectories.agent_identity import is_subagent
+from .models import trajectory_format
+from .registry import registered_adapters
 from tracelens.trajectories.sources import source_bundle, span_display_layout
 from tracelens.trajectories.adapters.deepagent import (
-    agent_text, decoded, error_signal, file_metadata, model_choice, obj, payload, span_error,
+    agent_text, error_signal, file_metadata, span_error,
 )
-from tracelens.trajectories.diagnostic_content import http_status
+from .diagnostic_content import decoded, http_status, model_choice, obj, payload
 from tracelens.trajectories.deepagent_observations import observation_summary, observed_tools
 from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view, mapped_record_number
@@ -89,13 +91,24 @@ def _otel_execution(data):
 
 
 def execution_view(data):
-    if data.get("deepagent"):
-        return _deepagent_execution(data)
-    if data.get("otel"):
-        return _otel_execution(data)
-    if data.get("gdeclaw"):
-        return build_gdeclaw_view(data)
-    return {"calls": [], "message_sources": []}
+    adapter = registered_adapters().get(trajectory_format(data))
+    if adapter and adapter.execution:
+        return adapter.execution(data)
+    source = data.get("adapter_source") or {}
+    calls, mappings, depths = [], [], {}
+    for item in source.get("calls", []):
+        call = item.copy()
+        steps = call.pop("steps")
+        span = call["span_id"]
+        start, end = call["start_offset_us"], call["end_offset_us"]
+        depth = depths[span] = depths.get(call["parent_id"], -1) + 1
+        calls.append({**call, "raw": {}, "depth": depth, "start_order": min(steps), "end_order": max(steps),
+                      "duration_us": end - start if end is not None and start is not None else None})
+        mappings.extend({"step": step, "span_id": span, "field": "content", "primary": True} for step in steps)
+    view = {"calls": calls, "message_sources": mappings}
+    if source:
+        view["time_origin_unix_us"] = source.get("time_origin_unix_us")
+    return view
 
 
 def _deepagent_facts(call):
@@ -193,6 +206,9 @@ def workbench_execution(data, *, summary):
             facts = row["observation"]["facts"]
             facts.setdefault("tools", []).append(observation_summary(row) if not summary else {"name": row["name"]})
     for call in view["calls"]:
+        if data.get("adapter_source"):
+            messages = obj(call.get("input")).get("messages")
+            call["has_request"] = call["kind"] == "LLM" and isinstance(messages, list) and bool(messages)
         call["recorded_issue"] = _recorded_issue(call, data)
         call.pop("deepagent_error", None)
     if gdeclaw:
@@ -206,6 +222,8 @@ def workbench_execution(data, *, summary):
     if summary:
         view.pop("time_origin_unix_us", None)
         fields = ("span_id", "title", "kind", "duration_us", "recorded_issue")
+        if data.get("adapter_source"):
+            fields += ("parent_id", "has_request")
         if gdeclaw:
             fields += ("milestone", "parent_id")
         if data.get("otel"):

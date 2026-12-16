@@ -9,8 +9,7 @@ from openai import APIError, APIStatusError, APITimeoutError, AsyncOpenAI
 
 from tracelens._vendor.chief import pipeline
 from tracelens.diagnosis.evidence import locate_quote
-from tracelens.trajectories.sources import deepagent_sources
-from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
+from tracelens.trajectories.registry import diagnosis_sources
 from tracelens.model_runtime.request_log import complete_chat
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import ModelSlots
@@ -18,7 +17,7 @@ from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event, log_scope
 from tracelens.diagnosis.acceptance import acceptance_context
-from tracelens.diagnosis.input import to_unified
+from tracelens.diagnosis.input import diagnosis_input
 from tracelens.diagnosis.engines.upstream import VENDOR_ROOT, verify_source_tree
 from tracelens.diagnosis.engines.chief import CHIEF_COMMIT, CHIEF_URL, CHIEF_VERSION
 from . import prompts as chief_prompts
@@ -32,27 +31,26 @@ STAGES = (
 
 
 def to_chief(trace):
-    unified = to_unified(trace)
-    sources = deepagent_sources(trace) or gdeclaw_sources(trace)
+    visible = diagnosis_input(trace)
+    sources = diagnosis_sources(trace)
     history = []
-    for message, item in zip(trace.messages, unified["messages"], strict=True):
+    for message in visible.messages:
         actor = {"user": "human", "system": "system", "tool": "tool"}.get(message.role, "agent")
-        if trace.otel and message.role == "assistant" and message.name:
-            actor = message.name
-        event = {"step": f"step{message.step}", "role": actor, "message_role": message.role, "content": item["content"]}
+        event = {"step": f"step{message.step}", "role": actor, "message_role": message.role, "content": message.content}
         if message.name:
             event["operation"] = message.name
         if message.judgable is not None:
             event["judgable"] = message.judgable
         if source := sources.get(message.step):
-            _, kind, owner, parent = source
-            if trace.deepagent and not owner and actor == "tool" and not kind.startswith("TOOL") and kind != "EXECUTE_TOOL":
-                actor = "agent" if kind in ("LLM", "AGENT", "STEP") else "observation"
-            event.update(role=owner or actor, span_kind=kind)
-            if parent is not None:
-                event["parent_step"] = parent
+            if actor == "tool" and source.actor_kind:
+                actor = source.actor_kind
+            event["role"] = source.agent_name or actor
+            if source.span_kind is not None:
+                event["span_kind"] = source.span_kind
+            if source.parent_step is not None:
+                event["parent_step"] = source.parent_step
         history.append(event)
-    return {"question": unified["metadata"]["task_description"], "history": history}
+    return {"question": visible.task_description, "history": history}
 
 
 def valid_partition(subtasks, size):

@@ -15,7 +15,8 @@ from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
 from tracelens.trajectories.execution_view import execution_view
-from tracelens.trajectories.ingest import GDECLAW_ZIP_REQUIRED, parse_upload
+from tracelens.trajectories.adapters.gdeclaw_adapter import GDECLAW_ZIP_REQUIRED
+from tracelens.trajectories.ingest import parse_upload
 
 from test_chief import chief_answer
 from test_trajdebug import provider  # noqa: F401

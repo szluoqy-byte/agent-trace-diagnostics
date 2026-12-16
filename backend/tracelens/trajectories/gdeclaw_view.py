@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 import math
 
-from .adapters.deepagent import payload
+from .diagnostic_content import payload
 from .adapters.gdeclaw import event_failed, object_value, ordered_records
 from .adapters.gdeclaw_blobs import BODY, BlobResolver, open_archive
 from .gdeclaw_performance import PERFORMANCE_FIELDS, capture_performance

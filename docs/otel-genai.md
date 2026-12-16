@@ -1,13 +1,13 @@
 # OTel GenAI 数据接入
 
-工作台统一导入 DeepAgent 和 OTel GenAI，可在一批中混合上传两种来源。TrajDebug 统一 JSON 和标准消息日志用于离线评测，已入库的历史轨迹和诊断记录仍可查看。
+工作台可在一批中混合上传 OTel GenAI、DeepAgent 和 GDEClaw 轨迹。TrajDebug 统一 JSON 和标准消息日志用于离线评测，已入库的历史轨迹和诊断记录仍可查看。
 
 ## 使用
 
 1. 导出 **OTLP JSON**：顶层 `resourceSpans`，其下 `scopeSpans[].spans[]`。JSONL 每行也必须是完整的 OTLP 批次对象。同文件按 `traceId` 合并批次，每个 GenAI trace 生成一条轨迹；不同文件应分别包含完整会话。
 2. 在“导入轨迹”选择文件，声明业务运行成功或失败。Span 的 OK / ERROR 状态不会自动转换为任务结果。
 3. 在“调用时序”查看各 span 的起止和重叠，点击调用查看输入和输出。在“诊断步骤”展开“OTel 来源”，查看 trace ID、span ID、属性和消息位置、原始 span、resource、scope 和源批次位置。
-4. 点击“开始诊断”，使用原有官方流程。证据跳转、人工复核、历史和报告导出继续可用。
+4. 启动诊断任务。系统按业务结果和诊断等级选择引擎，支持证据跳转、人工复核和报告导出。
 
 可直接上传 [OTLP GenAI 示例](../examples/otel-genai.json)。它是合成格式示例，包含两次模型调用及一次工具调用，转换为四条消息；不是论文测试集，不会自动调用模型。
 
@@ -27,20 +27,21 @@
 
 支持 OTLP AnyValue 的 arrayValue / kvlistValue 结构，也兼容将消息属性编码为 JSON 字符串的 instrumentation。没有输出时仅保留真实输入并显示提示，不合成回答。
 
-## 官方契约与存储
+## 诊断输入与存储
 
-依据 [官方接入契约](https://github.com/THU-KEG/TrajDebug/blob/5b04f98b1995ec758d9aba70940d17bb7d2d169b/data_processing/README_zh.md#L73-L92)：
+OTel 适配器生成工作台轨迹与来源映射。失败引擎按各自契约转换运行时可见消息，成功轨迹由 TRACE-S 读取过程证据。
 
 ```text
 OTLP JSON / JSONL → GenAI 转换器 → 工作台轨迹与来源映射
-  → 官方 messages + metadata JSON → 官方 validate_unified → 现有五阶段诊断
+  ├─ 业务失败 → 可见任务与消息 → AgentDebugX-S 事件、CHIEF-S 执行历史或 TrajDebug-S Unified
+  └─ 业务成功 → 调用与交付证据 → TRACE-S
 ```
 
-工作台上传的文件由后端转换器处理。执行前，`to_unified` 使用固定提交的 `data_processing/schema.py::validate_unified` 校验诊断输入。后台沿用固定版本的五阶段实现，并使用任务选定的提示词语言。
+只有 TrajDebug-S 适配器使用 `to_unified` 生成 `messages + metadata`，通过 `data_processing/schema.py::validate_unified` 校验[上游接入契约](https://github.com/THU-KEG/TrajDebug/blob/5b04f98b1995ec758d9aba70940d17bb7d2d169b/data_processing/README_zh.md#L73-L92)，随后按任务选定的提示词语言执行五阶段诊断。
 
-`step` 从 0 连续编号；assistant 可诊断，user / system / tool 不作为错误归因候选；tool 使用官方 `compress_role=compress`。annotation 为空，业务结果映射为 reward 0/1。未知结果可暂存，须明确结果后才能诊断。
+`step` 从 0 连续编号。TrajDebug-S 仅将 assistant 消息作为错误归因候选，tool 使用 `compress_role=compress`。`annotation` 为空，业务结果映射为 `reward` 0/1。未知结果可暂存，须明确结果后才能诊断。
 
-原始 span 和 source_refs 单独保存在工作台中，在 `to_unified` 时剔除。完整 JSON 报告保留这些来源；Markdown 包含逐步骤的 span 映射。轨迹摘要处可以下载原始 span 来源包。
+工作台单独保存原始 span 和 `source_refs`。TrajDebug-S 的原生输入不包含这两项，AgentDebugX-S 事件可携带 `source_refs`。完整 JSON 报告保留这些来源，Markdown 包含逐步骤的 span 映射。轨迹摘要处可以下载原始 span 来源包。
 
 ## 支持范围
 

@@ -4,9 +4,10 @@ import json
 from pathlib import Path
 
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
-from tracelens.trajectories.adapters.deepagent import payload
+from tracelens.trajectories.diagnostic_content import payload
 from tracelens.trajectories.models import AgentIdentity, GDEClawProvenance, Message, Trajectory
 from ..gdeclaw_performance import without_performance
+from . import ImportExpansionLimit
 from .gdeclaw_blobs import BLOCK, BODY, FIELDS, MAX_BLOB_TOTAL, UNAVAILABLE
 
 
@@ -27,10 +28,8 @@ ARCHIVE_FRAMEWORK = SESSION_FRAMEWORK + (
 ) + EVIDENCE_RULES
 
 
-class GDEClawExpansionLimit(ValueError):
-    def __init__(self, limit):
-        mib = limit / (1024 * 1024)
-        super().__init__(f"GDEClaw 导入数据超过容量上限（{mib:g} MiB），可减少同批文件或调整服务端导入上限。")
+class GDEClawExpansionLimit(ImportExpansionLimit):
+    label = "GDEClaw"
 
 
 class ArchiveExpansionBudget:

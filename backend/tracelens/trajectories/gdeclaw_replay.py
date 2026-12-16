@@ -2,7 +2,7 @@
 
 import json
 
-from .adapters.deepagent import payload
+from .diagnostic_content import payload
 from .adapters.gdeclaw import blob_count, object_value
 from .gdeclaw_reader import read_gdeclaw
 from .replay import system_already_recorded

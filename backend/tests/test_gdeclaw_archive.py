@@ -15,7 +15,7 @@ from tracelens.diagnosis.engines.trace.assessment import Assessment
 from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.evidence import locate_quote
-from tracelens.diagnosis.gdeclaw_input import project_failure_trace
+from tracelens.trajectories.adapters.gdeclaw_input import project_failure_trace
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
 from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
@@ -435,7 +435,7 @@ def test_import_indexes_repeated_messages_without_copying_bodies():
 
 
 def test_repeated_evidence_points_to_a_complete_excerpt_in_the_same_trace(monkeypatch):
-    from tracelens.diagnosis import gdeclaw_input
+    from tracelens.trajectories.adapters import gdeclaw_input
 
     monkeypatch.setattr(gdeclaw_input, "BODY_BYTES", 1280)
     text = "preserve this constraint in the model context " * 4
@@ -1025,12 +1025,12 @@ def test_archive_preview_is_scoped_and_bounded(tmp_path, archive):
 
 
 def test_gdeclaw_sampling_preserves_recovery_and_spans_the_session():
-    from tracelens.diagnosis.engines.trace.evidence import gdeclaw_tool_selection
+    from tracelens.diagnosis.engines.trace.evidence import lazy_tool_selection
 
     tools = [{"span_id": str(i), "title": "lookup", "has_input": True, "has_output": True,
               "start_offset_us": i, "end_offset_us": i + 1, "status_code": "error" if i == 75 else "ok",
               "finish_reason": None, "output": None} for i in range(100)]
-    chosen = gdeclaw_tool_selection(tools, {c["span_id"]: "root" for c in tools}, 32)
+    chosen = lazy_tool_selection(tools, {c["span_id"]: "root" for c in tools}, 32)
     assert len(chosen) == 32 and {"0", "75", "76", "99"} <= chosen.keys()
     assert any(40 <= int(i) <= 60 for i in chosen)
 
@@ -1050,7 +1050,7 @@ def test_gdeclaw_reuses_arguments_only_from_verified_full_requests(variant, monk
     if variant == "scope":
         rows[1]["trace"] = "different-agent"
     if variant == "partial":
-        monkeypatch.setattr("tracelens.diagnosis.gdeclaw_input.ROW_BYTES", 100)
+        monkeypatch.setattr("tracelens.trajectories.adapters.gdeclaw_input.ROW_BYTES", 100)
     if variant == "reused":
         rows.append(event("tool.queued", 5, tool))
     trace, = convert_gdeclaw(rows, "events.jsonl")

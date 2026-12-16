@@ -16,7 +16,9 @@ const fixtures = vi.hoisted(() => {
 })
 vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('./api')>(),post:vi.fn(),api:vi.fn(async(path:string)=>{
   const url=new URL(path,'http://localhost'),parts=url.pathname.split('/').filter(Boolean)
-  if(path==='/config')return {ready:true,model:'fixture',base_url:'http://localhost/v1',has_key:false,concurrency:2,max_retries:0,engine:'test'}
+  if(path==='/config')return {ready:true,model:'fixture',base_url:'http://localhost/v1',has_key:false,concurrency:2,max_retries:0,engine:'test',
+    trajectory_formats:[{id:'deepagent',label:'DeepAgent',extensions:['.json','.jsonl']},
+      {id:'extension',label:'Adapter Test',extensions:['.json','.test']}]}
   if(path==='/model-configurations')return {items:[{id:'configured',name:'Fixture',model:'fixture',is_default:true}]}
   if(path==='/tasks')return [fixtures.task]
   if(path==='/tasks?kind=all')return [
@@ -103,6 +105,26 @@ it('opens the library by default and launches analysis for selected pending trac
   expect(post).toHaveBeenLastCalledWith('/tasks', expect.objectContaining({
     trace_ids:['third'], start:true, model_connection_id:'configured', reject_active:true,
   }))
+})
+
+it('uses registered formats in both uploaders and filters by id without offering legacy uploads', async () => {
+  window.history.replaceState(null,'','#/library')
+  const library=render(<App/>)
+  const option=await screen.findByRole('option',{name:'Adapter Test'})
+  expect(option.getAttribute('value')).toBe('extension')
+  expect(screen.getByRole('option',{name:'标准轨迹 JSON'})).toBeTruthy()
+  const hint=screen.getByText(/支持导入.*Adapter Test/)
+  expect(hint.textContent).not.toContain('标准轨迹 JSON')
+  const accept=screen.getByLabelText('选择要导入的轨迹文件').getAttribute('accept')!
+  expect(accept.split(',').filter(ext=>ext==='.json')).toHaveLength(1)
+  expect(accept.split(',')).toContain('.test')
+  fireEvent.change(screen.getByRole('combobox',{name:'输入格式'}),{target:{value:'extension'}})
+  await waitFor(()=>expect(vi.mocked(api).mock.calls.some(([path])=>path.startsWith('/trace-library?input_format=extension&'))).toBe(true))
+  library.unmount()
+  window.history.replaceState(null,'','#/tasks/new')
+  render(<App/>)
+  expect(await screen.findByText(/支持.*Adapter Test.*可混合上传/)).toBeTruthy()
+  expect(screen.getByLabelText('选择轨迹文件').getAttribute('accept')).toBe(accept)
 })
 
 it('uses the same custom import dates for the list and cross-page selection', async () => {

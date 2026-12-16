@@ -14,7 +14,7 @@ from tracelens.observability import log_event, log_scope, worker_log_environment
 from tracelens.diagnosis.engines.trajdebug.report import (
     ENGINE_VERSION, UPSTREAM_COMMIT, present_report, verify_upstream,
 )
-from tracelens.diagnosis.input import to_unified
+from .input import to_unified
 
 
 async def diagnose(trace, settings, progress, *, fresh_cache=False):

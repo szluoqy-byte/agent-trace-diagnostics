@@ -74,14 +74,18 @@ it('clears filters and aligns the expanded quote in the step viewport on the fir
   })
 })
 
-it.each(['deepagent', 'otel_genai'])('uses the same timeline and call list for %s', async format => {
+it.each(['deepagent', 'otel_genai','extension'])('uses the same timeline and call list for %s', async format => {
   vi.mocked(api).mockResolvedValue(source)
-  const data: Trace['data'] = format === 'deepagent' ? trace.data : {...trace.data, input_format:undefined,
-    deepagent:undefined, otel:{trace_id:'otel', adapter_version:'v1', spans:[], warnings:['采集提示']}}
+  const data: Trace['data'] = format === 'deepagent' ? trace.data
+    : format === 'extension' ? {...trace.data, deepagent:undefined, input_format:format, adapter_source:{version:'v1',has_calls:true}}
+    : {...trace.data, input_format:undefined, deepagent:undefined, otel:{trace_id:'otel', adapter_version:'v1', spans:[], warnings:['采集提示']}}
   render(<ExecutionTrace trace={{...trace, data}} criticalStep={0} selection={null}/>)
   fireEvent.click(await screen.findByRole('tab',{name:'调用时序'}))
   const timeline = await screen.findByRole('tabpanel', {name:'调用时序'})
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/traces/trace/execution')
+  const download = screen.queryByRole('link',{name:/下载原始/})
+  if (format==='extension') expect(download).toBeNull()
+  if (format==='otel_genai') expect(download?.getAttribute('href')).toBe('/api/traces/trace/otel')
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['调用列表', '调用时序', '诊断步骤'])
   expect(within(timeline).getByRole('button', {name:/#1 Model call.*关键调用/})).toBeTruthy()
   for (const label of ['开始时间','结束时间','耗时']) expect(within(timeline).getByText(label)).toBeTruthy()
@@ -114,6 +118,23 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(screen.getByRole('heading', {name:'诊断步骤'})).toBeTruthy()
   expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
   expect(screen.queryByRole('tablist')).toBeNull()
+  expect(api).not.toHaveBeenCalled()
+})
+
+it('respects adapter request availability when a model call contains an input without messages',async()=>{
+  vi.mocked(api).mockResolvedValue({...source,calls:[{...source.calls[0],has_request:false}]})
+  const data={...trace.data,deepagent:undefined,input_format:'extension',adapter_source:{version:'v1',has_calls:true}}
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={0} selection={null}/>)
+  const record = await screen.findByRole('article',{name:'调用详情'})
+  expect(within(record).getByLabelText('输入').textContent).toContain('Read status')
+  expect(within(record).queryByRole('link',{name:/Playground/})).toBeNull()
+})
+
+it('opens step details without a call request or raw download for a message-only adapter',()=>{
+  const data={...trace.data, deepagent:undefined, input_format:'extension', adapter_source:{version:'v1',has_calls:false}}
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={0} selection={null}/>)
+  expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
+  expect(screen.queryByRole('link',{name:/下载原始/})).toBeNull()
   expect(api).not.toHaveBeenCalled()
 })
 

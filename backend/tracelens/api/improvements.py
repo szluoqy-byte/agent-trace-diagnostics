@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 from tracelens.contracts import Contract
 from tracelens.api.diagnoses import job_detail
 from tracelens.api.records import require_job, require_trace
-from tracelens.diagnosis.gdeclaw_input import trace_for_report
+from tracelens.trajectories.snapshots import trace_for_report
 from tracelens.diagnosis.review_policy import job_review_status
 from tracelens.storage.business_results import with_analysis_business
 from tracelens.trajectories.sources import trace_with_source_summary

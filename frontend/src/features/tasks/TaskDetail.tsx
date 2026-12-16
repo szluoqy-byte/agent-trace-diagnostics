@@ -12,7 +12,7 @@ import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
 import TaskReviewDialog from './TaskReviewDialog'
 import Tabs from '../../components/Tabs'
-import {Badge,diagnosisStatus,filterQuery,formatLabel,listKey,listScroll,reviewStatus,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
+import {Badge,diagnosisStatus,filterQuery,useTrajectoryFormats,listKey,listScroll,reviewStatus,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
 import type {ActionResult,AnalysisRun,AnalysisTask,Counts,RunPage,TaskRow} from '../../workspace'
 
 const selections=new Map<string,{filter:string;ids:string[]}>()
@@ -114,6 +114,7 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
 }
 
 function TraceTable({task,run,params}:{task:AnalysisTask;run:AnalysisRun|undefined;params:URLSearchParams}) {
+  const {formatLabel} = useTrajectoryFormats()
   const {version,busy,action,go,notify,openSettings,config,refresh}=useWorkspace()
   const runId=run?.id??'draft',scope=`${task.id}/${runId}`,filters=filterQuery(params)
   const [batch,setBatch]=useState<{kind:string;label:string;count:number;ids?:string[]}|null>(null)
@@ -219,6 +220,7 @@ function TraceTable({task,run,params}:{task:AnalysisTask;run:AnalysisRun|undefin
 }
 
 function TaskConfig({task,run}:{task:AnalysisTask;run:AnalysisRun|undefined}) {
+  const {formatLabel} = useTrajectoryFormats()
   const c=run?.config
   return <section className="ws-surface ws-config"><h3>数据范围</h3><dl><dt>轨迹数量</dt><dd>{task.input_count} 条</dd><dt>数据格式</dt><dd>{task.formats.map(formatLabel).join('、')}</dd><dt>业务结果</dt><dd>失败 {task.counts.business_failed??0} / 成功 {task.counts.business_succeeded??0}</dd><dt>创建时间</dt><dd>{dateLabel(task.created_at)}</dd>{task.goal?<><dt>排查目标</dt><dd>{task.goal}</dd></>:null}</dl><h3>分析配置</h3>{c?<><dl><dt>分析开始时间</dt><dd>{dateLabel(run!.created_at)}</dd><dt>诊断等级</dt><dd>{diagnosisDepthLabel((c.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug')}</dd><dt>提示词语言</dt><dd>{c.prompt_language==='zh'?'中文':'English'}</dd><dt>诊断模型</dt><dd>{String(c.model||'未保留')}</dd><dt>接口地址</dt><dd>{String(c.base_url||'未保留')}</dd><dt>轨迹并发上限</dt><dd>{String(c.concurrency??'未保留')}</dd><dt>启动时模型请求并发上限</dt><dd>{String(c.llm_concurrency??'未保留')}</dd><dt>请求重试次数</dt><dd>{String(c.max_retries??'未保留')}</dd><dt>请求超时</dt><dd>{c.timeout==null?'未保留':`${String(c.timeout)} 秒`}</dd><dt>输出上限</dt><dd>{c.max_tokens==null?'未保留':`${String(c.max_tokens)} tokens`}</dd><dt>聚类 JSON 模式</dt><dd>{c.cluster_json_mode==null?'未保留':c.cluster_json_mode?'已开启':'已关闭'}</dd></dl>{c.note?<p className="ws-info">{String(c.note)}</p>:null}</>:<p className="muted">尚未启动分析。启动时保存当前执行配置。</p>}</section>
 }

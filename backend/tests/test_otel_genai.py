@@ -259,7 +259,7 @@ def test_mixed_frontend_upload_is_atomic_idempotent_and_persists_sources(tmp_pat
 
 
 def test_otel_finish_is_separate_from_snapshot_and_unchanged_schemas_are_linked(envelope):
-    from tracelens.diagnosis.orchestrator import refresh_span_input
+    from tracelens.trajectories.registry import prepare_failure_trace
     from tracelens.diagnosis.engines.chief.runner import to_chief
     from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
     schema = [{"name": "read", "description": "Unique visible constraint"}]
@@ -277,7 +277,7 @@ def test_otel_finish_is_separate_from_snapshot_and_unchanged_schemas_are_linked(
     assert texts == [m.get("input", m.get("output")) for m in to_agentdebugx(trace)["events"]]
     trace.otel.adapter_version = "otel-genai-v1"
     trace.messages[1].content = "old"
-    updated, snapshot = refresh_span_input(trace)
+    updated, snapshot = prepare_failure_trace(trace)
     assert trace.messages[1].content == "old" and updated.messages[1].content != "old"
     assert snapshot["version"] == "otel-evidence-v2" and "length" in snapshot["messages"][1]["content"]
     set_attribute(last, "gen_ai.tool.definitions", [{"name": "changed"}])

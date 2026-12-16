@@ -4,6 +4,7 @@ import {dateLabel} from '../../api'
 import DeleteRecord, {traceDeletionBlock} from '../../components/DeleteRecord'
 import {diagnosisDepthLabel} from '../diagnosis/DiagnosisDepthField'
 import TraceDiagnosisDetail, {TraceDiagnosisHeading} from './TraceDiagnosisDetail'
+import {traceSource} from './traceSource'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
 import {isAnalyzing, libraryPath, libraryResultPath, openLibraryTask} from './libraryState'
 import type {LibraryTraceDetail as Detail} from './libraryState'
@@ -69,7 +70,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     </button>
     <button type="button" className={job?.status==='completed' ? 'secondary small' : 'primary small'} disabled={busy || running}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
-        input_format:trace.data.input_format ?? undefined, diagnosis:latest?.status}])}>
+        input_format:traceSource(trace).format, diagnosis:latest?.status}])}>
       <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '新建分析任务' : '启动分析'}
     </button></>}/>
     {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,

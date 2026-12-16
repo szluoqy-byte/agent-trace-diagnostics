@@ -4,7 +4,7 @@ import asyncio
 from time import monotonic
 
 from tracelens.model_runtime.errors import ModelError
-from tracelens.trajectories.adapters import deepagent, otel_genai
+from tracelens.trajectories.registry import prepare_failure_trace
 from tracelens.observability import log_event, log_exception, log_scope
 from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
@@ -12,7 +12,6 @@ from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .caching import run_cached_engine
-from .gdeclaw_input import project_failure_trace
 from .synthesis import synthesize
 
 
@@ -41,33 +40,10 @@ def compare_results(trace, runs):
     return "aligned" if all(root_evidence(report) for report in reports) else "same_step"
 
 
-def refresh_span_input(trace):
-    """Refresh an older import for this run only. Never change the saved evidence order."""
-    if trace.deepagent and trace.agent_framework_description != deepagent.FRAMEWORK:
-        source = trace.deepagent
-        updated = deepagent.convert_trace(source.trace_id, source.spans, trace.source, trace.outcome)
-        version = deepagent.PROJECTION_VERSION
-    elif trace.otel and trace.otel.spans and trace.otel.adapter_version != otel_genai.PROJECTION_VERSION:
-        updated = otel_genai.rebuild_import(trace.otel, trace.source)
-        version = otel_genai.PROJECTION_VERSION
-    else:
-        return trace, None
-    if [m.source_step for m in updated.messages] != [m.source_step for m in trace.messages]:
-        return trace, None
-    changes = {"messages": updated.messages, "agent_framework_description": updated.agent_framework_description}
-    if trace.otel:
-        changes.update(otel=updated.otel, runtime_inputs=updated.runtime_inputs)
-    return trace.model_copy(update=changes), {"version": version, "messages": [m.model_dump() for m in updated.messages]}
-
-
 async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     if trace.outcome == "succeeded":
         return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
-    snapshot = None
-    if trace.gdeclaw:
-        trace, snapshot = await asyncio.to_thread(project_failure_trace, trace)
-    elif trace.deepagent or trace.otel:
-        trace, snapshot = await asyncio.to_thread(refresh_span_input, trace)
+    trace, snapshot = await asyncio.to_thread(prepare_failure_trace, trace)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
     names = MODE_ENGINES[mode]
     if len(names) == 1:

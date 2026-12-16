@@ -2,7 +2,7 @@
 
 import json
 
-from .adapters.deepagent import decoded, payload
+from .diagnostic_content import decoded, payload
 from .adapters.gdeclaw import blob_count, object_value
 from .adapters.gdeclaw_blobs import ArchiveBodyLimit
 from .gdeclaw_reader import read_gdeclaw

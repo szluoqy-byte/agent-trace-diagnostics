@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### OPT-008 隔离 TrajDebug-S 原生输入（2026-12-16）
+
+- Stage A 前，[公共输入](../backend/tracelens/diagnosis/input.py)负责运行时可见性，[引擎适配器](../backend/tracelens/diagnosis/engines/trajdebug/input.py)独立封装并校验 Unified。保留旧版 `to_unified` 调用路径。未改变上游算法、提示词和模型调用次数。
+- 通过[输入回归](../backend/tests/test_engine_inputs.py)。对 2 份 GDEClaw 归档、11 份解包后的 DeepAgent 单文件和 5 条模板轨迹共 1,456 步，离线比较重构前后的三路输入。54 份原生输入按相同参数序列化后 SHA-256 逐份一致。未重新评测关键失败步骤命中率。
+- 若消息可见时间、压缩标记或步骤引用出现偏差，按相同来源和业务结果对照首个差异步骤，回退该层的输入转换，保留历史报告快照。
+
 ### OPT-007 三类轨迹的诊断正文与来源复用（2026-12-13）
 
 - Stage A 前的[公共处理](algorithms/shared.md#三类轨迹的诊断正文)更新为 DeepAgent v3、GDEClaw v7 和 OTel v2。保留上下文变化、异常结束和约束，缩减空记录及可回查的重复参数。未修改上游提示词和模型阶段。
@@ -31,19 +37,19 @@
 
 ### OPT-005 GDEClaw 长轨迹证据分配与快照差分（2026-12-12）
 
-- 在 Stage A 之前启用 [v6 公共投影](../backend/tracelens/diagnosis/gdeclaw_input.py)。同一轨迹的累积快照仅复用核验相同的前缀。状态变化、执行错误、相关入参和末轮回复优先保留，原始记录及引用编号不变。未改动上游模型阶段。
+- 在 Stage A 之前启用 [v6 公共投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py)。同一轨迹的累积快照仅复用核验相同的前缀。状态变化、执行错误、相关入参和末轮回复优先保留，原始记录及引用编号不变。未改动上游模型阶段。
 - [两份真实归档的离线检查](gdeclaw-evidence-review.md)覆盖 1,147 步。被裁剪或延后显示的模型返回从 126 次降至 32 次。回归核对真实压缩、改写、跨轨迹隔离、证据定位和原始回放。未复测关键失败步骤命中率。
 - 若出现跨上下文误复用、引用错误或评测集命中率回退，恢复 v5 投影及对应的工具报文处理规则，使用原 ZIP 重建对照。历史报告继续读取已保存快照。
 
 ### GDEClaw 消息块取证（2026-12-10）
 
-- Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/diagnosis/gdeclaw_input.py) 使用 v5。共用的归档读取器按原位置展开已采集的消息块，记录缺失块并保留证据步骤号。
+- Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) 使用 v5。共用的归档读取器按原位置展开已采集的消息块，记录缺失块并保留证据步骤号。
 - [归档回归](../backend/tests/test_gdeclaw_archive.py) 核对消息顺序、引用状态、失败诊断输入与 Playground 回放。此次验证针对输入和证据映射。
 - 如需回滚可恢复 v4 和原归档读取规则。已保存的输入快照和原始 ZIP 可用于对照。
 
 ### GDEClaw 分离性能指标与业务证据（2026-12-10）
 
-- 在 Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/diagnosis/gdeclaw_input.py) 启用 `gdeclaw-evidence-v4`。采集性能指标供单步查看，同一步重复的操作名和相同工具报文副本只提供一次，保留业务报文、异常状态、原步骤号和字段引用。
+- 在 Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) 启用 `gdeclaw-evidence-v4`。采集性能指标供单步查看，同一步重复的操作名和相同工具报文副本只提供一次，保留业务报文、异常状态、原步骤号和字段引用。
 - [归档回归](../backend/tests/test_gdeclaw_archive.py) 覆盖三路失败输入和 TRACE-S 证据，核对采集指标、相同业务字段、异常恢复、原始报文和归档。此次验证针对数据契约与交互，无模型准确率复测。
 - 如需回滚，可恢复 v3 投影及其输入策略。旧诊断快照和原始归档仍可用于对照。
 
@@ -159,7 +165,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-02 |
-| 代码 | `tracelens/diagnosis/gdeclaw_input.py` 与诊断调度 |
+| 代码 | `tracelens/trajectories/adapters/gdeclaw_input.py` 与诊断调度 |
 | 位置 | GDEClaw ZIP 的诊断输入适配层和证据映射 |
 | 改动 | 按事件解析所需字段，保留全部步骤编号，去重复现的消息与工具正文，优先为异常和结尾步骤分配证据预算。报告保存本次输入和字段定位。 |
 | 影响 | TrajDebug 接收新的 GDEClaw 输入版本，与另外两个失败诊断引擎共用此证据投影。 |
@@ -184,7 +190,7 @@
 | --- | --- |
 | 日期 | 2026-12-11 |
 | 位置 | TrajDebug-S Stage A 前的失败诊断公共层，亦覆盖 AgentDebugX-S 和 CHIEF-S。 |
-| 改动 | `gdeclaw-evidence-v3` 统一 ZIP 和独立 JSONL 的投影。在归档展开后按事件类型再次筛字段。用位置范围回指完整纳入的重复消息，同次工具调用的相同正文复用来源，保留事件编号和引文位置。 [实现](../backend/tracelens/diagnosis/gdeclaw_input.py) |
+| 改动 | `gdeclaw-evidence-v3` 统一 ZIP 和独立 JSONL 的投影。在归档展开后按事件类型再次筛字段。用位置范围回指完整纳入的重复消息，同次工具调用的相同正文复用来源，保留事件编号和引文位置。 [实现](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) |
 | 验证 | 45 事件合成轨迹保持原步骤数，投影正文由 28,377 字节减至 8,424 字节。归档和 JSONL 回归覆盖快照、证据回查、空操作与异常区分、调用 ID 重用和 Playground 回放。 |
 | 回滚依据 | 对照生产轨迹输入体积、关键步骤命中及原文证据定位。历史报告继续使用各自保存的输入快照。 |
 

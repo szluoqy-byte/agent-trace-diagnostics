@@ -6,12 +6,12 @@
 
 ```mermaid
 flowchart LR
-    Source["DeepAgent JSON、JSONL / OTel GenAI / GDEClaw ZIP"]
+    Source["DeepAgent / OTel GenAI / GDEClaw ZIP / 扩展格式"]
     Model["OpenAI 兼容模型服务"]
 
     subgraph Tianluo["天罗智能轨迹诊断"]
         Workbench["工作台与 API<br/>轨迹库 · 分析任务"]
-        Adapter["轨迹接入适配"]
+        Adapter["适配器注册与来源证据读取"]
         Analysis["轨迹诊断任务<br/>失败根因诊断 · 综合分析 · 成功过程评估"]
         Advice["改进建议任务<br/>按 Agent 分组 · 抽样 · 引用校验"]
         Store[("本地存储<br/>轨迹索引、原始归档<br/>任务、结果与模型配置")]
@@ -22,6 +22,7 @@ flowchart LR
         Workbench -->|选择轨迹或指定来源任务| Advice
         Advice <-->|诊断与复核证据、建议快照| Store
         Adapter -->|消息或事件索引与原文映射| Store
+        Analysis -->|按用途读取证据| Adapter
         Analysis <-->|任务、轨迹、验收快照与报告| Store
         Workbench <-->|查询与复核| Store
         Workbench -->|请求与操作| Logs
@@ -32,6 +33,33 @@ flowchart LR
     Analysis & Advice <-->|共享模型并发额度| Model
     Workbench <-->|Playground 单次调试| Model
 ```
+
+## 轨迹接入与引擎适配
+
+```mermaid
+flowchart TB
+    Files["DeepAgent · OTel GenAI · GDEClaw ZIP · 扩展格式"] --> Registry["识别格式并调用已注册的来源适配器"]
+    Registry --> Trace[("轨迹库 · Trajectory<br/>业务结果、消息、来源索引及原文")]
+    Trace --> Outcome{"任务快照中的业务结果"}
+    Trace --> Views["调用时序、对话与 Playground 回放"]
+    Outcome -->|未填写| Wait["在轨迹库补充结果"]
+    Outcome -->|失败| Failure["来源适配器准备本次证据<br/>保持步骤和来源映射"]
+    Failure --> Visible["平台可见上下文 DiagnosisInput<br/>按诊断等级选择引擎"]
+    Visible --> A["事件流 → AgentDebugX-S"]
+    Visible --> B["执行历史 → CHIEF-S"]
+    Visible --> C["Unified → TrajDebug-S"]
+    Outcome -->|成功| Success["来源适配器提供 QualitySource<br/>工具调用、异常和最终交付"]
+    Success --> D["证据库 → TRACE-S"]
+    A & B & C --> Merge["失败归因与证据核验<br/>多路完成后综合分析"]
+    Merge --> Report["轨迹报告与证据回查"]
+    D --> Report
+    Registry -.->|按格式提供读取能力| Failure
+    Registry -.->|按格式提供读取能力| Success
+```
+
+- **来源与算法独立扩展。** 服务启动时发现已安装的适配器。格式识别、证据读取和来源映射由同一个注册项关联，前端从服务端读取格式列表。新增常规格式复用通用消息与可选调用，不必修改轨迹模型或诊断调度。详见[接入新格式](trajectory-adapters.md)。
+- **统一保存事实，各引擎独立解释。** `Trajectory` 是平台持久化模型。失败诊断按事件首次可见的时间准备上下文，适配器还可提供调用类型、归属和父子关系。每个失败引擎在自己的入口转换原生格式。只有 TrajDebug-S 使用上游 Unified 契约。成功轨迹直接按调用证据评估。
+- **用途决定读取范围。** 业务结果可以在导入后补充或更改。归档入库时保留原件与索引，运行时由对应来源读取失败上下文或成功评估所需的正文，调试时再读取用户选中的请求。这样可避免把每次累积上下文全量展开，同时保留原文核验能力。
 
 ## 从导入到结论
 
@@ -113,7 +141,7 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 | 目录 | 职责 |
 | --- | --- |
 | `backend/tracelens/main.py`、`api/` | 组装应用和生命周期。按轨迹、诊断、任务、Playground 和设置管理 HTTP 入口。 |
-| `backend/tracelens/trajectories/` | 维护轨迹模型、文件识别、原始来源与调用视图。`adapters/` 分别处理 DeepAgent、OTel GenAI 和 GDEClaw。 |
+| `backend/tracelens/trajectories/` | 维护平台轨迹、来源映射、证据读取与调用视图。`registry.py` 发现 `adapters/*_adapter.py`，向导入、查询和诊断提供同一份来源能力。 |
 | `backend/tracelens/diagnosis/` | 公共输入、引擎编排、证据核验、综合分析、复核规则和报告。`engines/` 中每个引擎独立维护运行器、提示词接入或结果转换。 |
 | `backend/tracelens/model_runtime/` | 统一处理模型连接、执行参数、请求参数、Header 与并发控制。 |
 | `backend/tracelens/observability.py`、`log_query.py` | 统一运行日志的字段、关联标识、跨进程轮转和本机查询。 |

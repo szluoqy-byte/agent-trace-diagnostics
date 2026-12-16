@@ -24,6 +24,7 @@ from .diagnosis.engines.trajdebug.report import ENGINE_VERSION, UPSTREAM_COMMIT,
 from .model_runtime.execution import RUNTIME_FIELDS, active_execution, load_runtime_settings, runtime_snapshot, snapshot
 from .observability import ServiceLog, log_event, log_exception, log_scope
 from .storage.sqlite import Store
+from .trajectories.registry import public_formats
 from .workflows.queue import JobQueue
 
 
@@ -32,6 +33,7 @@ def create_app(settings=None, *, frontend_dir=None):
     service_log = ServiceLog.from_environment(settings.data_dir)
     with log_scope(service=service_log):
         try:
+            formats = public_formats()
             store = Store(settings.data_dir)
             store.purge_deleted_artifacts()
             loaded_settings = load_runtime_settings(store, settings)
@@ -79,6 +81,7 @@ def create_app(settings=None, *, frontend_dir=None):
         execution, _ = active_execution(store, settings)
         return {"ready": execution.ready, "model": execution.model, "base_url": execution.base_url,
                 "has_key": bool(execution.api_key), **runtime_snapshot(execution),
+                "trajectory_formats": formats,
                 "engine": ENGINE_VERSION, "algorithm": "TrajDebug",
                 "upstream_commit": UPSTREAM_COMMIT, "upstream_url": UPSTREAM_URL}
 

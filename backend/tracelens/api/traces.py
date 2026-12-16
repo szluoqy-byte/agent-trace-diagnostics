@@ -21,10 +21,10 @@ from tracelens.trajectories.execution_view import workbench_execution
 from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_preview import call_preview
-from tracelens.trajectories.ingest import parse_upload
-from tracelens.trajectories.adapters.gdeclaw import GDEClawExpansionLimit
+from tracelens.trajectories.ingest import expanded_bytes, parse_upload
+from tracelens.trajectories.registry import registered_adapters
+from tracelens.trajectories.adapters import ImportExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
-from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
 from tracelens.trajectories.models import OutcomeDeviation, trajectory_format
 
 from .records import json_packet, require_trace, write_or_conflict
@@ -104,12 +104,14 @@ def attach_trace_routes(app, store, settings):
         search: str = Query('', max_length=200),
         diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed', 'outdated'] = 'all',
         business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
-        input_format: Literal['all', 'messages', 'otel_genai', 'deepagent', 'gdeclaw'] = 'all',
+        input_format: str = 'all',
         review: Literal['all', 'human', 'confirmed', 'modified', 'rejected'] = 'all',
         created_from: AwareDatetime | None = None,
         created_before: AwareDatetime | None = None,
         selection: bool = False,
     ):
+        if input_format not in {"all", "messages"} and input_format not in registered_adapters():
+            raise HTTPException(422, '未注册的轨迹格式')
         if created_from is not None and created_before is not None and created_from >= created_before:
             raise HTTPException(422, '入库时间范围无效。')
         return store.trace_library(page, int(page_size), search.strip(), diagnosis, business, input_format, review=review,
@@ -244,13 +246,13 @@ def attach_trace_routes(app, store, settings):
                     raise HTTPException(413, "单文件最多 10MB，每批最多 20MB")
                 trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True,
                                             expanded_archive_limit=expanded_limit - expanded)
-                expanded += archive_import_bytes(trajectories)
+                expanded += expanded_bytes(trajectories)
                 parsed.extend(trajectories)
                 if len(parsed) > 50:
                     raise HTTPException(413, "每批最多导入 50 条轨迹")
-        except GDEClawExpansionLimit as e:
+        except ImportExpansionLimit as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
-            raise HTTPException(413, str(GDEClawExpansionLimit(expanded_limit))) from e
+            raise HTTPException(413, str(type(e)(expanded_limit))) from e
         except (ValueError, UnicodeDecodeError, ValidationError) as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
             raise HTTPException(422, str(e)) from e

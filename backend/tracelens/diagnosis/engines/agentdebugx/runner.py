@@ -11,28 +11,26 @@ from time import monotonic
 
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.config import ROOT
-from tracelens.trajectories.sources import deepagent_sources
-from tracelens.trajectories.gdeclaw_view import gdeclaw_sources
+from tracelens.trajectories.registry import diagnosis_sources
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
 from tracelens.observability import log_event, worker_log_environment
-from tracelens.diagnosis.input import to_unified
+from tracelens.diagnosis.input import diagnosis_input
 from tracelens.diagnosis.engines.agentdebugx import AGENTDEBUGX_COMMIT, AGENTDEBUGX_URL, AGENTDEBUGX_VERSION
 from tracelens.diagnosis.engines.agentdebugx.prompts import prompt_profile
 from tracelens.diagnosis.engines.agentdebugx.source import verify_agentdebugx
 
 
 EVENT_TYPES = {"assistant": "llm.response", "tool": "tool.result", "user": "observation", "system": "observation"}
-GDECLAW_EVENT_TYPES = {
-    "trace.started": "agent.step",
-    "trace.completed": "agent.step",
-    "model.call.started": "llm.call",
-    "model.call.completed": "llm.response",
-    "tool.queued": "tool.call",
-    "tool.started": "tool.call",
-    "tool.completed": "tool.result",
-    "tool.error": "error",
-    "approval.resolved": "human.feedback",
+SOURCE_EVENT_TYPES = {
+    "agent_step": "agent.step",
+    "model_input": "llm.call",
+    "model_output": "llm.response",
+    "observation": "observation",
+    "tool_request": "tool.call",
+    "tool_response": "tool.result",
+    "error": "error",
+    "human_feedback": "human.feedback",
 }
 WORKER_FAILURE = "AgentDebugX 运行器异常退出，请检查服务部署和日志。"
 MODEL_FAILURES = {
@@ -44,57 +42,41 @@ MODEL_FAILURES = {
 
 
 def to_agentdebugx(trace):
-    unified = to_unified(trace)
+    visible = diagnosis_input(trace)
     digest = hashlib.sha256(trace.input_json().encode()).hexdigest()
     trace_id = f"trace-{digest}"
-    sources = deepagent_sources(trace)
-    gdeclaw_types = {}
-    if trace.gdeclaw:
-        sources = gdeclaw_sources(trace)
-        gdeclaw_types = {f"gdeclaw:{index}": row["type"] for index, row in enumerate(trace.gdeclaw.records, 1)}
+    sources = diagnosis_sources(trace)
     events = []
-    for item, message in zip(unified["messages"], trace.messages, strict=True):
-        role = item["role"]
-        # Only an assistant message with an explicit OTel Agent name establishes
-        # a distinct actor. Tool names and span titles do not.
-        actor = message.name if trace.otel and role == "assistant" and message.name else "agent"
+    for message in visible.messages:
+        role = message.role
         event = {
             "event_id": f"step-{message.step}",
             "trace_id": trace_id,
             "step_index": message.step,
             "event_type": EVENT_TYPES[role],
-            "agent_name": actor,
+            "agent_name": "agent",
             "module": role,
             "metadata": {"role": role, "source_step": message.source_step},
-            "input" if role in {"user", "system"} else "output": item["content"],
+            "input" if role in {"user", "system"} else "output": message.content,
         }
         if source := sources.get(message.step):
-            span_id, kind, owner_name, parent_step = source
-            event["metadata"]["span_id"] = span_id
-            event["metadata"]["span_kind"] = kind
-            if isinstance(owner_name, str) and owner_name.strip():
-                event["agent_name"] = owner_name.strip()
-            if kind in {"AGENT", "STEP"}:
-                event["event_type"] = "agent.step"
-            elif trace.deepagent:
-                # The common message role "tool" also carries capture-only observations.
-                if kind == "LLM":
-                    event["event_type"] = "llm.response"
-                elif not kind.startswith("TOOL") and kind != "EXECUTE_TOOL":
-                    event["event_type"] = "observation"
-                event["module"] = kind.lower()
-            if parent_step is not None:
-                event["parent_event_id"] = f"step-{parent_step}"
-        elif message.source_refs:
-            event["metadata"]["source_refs"] = [reference.model_dump() for reference in message.source_refs]
-        if native_type := gdeclaw_types.get(message.source_step):
-            event["metadata"]["gdeclaw_type"] = native_type
-            event["event_type"] = GDECLAW_EVENT_TYPES.get(native_type, "observation")
+            if source.span_id is not None:
+                event["metadata"]["span_id"] = source.span_id
+            if source.span_kind is not None:
+                event["metadata"]["span_kind"] = source.span_kind
+            for key, value in source.metadata.items():
+                event["metadata"].setdefault(key, value)
+            if isinstance(source.agent_name, str) and source.agent_name.strip():
+                event["agent_name"] = source.agent_name.strip()
+            event["event_type"] = SOURCE_EVENT_TYPES.get(source.event_type, EVENT_TYPES[role])
+            event["module"] = source.module or role
+            if source.parent_step is not None:
+                event["parent_event_id"] = f"step-{source.parent_step}"
         events.append(event)
     return {
         "trace_id": trace_id,
         "task_id": trace.task_id,
-        "goal": unified["metadata"]["task_description"],
+        "goal": visible.task_description,
         "framework": trace.agent_framework_description,
         "metadata": {"outcome": trace.outcome},
         "events": events,

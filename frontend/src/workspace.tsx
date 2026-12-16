@@ -1,7 +1,6 @@
-import type {DiagnosisMode} from './types'
 import {createContext, useContext, useEffect, useState} from 'react'
 import {api} from './api'
-import type {Config, Job, Trace} from './types'
+import type {Config, DiagnosisMode, Job, Trace, TrajectoryFormat} from './types'
 
 export type Counts = Record<string,number>
 export interface AnalysisRun {id:string; task_id:string; number:number; created_at:string; improvement_active?:boolean; config:Record<string,unknown>; counts:Counts; status:string; read_only:boolean; categories:{name:string;count:number}[]}
@@ -15,7 +14,6 @@ export interface ActionResult {enqueued:number; skipped:{trace_id:string;reason:
 export const taskStatus:Record<string,string>={queued:'排队中',insufficient:'证据不足',draft:'草稿',pending:'待分析',running:'分析中',completed:'已完成',partial:'部分完成',failed:'分析失败'}
 export const diagnosisStatus:Record<string,string>={pending:'待诊断',queued:'排队中',running:'诊断中',completed:'已诊断',failed:'诊断失败'}
 export const reviewStatus:Record<string,string>={confirmed:'已确认',modified:'已修改',rejected:'已驳回',waived:'免复核',not_applicable:'不适用'}
-export const formatLabel=(format:string)=>({deepagent:'DeepAgent JSON',otel_genai:'OTel GenAI',gdeclaw:'GDEClaw'} as Record<string,string>)[format] ?? '标准轨迹 JSON'
 export function Badge({value,children}:{value:string;children?:React.ReactNode}) {return <span className={'ws-badge '+value}>{children??taskStatus[value]??value}</span>}
 
 export function useResource<T>(path:string|null,version=0,poll:number|((data:T)=>number)=0) {
@@ -39,6 +37,28 @@ export function useResource<T>(path:string|null,version=0,poll:number|((data:T)=
 interface Workspace {openSettings:()=>void; config:Config|null; version:number; busy:boolean; action:<T>(work:()=>Promise<T>,message?:string,onError?:(message:string)=>void)=>Promise<T|undefined>; notify:(message:string)=>void; refresh:()=>void; go:(path:string,replace?:boolean)=>void}
 export const WorkspaceContext=createContext<Workspace|null>(null)
 export function useWorkspace(){const value=useContext(WorkspaceContext);if(!value)throw new Error('Workspace context missing');return value}
+// Fallback for older servers. Legacy message traces are searchable but cannot be uploaded.
+const defaultFormats: TrajectoryFormat[] = [
+  {id:'deepagent',label:'DeepAgent',extensions:['.json','.jsonl']},
+  {id:'otel_genai',label:'OTel GenAI',extensions:['.json','.jsonl']},
+  {id:'gdeclaw',label:'GDEClaw',extensions:['.zip']},
+]
+export function useTrajectoryFormats() {
+  const {config} = useWorkspace()
+  const formats = config?.trajectory_formats ?? defaultFormats
+  const extensions = new Set(formats.flatMap(format=>format.extensions))
+  const mimeTypes = {'.json':'application/json','.jsonl':'application/x-ndjson','.zip':'application/zip'}
+  const uploadAccept = [...extensions, ...Object.entries(mimeTypes)
+    .filter(([ext])=>extensions.has(ext)).map(([,mime])=>mime)].join(',')
+  const uploadDescription = formats.map(({label,extensions})=>{
+    const names = extensions.map(ext=>ext.slice(1).toUpperCase())
+    return names.length>1 ? label+'（'+names.join(' / ')+'）' : [label,...names].join(' ')
+  }).join('、')
+  const formatLabel = (id:string) => !id || id==='messages' ? '标准轨迹 JSON'
+    : formats.find(format=>format.id===id)?.label ?? id
+  return {formats,formatLabel,uploadDescription,uploadAccept}
+}
+
 export function filterQuery(params:URLSearchParams){const q=new URLSearchParams();for(const key of ['search','diagnosis','business','review']){const v=params.get(key);if(v&&v!=='all')q.set(key,v)}return q.toString()}
 export function taskPath(id:string,params:URLSearchParams){return `/tasks/${id}${params.size?'?'+params.toString():''}`}
 export function tracePath(id:string,traceId:string,params:URLSearchParams){return `/tasks/${id}/traces/${traceId}?${params}`}

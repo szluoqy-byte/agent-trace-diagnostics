@@ -4,7 +4,7 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 ## 原始阶段与服务侧改动
 
-引擎适配层将公共消息转成 `AgentTrajectory` 和 `step-N` 事件，保留 Agent 名、来源标识和已采集的父级关系，并映射 GDEClaw 事件类型。GDEClaw ZIP 和已入库的历史 JSONL 在事件适配前完成消息块取证及字段精简。v6 在事件转换前移除已核对的快照前缀，并将重复工具块回指到历史步骤，保留当前工具状态。此步骤不调用模型。回归核对事件数量、错误证据和每条事件的正文。 [公共输入](shared.md#2-任务分流与分析输入) · [事件适配](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+引擎适配层将公共消息转成 `AgentTrajectory` 和 `step-N` 事件，保留 Agent 名、来源标识和已采集的父级关系。GDEClaw 适配器在事件转换前处理 ZIP 和已入库的历史 JSONL，移除已核对的快照前缀，将重复工具块回指到历史步骤，保留当前工具状态。此步骤不调用模型。回归核对事件数量、错误证据和每条事件的正文。 [公共输入](shared.md#2-任务分流与分析输入) · [事件适配](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 
 | 阶段 | 原始算法 | AgentDebugX-S 当前实现 |
 | --- | --- | --- |
@@ -31,7 +31,9 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 ## 轨迹输入适配
 
-DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。在 `to_agentdebugx` 生成事件时，按 DeepAgent 的 span 类型区分模型返回、Agent 步骤、工具结果与其他观测。通用消息中的 `tool` 角色也承载网关和检查记录，不能据此推断发生了工具执行。验证事件类型、原始父步骤和正文映射。 [代码入口](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) · [回归验证](../../backend/tests/test_deepagent.py)
+**改造 · 原生事件转换。** Detect 前，[`to_agentdebugx`](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) 从可见消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成事件，不再经过 TrajDebug 的 Unified 校验。来源声明的事件类别优先，缺失时按消息角色映射。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)
+
+DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源适配器按 span 类型区分模型返回、Agent 步骤、工具结果与其他观测。通用消息中的 `tool` 角色也承载网关和检查记录，不能据此推断发生了工具执行。验证事件类型、原始父步骤和正文映射。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在 Detect 前核对每个事件的 input 或 output 与统一正文逐步一致，保留原事件类型及父事件关系。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 

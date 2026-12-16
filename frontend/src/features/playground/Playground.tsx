@@ -122,7 +122,8 @@ export default function Playground({traceId,initialSpan}:Props) {
     if(!original)return
     if(original.format==='gdeclaw'){setCaptured('output');return}
     setPacket({...original,title:'原始输出报文',filename:'playground-original-output',
-      description:original.format==='otel_genai'?'本次调用采集的 gen_ai.output.messages 属性。':'本次调用采集的 span_output。'})
+      description:original.format==='otel_genai'?'本次调用采集的 gen_ai.output.messages 属性。'
+        :original.format==='deepagent'?'本次调用采集的 span_output。':'本次调用采集的原始输出。'})
   }
 
   return <div className="playground" onKeyDown={e=>{

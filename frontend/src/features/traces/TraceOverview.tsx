@@ -3,6 +3,7 @@ import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
 import {uiText} from '../../branding'
 import {useResource} from '../../workspace'
+import {traceSource} from './traceSource'
 import TraceConversation from './TraceConversation'
 import ExecutionSummaryPanel from './ExecutionSummaryPanel'
 import {eventLabel,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
@@ -93,8 +94,8 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   trace:Trace; job:Job|null; critical:number|null; onJump:(e:Evidence)=>void
   onAnalysis:()=>void; onReview?:()=>void; onFilter?:(category:CallFilter)=>void
 }) {
-  const {gdeclaw,deepagent,otel} = trace.data
-  const {data,error,loading} = useResource<ExecutionSummary>(onFilter && (gdeclaw || deepagent || otel)
+  const {hasCalls,hasConversation} = traceSource(trace)
+  const {data,error,loading} = useResource<ExecutionSummary>(onFilter && hasCalls
     ? '/traces/'+trace.id+'/execution?summary=true' : null)
   const sources = new Map(data?.message_sources.filter(item=>item.primary).map(item=>[item.step,item]))
   const calls = new Map(data?.calls.map(call=>[call.span_id,call]))
@@ -109,8 +110,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const summary = complete
     ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '') : uiText(synthesis?.summary || report?.attribution?.summary)
     : ''
-  const indexed = !!gdeclaw?.archive?.indexed
-  const showExecution = (indexed || !!deepagent) && !job
+  const showExecution = !job && !!onFilter && !!(trace.data.gdeclaw?.archive?.indexed || trace.data.deepagent || trace.data.adapter_source?.has_calls)
   const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
@@ -162,7 +162,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
     </section>
     <aside className="panel trace-overview-context" aria-label="任务与复核">
       <TraceConversation key={trace.id} traceId={trace.id} task={trace.data.task_description}
-        supported={!!(deepagent || otel || gdeclaw)} onJump={onJump}/>
+        supported={hasConversation} onJump={onJump}/>
       {complete && !quality && !legacy && report?.attribution ? <section className="trace-review-state">
         <h3>复核状态</h3>
         <span className={`status-tag${!rejected && (review || job?.review_status==='waived') ? ' green' : ''}`}>{reviewLabel}</span>

@@ -8,7 +8,7 @@ from pydantic import Field
 
 from tracelens.contracts import Contract, Review
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
-from tracelens.diagnosis.gdeclaw_input import trace_for_report
+from tracelens.trajectories.snapshots import trace_for_report
 from tracelens.diagnosis.review_policy import active_reviews, job_review_status, valid_review_step
 from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot

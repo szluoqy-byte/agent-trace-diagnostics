@@ -33,7 +33,7 @@ FastAPI / SQLite 队列 → 公共输入转换 → TrajDebug 运行器 → 独�
 
 历史官方反馈由固定版本的 `applications/generate_feedback.py` 生成，已保存的 `feedback_runs` 和官方原始报告可随诊断导出。 [历史报告](feedback.md)
 
-工作台接收 DeepAgent、OTel GenAI 和 GDEClaw。转换后的轨迹经过共用的 `to_unified` 入口及上游契约校验。来源引用、原始 span 和评测标注由工作台或离线评估单独使用。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
+工作台接收 DeepAgent、OTel GenAI 和 GDEClaw。三个失败引擎共用运行时可见的任务和消息，仅 [TrajDebug-S 适配器](../backend/tracelens/diagnosis/engines/trajdebug/input.py) 通过 `to_unified` 封装并校验上游契约。原始 span、来源引用和评测标注不进入 TrajDebug-S 的原生输入。 [公共诊断输入](../backend/tracelens/diagnosis/input.py) · [OTel GenAI 接入说明](otel-genai.md)
 
 当前结果使用 `schema_version=2`，引用展示版本为 `official_views_v1`。旧格式报告作为历史诊断展示，支持重新运行。人工复核和算法输出各自保存。
 

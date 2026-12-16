@@ -5,10 +5,13 @@ from dataclasses import dataclass
 import json
 
 from .adapters.deepagent import (
-    agent_parts, agent_text, call_scope, chat_message, decoded, failed_finish, model_choice, obj, payload, task_prompt,
+    agent_parts, agent_text, call_scope, chat_message, task_prompt,
 )
 from .adapters.otel_genai import INPUT, OUTPUT, _structured
+from .diagnostic_content import decoded, failed_finish, model_choice, obj, payload
 from .execution_view import execution_view
+from .models import trajectory_format
+from .registry import registered_adapters
 from .gdeclaw_reader import GDEClawReader, read_gdeclaw
 from .gdeclaw_preview import message_tail
 from .adapters.gdeclaw import blob_count, event_failed, ordered_records
@@ -437,15 +440,23 @@ def archive_turn(reader, row):
 
 
 def conversation_view(data, offset=0):
+    adapter = registered_adapters().get(trajectory_format(data))
+    if adapter and adapter.conversation:
+        return adapter.conversation(data, offset)
+    rows = []
+    if data.get("adapter_source"):
+        # Only the last assistant message in a user turn can be a recorded answer.
+        for message in data["messages"]:
+            if message["role"] == "user":
+                rows.append(turn(excerpt(message["content"], step=message["step"])))
+            elif rows and message["role"] != "system":
+                rows[-1]["output"] = (output_excerpt(message["content"], "agent", step=message["step"])
+                                      if message["role"] == "assistant" else None)
+    return turn_page(data, rows, offset)
+
+
+def turn_page(data, rows, offset):
     source = data.get("gdeclaw")
-    if source:
-        rows = archive_turns(source["records"])
-    elif data.get("deepagent"):
-        rows = deepagent_turns(data)
-    elif data.get("otel"):
-        rows = otel_turns(data)
-    else:
-        rows = []
     if not rows:
         rows = [turn()]
     number = len(rows)

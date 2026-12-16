@@ -8,7 +8,7 @@ from tracelens.diagnosis.engines.agentdebugx import AGENTDEBUGX_COMMIT
 from tracelens.diagnosis.engines.agentdebugx.prompts import prompt_profile as agentdebugx_profile
 from tracelens.diagnosis.engines.chief import CHIEF_COMMIT
 from tracelens.diagnosis.engines.chief.prompts import prompt_profile as chief_profile
-from tracelens.diagnosis.engines.trace.evidence import GDECLAW_TOOL_EVIDENCE_VERSION
+from tracelens.trajectories.registry import adapter_for
 from tracelens.diagnosis.engines.trace.runner import ENGINE_VERSION as TRACE_VERSION
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event, log_exception
@@ -28,13 +28,9 @@ MODEL_FIELDS = ("base_url", "model", "prompt_language", "api_key", "headers", "r
 
 def cache_path(engine, trace, settings):
     _, version, profile = ENGINE_IDENTITIES[engine]
-    evidence = trace.model_dump(mode="json", exclude={"annotation": True, "gdeclaw": {"archive": {"content_base64"}}})
-    if not trace.outcome_deviation:
-        evidence.pop("outcome_deviation")
-    if engine == "trace" and trace.gdeclaw:
-        evidence["evidence_profile"] = GDECLAW_TOOL_EVIDENCE_VERSION
-    if engine == "trace" and (trace.deepagent or trace.otel):
-        evidence["evidence_profile"] = "span-tool-evidence-v3"
+    evidence = trace.cache_evidence()
+    if engine == "trace" and (adapter := adapter_for(trace)) and adapter.quality_profile:
+        evidence["evidence_profile"] = adapter.quality_profile
     model = {key: getattr(settings, key) for key in MODEL_FIELDS}
     # Connection settings contribute only to the hash. Cache files store reports.
     key = json.dumps([CACHE_VERSION, engine, version, profile(settings.prompt_language), evidence, model],

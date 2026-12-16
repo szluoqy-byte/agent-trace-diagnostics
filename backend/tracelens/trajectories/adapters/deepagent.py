@@ -6,12 +6,13 @@ from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
 from pathlib import Path
 
-from tracelens.trajectories.diagnostic_content import chat_body, http_status, text, tool_contracts
+from tracelens.trajectories.diagnostic_content import (
+    chat_body, decoded, failed_finish, http_status, model_choice, obj, payload, text, tool_contracts,
+)
 from tracelens.trajectories.agent_identity import AgentOwnership, is_subagent
 from tracelens.trajectories.models import DeepAgentProvenance, Message, Trajectory
 
 
-FAILURE_REASONS = {"content_filter", "error", "failed", "ai_security_guard_input", "ai_security_guard_output"}
 OBSERVATION_ATTRIBUTES = (
     "gen_ai.agent.step.id", "gen_ai.agent.step.round", "gen_ai.agent.step.finish_reason",
     "gen_ai.model_name", "gen_ai.tool.name", "tool.name", "tool.type", "skill.name",
@@ -35,20 +36,6 @@ def is_deepagent(data):
     return "spans" in result and ("totalSpans" in result or "currentTime" in data)
 
 
-def decoded(value):
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except ValueError:
-            pass
-    return value
-
-
-def obj(value):
-    value = decoded(value)
-    return value if isinstance(value, dict) else {}
-
-
 def content_text(value):
     if value is None:
         return ""
@@ -61,20 +48,6 @@ def chat_message(value):
     role = value["role"]
     content = chat_body(value, content_text(value.get("content")))
     return (role, content, content_text(value.get("name"))) if content else None
-
-
-def failed_finish(value):
-    return isinstance(value, str) and value.lower().replace("-", "_") in FAILURE_REASONS
-
-
-def payload(value):
-    """Keep captured execution payloads separate from HTTP credentials and headers."""
-    if isinstance(value, dict):
-        return {key: payload(item) for key, item in value.items()
-                if key.lower() not in {"headers", "authorization", "cookie", "api_key", "apikey", "access_token", "password", "secret"}}
-    if isinstance(value, list):
-        return [payload(item) for item in value]
-    return value
 
 
 def present_value(value):
@@ -188,11 +161,6 @@ def request_context(request):
         settings["available_tools"] = [name for item in tools if (name := obj(obj(item).get("function")).get("name")
                                                                   or obj(item).get("name"))]
     return settings
-
-
-def model_choice(output):
-    choices = output.get("choices")
-    return next((item for item in choices if isinstance(item, dict)), {}) if isinstance(choices, list) else {}
 
 
 def agent_parts(output):

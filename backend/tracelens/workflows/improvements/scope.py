@@ -5,7 +5,7 @@ from hashlib import sha256
 from itertools import zip_longest
 import json
 
-from tracelens.diagnosis.gdeclaw_input import analysis_messages
+from tracelens.trajectories.snapshots import analysis_messages
 from tracelens.diagnosis.review_policy import AGREEMENT_STATES, UNSETTLED_STATES
 from tracelens.diagnosis.synthesis import review_target
 

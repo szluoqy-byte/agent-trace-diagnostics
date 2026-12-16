@@ -28,6 +28,37 @@ def test_tool_call_budget_rounds_up_to_the_first_tier_above_half(total, budget):
     assert tool_call_budget(total) == budget
 
 
+@pytest.mark.parametrize("tool_step, timed, expected", [(2, False, "model_output"), (4, False, "later_tool"),
+                                                       (4, True, "model_output")])
+def test_portable_quality_uses_step_order_only_without_clock(tool_step, timed, expected, monkeypatch):
+    from tracelens.trajectories.models import AdapterSource, CapturedCall, Message, Trajectory
+    from tracelens.trajectories.registry import TrajectoryAdapter
+
+    adapter = TrajectoryAdapter(id="portable", label="Portable")
+    monkeypatch.setattr("tracelens.trajectories.registry.adapter_for", lambda trace: adapter)
+    calls = [
+        CapturedCall(span_id="root", kind="AGENT", title="root", steps=[5]),
+        CapturedCall(span_id="early", parent_id="root", kind="LLM", title="draft", steps=[1], output="draft"),
+        CapturedCall(span_id="final", parent_id="root", kind="LLM", title="answer", steps=[3], output="answer"),
+        CapturedCall(span_id="tool", parent_id="root", kind="TOOL", title="lookup", steps=[tool_step],
+                     input={"id": 1}, output={"error": "timeout"}),
+    ]
+    if timed:
+        for call, end in zip(calls, (10, 2, 8, 5)):
+            call.start_offset_us, call.end_offset_us = end - 1, end
+    trace = Trajectory(title="Case", task_id="1", input_format="portable", outcome="succeeded",
+                       messages=[Message(step=i, role="assistant", content=str(i)) for i in range(6)],
+                       adapter_source=AdapterSource(calls=calls))
+    evidence, refs, stats = build_evidence(trace)
+    assert stats["delivery"]["reason"] == expected
+    if expected == "later_tool":
+        assert evidence["final_delivery"] is None and "delivery" not in refs
+    else:
+        assert evidence["final_delivery"]["text"] == "answer"
+        assert refs["delivery"]["span_id"] == "final"
+        assert evidence["recovery_candidates"] == {"T1": ["delivery"]}
+
+
 def deepagent_pass():
     data = json.loads((TEMPLATES / "deepagent-template.json").read_text(encoding="utf-8"))
     agent, model = data["result"]["spans"]

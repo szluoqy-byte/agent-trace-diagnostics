@@ -3,6 +3,42 @@
 import json
 
 
+FAILURE_REASONS = {"content_filter", "error", "failed", "ai_security_guard_input", "ai_security_guard_output"}
+
+
+def decoded(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            pass
+    return value
+
+
+def obj(value):
+    value = decoded(value)
+    return value if isinstance(value, dict) else {}
+
+
+def failed_finish(value):
+    return isinstance(value, str) and value.lower().replace("-", "_") in FAILURE_REASONS
+
+
+def payload(value):
+    """Keep captured execution payloads separate from HTTP credentials and headers."""
+    if isinstance(value, dict):
+        return {key: payload(item) for key, item in value.items()
+                if key.lower() not in {"headers", "authorization", "cookie", "api_key", "apikey", "access_token", "password", "secret"}}
+    if isinstance(value, list):
+        return [payload(item) for item in value]
+    return value
+
+
+def model_choice(output):
+    choices = output.get("choices")
+    return next((item for item in choices if isinstance(item, dict)), {}) if isinstance(choices, list) else {}
+
+
 def http_status(attributes):
     status = attributes.get("http.response.status_code", attributes.get("http.status_code"))
     if isinstance(status, float) and status.is_integer():

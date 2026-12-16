@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from tracelens.trajectories.adapters.deepagent import decoded, payload
+from tracelens.trajectories.diagnostic_content import decoded, payload
 from tracelens.trajectories.adapters.gdeclaw import (
     blob_count, event_failed, event_message, evidence_content, object_value, tool_evidence_result,
 )
@@ -644,14 +644,3 @@ def project_failure_trace(trace):
     })
     return projected, {"version": PROJECTION_VERSION, "deferred_steps": deferred,
                        "messages": [message.model_dump(exclude={"evidence_fields"}) for message in messages]}
-
-
-def analysis_messages(data, report):
-    snapshot = (report or {}).get("input_snapshot") or {}
-    return snapshot.get("messages", data["messages"])
-
-
-def trace_for_report(record, report):
-    data = record["data"]
-    messages = analysis_messages(data, report)
-    return record if messages is data["messages"] else {**record, "data": {**data, "messages": messages}}

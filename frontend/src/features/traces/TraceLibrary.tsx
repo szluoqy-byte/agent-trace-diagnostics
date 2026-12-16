@@ -12,7 +12,7 @@ import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
-import {Badge, formatLabel, reviewStatus, useResource, useWorkspace} from '../../workspace'
+import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} from '../../workspace'
 
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
@@ -20,6 +20,7 @@ const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待�
 export default function TraceLibrary({params, selected, onSelect}: {
   params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[]) => void
 }) {
+  const {formats,formatLabel,uploadDescription,uploadAccept} = useTrajectoryFormats()
   const {go, version, refresh, notify, busy} = useWorkspace()
   const search = params.get('search') ?? ''
   const [searchInput, setSearchInput] = useState(search)
@@ -115,8 +116,8 @@ export default function TraceLibrary({params, selected, onSelect}: {
 
   return <>
     <div className="ws-heading">
-      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。':'支持导入 DeepAgent（JSON / JSONL）、OTel GenAI（JSON / JSONL）和 GDEClaw ZIP。'}</p></div>
-      <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept=".json,.jsonl,.zip,application/json,application/x-ndjson,application/zip"
+      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。':'支持导入 '+uploadDescription+'。'}</p></div>
+      <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept={uploadAccept}
         aria-label="选择要导入的轨迹文件" onChange={event => {void importFiles(Array.from(event.target.files ?? [])); event.target.value = ''}}/>
         <button className="secondary" disabled={importing} onClick={() => importInput.current?.click()}><Upload size={15}/>{importing ? '正在导入…' : '导入轨迹'}</button>
         <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>
@@ -149,7 +150,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       </select>
       <select aria-label="输入格式" value={filters.input_format} onChange={event => update({input_format: event.target.value, page: ''})}>
         <option value="">全部输入格式</option>
-        {['messages', 'otel_genai', 'deepagent', 'gdeclaw'].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
+        {['messages', ...formats.map(format=>format.id)].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
       </select>
       {hasFilters ? <button type="button" className="text-button" onClick={() => {
         setSearchInput('')

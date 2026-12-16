@@ -9,8 +9,10 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field, ValidationError
 
-from tracelens.trajectories.adapters.deepagent import content_text, decoded, model_choice, payload as safe_payload
+from tracelens.trajectories.adapters.deepagent import content_text
+from tracelens.trajectories.diagnostic_content import decoded, model_choice, payload as safe_payload
 from tracelens.trajectories.execution_view import execution_view
+from tracelens.trajectories.models import trajectory_format
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
 from tracelens.trajectories.gdeclaw_view import build_gdeclaw_view
 from tracelens.trajectories.replay import system_already_recorded
@@ -211,7 +213,7 @@ def capture_info(raw, parameters, mode, has_packet=True):
             "request_packet": has_packet}
 
 
-def captured_output(call, is_otel):
+def captured_output(call, is_otel, format_id):
     raw = call["output"]
     if raw is None:
         return None
@@ -235,7 +237,7 @@ def captured_output(call, is_otel):
             pass
     elif isinstance(value, dict):
         message = output_fields(model_choice(value).get("message", value.get("message", value)))
-    return {"body": body, "is_json": is_json, "format": "otel_genai" if is_otel else "deepagent",
+    return {"body": body, "is_json": is_json, "format": format_id,
             "message": message or {"content": value}}
 
 
@@ -324,14 +326,14 @@ def trace_request(trace, span_id):
         capture["finish_reason"] = call.get("finish_reason")
         return {"title": trace["title"], "calls": calls, "selected_span": call["span_id"],
                 "parameters": parameters or {"messages": []}, "capture": capture,
-                "original_output": captured_output(call, is_otel)}
+                "original_output": captured_output(call, is_otel, trajectory_format(data))}
     fallback = []
     for message in data["messages"]:
         if message["role"] not in {"system", "developer", "user"}:
             break
         if message["content"].strip():
             fallback.append({"role": message["role"], "content": message["content"]})
-    if not fallback and (data.get("deepagent") or data.get("gdeclaw")) and data.get("task_description", "").strip():
+    if not fallback and (data.get("deepagent") or data.get("gdeclaw") or data.get("adapter_source")) and data.get("task_description", "").strip():
         fallback.append({"role": "user", "content": data["task_description"]})
     return {"title": trace["title"], "calls": calls, "selected_span": None,
             "parameters": {"messages": fallback}, "original_output": None}
@@ -408,7 +410,7 @@ def captured_request_packet(data, span_id):
         if INPUT not in attrs:
             return None
         return safe_payload({k: decoded(v) for k, v in attrs.items() if k in OTEL_PACKET_ATTRIBUTES})
-    if data.get("deepagent") and call["kind"] == "LLM":
+    if call["kind"] == "LLM":
         request = decoded(call["input"])
         if isinstance(request, dict) and isinstance(request.get("messages"), list):
             return safe_payload({k: v for k, v in request.items()

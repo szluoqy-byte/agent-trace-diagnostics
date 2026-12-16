@@ -3,7 +3,8 @@
 from collections import defaultdict
 import json
 
-from .adapters.deepagent import call_scope, decoded, model_choice, obj, payload
+from .adapters.deepagent import call_scope
+from .diagnostic_content import decoded, model_choice, obj, payload
 
 
 def functions(message):
