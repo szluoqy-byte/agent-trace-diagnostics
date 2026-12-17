@@ -54,6 +54,29 @@ const field=(name:string)=>screen.getByLabelText(name) as HTMLInputElement
 const edit=(name:string,value:string)=>fireEvent.change(field(name),{target:{value}})
 const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}))
 
+it('formats the captured and live JSON in the result and packet views',async()=>{
+  const content='{"items":[{"id":42}]}'
+  const packet=JSON.stringify({choices:[{message:{content}}]})
+  const formatted=JSON.stringify(JSON.parse(content),null,2)
+  const formattedPacket=JSON.stringify(JSON.parse(packet),null,2)
+  vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({
+    ...source,original_output:{format:'deepagent',body:packet,is_json:true,message:{content}},
+  })
+  run.mockResolvedValue({...result('model-A',content),raw_response:packet})
+  const {container}=render(page())
+  await screen.findByDisplayValue('原始问题')
+  expect(container.querySelector('.playground-output pre')?.textContent).toBe(formatted)
+  click('原始输出报文')
+  expect(screen.getByLabelText('报文内容').textContent).toBe(formattedPacket)
+  click('关闭')
+  click('运行调试')
+  await screen.findByText('运行结果')
+  expect(container.querySelector('.playground-output pre')?.textContent).toBe(formatted)
+  click('结果操作')
+  click('本次响应报文')
+  expect(screen.getByLabelText('报文内容').textContent).toBe(formattedPacket)
+})
+
 it('keeps tool pairing and metadata across form, JSON and dry preview without running a model',async()=>{
   preview.mockResolvedValue(result('model-B'))
   render(page())

@@ -12,6 +12,20 @@ export function display(value:unknown) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
+export function formatJson(text:string):string|null {
+  try {
+    const value = JSON.parse(text, (_key, item)=>{
+      if (typeof item==='number' && Number.isInteger(item) && !Number.isSafeInteger(item)) {
+        throw new RangeError('Preserve the original number in the preview')
+      }
+      return item
+    })
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return null
+  }
+}
+
 export interface PlaygroundModel {id:string; name:string; model:string; is_default:boolean; request_parameters?:Record<string,unknown>}
 export interface TraceInput {
   title:string

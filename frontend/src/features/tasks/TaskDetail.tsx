@@ -3,7 +3,7 @@ import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
 import {openImprovement,improvementPath} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Play,RotateCcw,Sparkles} from 'lucide-react'
+import {Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
 import {TaskActions} from './TaskControls'
@@ -72,9 +72,7 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}/></div>
   {run?<div className="ws-run-row">
     <span className="muted">{String(run.config.model||'历史配置')} · {diagnosisDepthLabel((run.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug')} · {run.config.concurrency?`轨迹并发上限 ${run.config.concurrency}`:'未记录并发上限'}</span>
-    <div><button type="button" className="secondary" disabled={busy}
-      onClick={()=>openImprovement({source_task_id:id,source_run_id:run.id})}><Sparkles size={15}/>为全部轨迹生成建议</button>
-    <button className="secondary" disabled={busy||active} onClick={openStart} title={active?'请等待当前分析和建议生成结束':undefined}><RotateCcw size={14}/>重新分析</button></div>
+    <button className="secondary" disabled={busy||active} onClick={openStart} title={active?'请等待当前分析和建议生成结束':undefined}><RotateCcw size={14}/>重新分析</button>
   </div>:null}
   <div className="ws-task-overview" data-expanded={showStats} onKeyDown={event=>{if(event.key==='Escape')setShowStats(false)}}>
     <button type="button" className="text-button" aria-controls="task-stats" aria-expanded={showStats}

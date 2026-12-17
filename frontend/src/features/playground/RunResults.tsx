@@ -2,7 +2,7 @@ import {useDeferredValue, useState} from 'react'
 import {FileCode, GitCompareArrows, MessageSquarePlus, Play, RotateCcw} from 'lucide-react'
 import MoreActions from './MoreActions'
 import PlaygroundDiff from './PlaygroundDiff'
-import {display, historyLimit, responseLabels, type Packet, type PlaygroundModel, type Run, type TraceInput} from './replayRequest'
+import {display, formatJson, historyLimit, responseLabels, type Packet, type PlaygroundModel, type Run, type TraceInput} from './replayRequest'
 
 const integers=new Intl.NumberFormat('zh-CN')
 const seconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
@@ -10,10 +10,16 @@ const seconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
 function ModelOutput({message}:{message:Record<string,unknown>}) {
   const fields=Object.entries(responseLabels).filter(([key])=>message[key]!=null && message[key]!=='')
   if(!fields.length)return <p className="muted">没有可展示的正文，可查看响应报文。</p>
-  return fields.map(([key,label])=><div className="playground-output" key={key}>
-    {key!=='content'||fields.length>1?<span className="playground-output-label">{label}</span>:null}
-    {typeof message[key]==='string'?<p>{message[key]}</p>:<pre>{display(message[key])}</pre>}
-  </div>)
+  return fields.map(([key,label])=>{
+    const value=message[key]
+    const isText=typeof value==='string'
+    const isJsonText=isText && /^\s*[\[{]/.test(value)
+    const structured=isJsonText ? formatJson(value) : isText ? null : display(value)
+    return <div className="playground-output" key={key}>
+      {key!=='content'||fields.length>1?<span className="playground-output-label">{label}</span>:null}
+      {structured!=null?<pre>{structured}</pre>:<p>{String(value)}</p>}
+    </div>
+  })
 }
 
 function Metrics({run}:{run:Run}) {
