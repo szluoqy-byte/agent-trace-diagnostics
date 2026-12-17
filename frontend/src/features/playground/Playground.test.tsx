@@ -54,27 +54,41 @@ const field=(name:string)=>screen.getByLabelText(name) as HTMLInputElement
 const edit=(name:string,value:string)=>fireEvent.change(field(name),{target:{value}})
 const click=(name:string)=>fireEvent.click(screen.getByRole('button',{name}))
 
-it('formats the captured and live JSON in the result and packet views',async()=>{
-  const content='{"items":[{"id":42}]}'
+it('renders captured response blocks and live replies as readable content',async()=>{
+  const text='**订单已确认**\n\n请核对交付地址。'
+  const content=[{type:'text',text}]
   const packet=JSON.stringify({choices:[{message:{content}}]})
-  const formatted=JSON.stringify(JSON.parse(content),null,2)
-  const formattedPacket=JSON.stringify(JSON.parse(packet),null,2)
   vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({
     ...source,original_output:{format:'deepagent',body:packet,is_json:true,message:{content}},
   })
-  run.mockResolvedValue({...result('model-A',content),raw_response:packet})
+  run.mockResolvedValue(result('model-A',text))
   const {container}=render(page())
   await screen.findByDisplayValue('原始问题')
-  expect(container.querySelector('.playground-output pre')?.textContent).toBe(formatted)
+  expect(container.querySelector('.playground-output strong')?.textContent).toBe('订单已确认')
+  expect(screen.getByText('请核对交付地址。')).toBeTruthy()
+  expect(container.querySelector('.playground-output pre')).toBeNull()
   click('原始输出报文')
-  expect(screen.getByLabelText('报文内容').textContent).toBe(formattedPacket)
+  expect(screen.getByLabelText('报文内容').textContent).toBe(packet)
   click('关闭')
   click('运行调试')
   await screen.findByText('运行结果')
-  expect(container.querySelector('.playground-output pre')?.textContent).toBe(formatted)
-  click('结果操作')
-  click('本次响应报文')
-  expect(screen.getByLabelText('报文内容').textContent).toBe(formattedPacket)
+  expect(container.querySelector('.playground-output strong')?.textContent).toBe('订单已确认')
+  click('对比')
+  expect(screen.getAllByText('请核对交付地址。')).toHaveLength(2)
+  expect(container.querySelector('.playground-output pre')).toBeNull()
+})
+
+it('renders separate captured OTel candidates from their text parts',async()=>{
+  vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({
+    ...source,original_output:{...source.original_output,message:{content:[
+      {role:'assistant',parts:[{type:'text',content:'第一个回答'}]},
+      {role:'assistant',content:'第二个回答'},
+    ]}},
+  })
+  render(page())
+  expect(await screen.findByText('第一个回答')).toBeTruthy()
+  expect(screen.getByText('第二个回答')).toBeTruthy()
+  expect(screen.getByText('候选输出 2')).toBeTruthy()
 })
 
 it('keeps tool pairing and metadata across form, JSON and dry preview without running a model',async()=>{

@@ -9,6 +9,7 @@
 .playground-output+.playground-output{margin-top:14px}
 .playground-output-label{display:block;margin-bottom:6px;font-size:12px;font-weight:600;color:#52627c}
 .playground-output p,.playground-output pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.playground-output p+p{margin-top:0.75em}
 .playground-output pre{font:13px/1.65 ui-monospace,monospace}
 .playground-comparison-note{font-size:13px;color:#52627c;margin:0 0 12px;line-height:1.55}
 .playground-diff-legend{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;font-size:12px;font-weight:600}

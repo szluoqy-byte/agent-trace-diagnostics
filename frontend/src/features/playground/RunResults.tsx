@@ -1,25 +1,51 @@
 import {useDeferredValue, useState} from 'react'
 import {FileCode, GitCompareArrows, MessageSquarePlus, Play, RotateCcw} from 'lucide-react'
+import ReplyText from '../../components/ReplyText'
 import MoreActions from './MoreActions'
 import PlaygroundDiff from './PlaygroundDiff'
-import {display, formatJson, historyLimit, responseLabels, type Packet, type PlaygroundModel, type Run, type TraceInput} from './replayRequest'
+import {display, historyLimit, responseLabels, type Packet, type PlaygroundModel, type Run, type TraceInput} from './replayRequest'
 
 const integers=new Intl.NumberFormat('zh-CN')
 const seconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
 
+function record(value:unknown):Record<string,unknown> {
+  return value && typeof value==='object' && !Array.isArray(value) ? value as Record<string,unknown> : {}
+}
+
+function responseText(key:string, value:unknown):string {
+  if(typeof value==='string')return value
+  if(key==='error' || key==='refusal'){
+    const detail=record(value).message
+    return typeof detail==='string'?detail:''
+  }
+  if(key==='tool_calls' || key==='function_call'){
+    const calls=Array.isArray(value)?value:[value]
+    return calls.map(call=>{
+      const entry=record(call)
+      const name=record(entry.function).name??entry.name
+      return typeof name==='string'?name:''
+    }).filter(Boolean).join('\n')
+  }
+  if(key==='content' && Array.isArray(value)){
+    return value.map(part=>{
+      const block=record(part)
+      const text=block.text??block.content
+      return (block.type==='text'||block.type==='output_text')&&typeof text==='string'?text:''
+    }).filter(Boolean).join('\n')
+  }
+  return ''
+}
+
 function ModelOutput({message}:{message:Record<string,unknown>}) {
-  const fields=Object.entries(responseLabels).filter(([key])=>message[key]!=null && message[key]!=='')
+  const fields=Object.entries(responseLabels).map(([key,label])=>({
+    key,label,text:responseText(key,key==='content'?message.content??message.parts:message[key]),
+  }))
+    .filter(({text})=>text.trim())
   if(!fields.length)return <p className="muted">没有可展示的正文，可查看响应报文。</p>
-  return fields.map(([key,label])=>{
-    const value=message[key]
-    const isText=typeof value==='string'
-    const isJsonText=isText && /^\s*[\[{]/.test(value)
-    const structured=isJsonText ? formatJson(value) : isText ? null : display(value)
-    return <div className="playground-output" key={key}>
-      {key!=='content'||fields.length>1?<span className="playground-output-label">{label}</span>:null}
-      {structured!=null?<pre>{structured}</pre>:<p>{String(value)}</p>}
-    </div>
-  })
+  return fields.map(({key,label,text})=><div className="playground-output" key={key}>
+    {key!=='content'||fields.length>1?<span className="playground-output-label">{label}</span>:null}
+    <ReplyText text={text}/>
+  </div>)
 }
 
 function Metrics({run}:{run:Run}) {
@@ -81,6 +107,9 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
   function output(item?:Run) {
     if(!item&&!original)return null
     const finish=original?.finish_reason??source?.capture?.finish_reason
+    const content=original?.message.content
+    const candidates=!item && original?.format==='otel_genai' && Array.isArray(content)
+      && content.length>1 && content.every(candidate=>record(candidate).role==='assistant') ? content : null
     return <section className="pg-answer">
       {comparing?<header>
         <h3 title={item?.connectionName}>{item?runName(item):'原始输出'}</h3>
@@ -94,7 +123,10 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
         {original?.reconstructed?<span>由流式分片重建</span>:null}
         {original?.partial?<span>仅显示节选，可下载完整报文。</span>:null}
       </div>}
-      <ModelOutput message={item?.message??original!.message}/>
+      {candidates?candidates.map((candidate,index)=><div className="playground-output" key={index}>
+        <span className="playground-output-label">候选输出 {index+1}</span>
+        <ModelOutput message={record(candidate)}/>
+      </div>):<ModelOutput message={item?.message??original!.message}/>}
     </section>
   }
   const comparing=view!=='result'

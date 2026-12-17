@@ -253,6 +253,26 @@ def gdeclaw_call(trace, span_id):
     return calls, selected
 
 
+def output_preview(message, limit=64000):
+    """Bound a long archive response without replacing its prose with serialized JSON."""
+    content = message.get("content")
+    rendered = content if isinstance(content, str) and len(message) == 1 else json.dumps(message, ensure_ascii=False)
+    if len(rendered) <= limit:
+        return message, False
+    if isinstance(content, list):
+        content = "\n".join(part["text"] for part in content
+                            if isinstance(part, dict) and part.get("type") == "text"
+                            and isinstance(part.get("text"), str))
+    preview = {}
+    for field, text in (("content", content), ("refusal", message.get("refusal")), ("error", message.get("error"))):
+        if isinstance(text, dict) and field == "error":
+            text = text.get("message")
+        if isinstance(text, str) and text and limit > 0:
+            preview[field] = text[:limit]
+            limit -= len(preview[field])
+    return preview, True
+
+
 def prepare_gdeclaw(trace, span_id):
     calls, selected = gdeclaw_call(trace, span_id)
     if selected is None:
@@ -267,10 +287,7 @@ def prepare_gdeclaw(trace, span_id):
     output = output_fields(chat_message(message)) or ({"content": response} if response is not None else {})
     if terminal.get("error"):
         output["error"] = terminal["error"]
-    rendered = output.get("content")
-    if not isinstance(rendered, str) or len(output) > 1:
-        rendered = json.dumps(output, ensure_ascii=False)
-    preview = {"content": rendered[:64000]} if len(rendered) > 64000 else output
+    preview, partial = output_preview(output)
     model = request.get("model")
     return {
         "title": trace["title"],
@@ -279,7 +296,7 @@ def prepare_gdeclaw(trace, span_id):
         "capture": {**capture_info(request, parameters, mode, bool(original)),
                     "original_model": model if isinstance(model, str) else None},
         "original_output": {"body": "", "is_json": True, "format": "gdeclaw", "message": preview,
-                            "partial": len(rendered) > 64000, "reconstructed": from_stream is not None,
+                            "partial": partial, "reconstructed": from_stream is not None,
                             "finish_reason": choice.get("finish_reason") or (
                                 message.get("finished_reason") if isinstance(message, dict) else None)}
         if terminal else None,

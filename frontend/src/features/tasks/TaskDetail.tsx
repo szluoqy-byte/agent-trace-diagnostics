@@ -1,7 +1,7 @@
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
-import {openImprovement,improvementPath} from '../improvements/improvements'
+import {improvementPath} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
@@ -193,8 +193,6 @@ function TraceTable({task,run,params}:{task:AnalysisTask;run:AnalysisRun|undefin
     <strong aria-live="polite">已选 {selected.length} 条</strong>
     {selected.length?<div className="ws-actions">
       <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>
-      <button className="secondary small" disabled={selectionBusy} onClick={()=>openImprovement({
-        source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>为所选生成建议</button>
       <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>setReviewTargets(selected)}>批量复核</button>
       <a className="secondary small" href={exportSelected} download>导出所选</a>
     </div>:null}

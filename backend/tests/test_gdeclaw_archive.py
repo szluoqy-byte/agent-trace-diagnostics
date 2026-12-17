@@ -785,6 +785,27 @@ def test_playground_replays_the_selected_invocation_and_downloads_full_packets(t
     assert original.json()["messages"][0]["content"] == body
 
 
+def test_playground_large_output_preview_renders_text_blocks(tmp_path):
+    text = "订单已确认。\n" * 10000
+    response = {"role": "assistant", "content": [{"type": "output_text", "text": text}]}
+    records = [
+        {"type": "session.header", "seq": 0, "root_session_id": "large-playground"},
+        event("model.call.started", 1, {"messages": [{"role": "user", "content": "Confirm"}]}, call="long"),
+        event("model.call.completed", 2, {"response": response}, call="long"),
+    ]
+    raw = packed([("events.jsonl", b"\n".join(map(encode, records)))])
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    trace_id, = client.post("/api/import", files={"files": ("large.zip", raw)}).json()["trace_ids"]
+    endpoint = f"/api/playground/traces/{trace_id}"
+    replay = client.get(endpoint).json()
+    original = replay["original_output"]
+    assert original["partial"] and original["message"] == {"content": text[:64000]}
+    full = client.get(endpoint + "/packet", params={
+        "span_id": replay["selected_span"], "direction": "output", "download": True,
+    })
+    assert full.json()["response"] == response
+
+
 @pytest.mark.parametrize("file_type", ["jsonl", "zip"])
 def test_playground_uses_the_captured_messages_before_and_after_compaction(tmp_path, monkeypatch, file_type):
     developer = {"role": "developer", "content": "固定开发者指令"}
