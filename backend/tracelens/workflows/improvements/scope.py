@@ -1,4 +1,4 @@
-"""Freeze bounded, independently verifiable cases for each task Agent."""
+"""Freeze a bounded evidence record for every eligible trajectory of each Agent."""
 
 from collections import Counter, defaultdict
 from hashlib import sha256
@@ -10,8 +10,7 @@ from tracelens.diagnosis.review_policy import AGREEMENT_STATES, UNSETTLED_STATES
 from tracelens.diagnosis.synthesis import review_target
 
 
-SAMPLES_PER_AGENT = 12
-PROMPT_VERSION = 'agent-improvements-v4'
+PROMPT_VERSION = 'agent-improvements-v5'
 HUMAN = {'confirmed', 'modified'}
 
 
@@ -78,27 +77,28 @@ def collect_case(data, report, review):
     }
 
 
-def sample_cases(cases):
-    # Cover distinct evidence before duplicates. A category may be empty for all engines.
+def sample_cases(cases, *, limit):
+    # Within an issue, prefer distinct conclusions and avoid sending redundant quotes.
     distinct = defaultdict(list)
     variants = defaultdict(list)
-    repeats = defaultdict(list)
     seen = defaultdict(set)
     for case in sorted(cases, key=lambda item: item['source'] not in HUMAN):
         # Different request IDs or parameters may change the quote on every trace.
         # First cover distinct conclusions, then quote variants, then exact repeats.
         identity = (case['category'], case['summary'], case['outcome_deviation'])
         quotes = seen[identity]
-        buckets = distinct if not quotes else repeats if case['quote'] in quotes else variants
+        if case['quote'] in quotes:
+            continue
+        buckets = distinct if not quotes else variants
         buckets[case['category']].append(case)
         quotes.add(case['quote'])
     samples = []
-    for buckets in (distinct, variants, repeats):
+    for buckets in (distinct, variants):
         for batch in zip_longest(*buckets.values()):
             for case in batch:
                 if case is not None:
-                    samples.append({**case, 'id': f'E{len(samples) + 1}'})
-                    if len(samples) == SAMPLES_PER_AGENT:
+                    samples.append(case)
+                    if len(samples) == limit:
                         return samples
     return samples
 
@@ -159,6 +159,7 @@ def snapshot_for_rows(rows, goal, *, inventory=False):
         'total': total, 'failed': failed, **({'records': records} if inventory else {}),
         'included': sum(map(len, groups.values())), 'exclusions': dict(exclusions),
         'agents': [{'key': key, 'agent': cases[0]['agent'], 'count': len(cases),
-                    'human': sum(case['source'] in HUMAN for case in cases), 'samples': sample_cases(cases)}
+                    'human': sum(case['source'] in HUMAN for case in cases),
+                    'samples': [dict(case, id=f'E{i}') for i, case in enumerate(cases, 1)]}
                    for key, cases in sorted(groups.items(), key=lambda group: (-len(group[1]), group[0]))],
     }

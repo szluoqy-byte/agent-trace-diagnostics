@@ -196,10 +196,15 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
     allow_refund = False
 
     def answer(system, user):
-        assert system.startswith('为当前 Agent')
         prompt = json.loads(user)
+        if 'cases' in prompt:
+            assert '失败机制' in system
+            return {'groups': [{'label': '缺少审批', 'priority': 'high', 'member_ids': ['E1', 'E2']}],
+                    'unassigned_ids': []}
+        assert system.startswith('为当前 Agent')
         evidence_id = 'E99' if prompt['agent'] == 'refund-assistant' and not allow_refund else 'E1'
-        return {'suggestions': [{'priority': 'high', 'problem': '审批缺失', 'change': '增加审批检查',
+        target = {'group_id': 'G1'} if 'groups' in prompt else {}
+        return {'suggestions': [{**target, 'priority': 'high', 'problem': '审批缺失', 'change': '增加审批检查',
                                  'verification': '重放缺少审批的请求', 'evidence_ids': [evidence_id]}]}
 
     state['extra_request_reply'] = answer
@@ -214,18 +219,19 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
         refund = next(group for group in report['snapshot']['agents'] if group['agent']['name'] == 'refund-assistant')
         unreviewed = next(sample for sample in refund['samples'] if sample['trace_id'] == trace_ids[2])
         assert unreviewed['review_id'] is None and unreviewed['step'] == 1
-        assert '引用了未提供的证据' in report['results'][refund['key']]['error']
-        assert len(requests) == 3
+        assert '问题组或其证据不匹配' in report['results'][refund['key']]['error']
+        assert report['results'][refund['key']]['failed_group_ids'] == ['G1']
+        assert len(requests) == 4
         refund_requests = [call['request']['messages'] for call in requests
                            if json.loads(call['request']['messages'][1]['content'])['agent'] == 'refund-assistant']
-        sent = json.loads(refund_requests[0][1]['content'])['evidence']
+        sent = json.loads(refund_requests[1][1]['content'])['groups'][0]['evidence']
         assert {item['source'] for item in sent} == {'ai_agreed', 'ai_unsettled'}
         assert all('trace_id' not in item and 'job_id' not in item for item in sent)
-        assert len(refund_requests) == 2 and '上次包含无效引用' in refund_requests[-1][0]['content']
+        assert len(refund_requests) == 3 and '引用仅限该组' in refund_requests[-1][0]['content']
         allow_refund = True
         assert client.post(route).status_code == 200
         regenerated = wait_for_report(client, route, 'completed')
-        assert len(requests) == 4
+        assert len(requests) == 6
         assert all(call['request']['model'] == 'fixture-model' and call['headers']['x-tenant'] == 'fixture' for call in requests)
         assert all(call['request']['temperature'] == 0.5 and call['request']['reasoning_effort'] == 'low' for call in requests)
         assert all(result['suggestions'][0]['trace_count'] == 1 for result in regenerated['results'].values())
@@ -245,7 +251,7 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
 
 
 @pytest.mark.parametrize('supports_json_mode', [True, False])
-def test_task_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp_path, provider, supports_json_mode):
+def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp_path, provider, supports_json_mode):
     endpoint, requests, state = provider
     app = create_app(Settings(data_dir=tmp_path, base_url=endpoint, api_key='fixture-key',
                               model='fixture-model', max_tokens=6000, max_retries=0))
@@ -287,8 +293,10 @@ def test_task_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp
 
     state['override_response'] = truncate_first_completion
     route = f'/api/tasks/{task_id}/runs/{run_id}/improvements'
+    snapshot = store.task_improvement_snapshot(run_id, '')
+    snapshot['version'] = 'agent-improvements-v4'
+    store.enqueue_task_improvement(task_id, run_id, 'fixture-model', snapshot)
     with TestClient(app) as client:
-        assert client.post(route).status_code == 200
         report = wait_for_report(client, route, 'completed')
 
     assert report['snapshot']['included'] == 10
@@ -316,14 +324,13 @@ def test_sample_distribution_preserves_late_evidence_and_human_conclusions():
     cases.extend([dict(case, trace_id=40, outcome_deviation='missing output'),
                   dict(case, trace_id=41, category='policy'),
                   dict(case, trace_id=42, source='modified')])
-    selected = sample_cases(cases)
-    assert len(selected) == 12
+    selected = sample_cases(cases, limit=3)
+    assert len(selected) == 3
     assert [r['trace_id'] for r in selected[:3]] == [42, 41, 40]
-    assert [r['id'] for r in selected] == [f'E{i}' for i in range(1, 13)]
-    assert len({r['trace_id'] for r in selected}) == 12
+    assert len(sample_cases(cases[:40], limit=3)) == 1
     varied = [dict(case, quote=f'error in request {i}') for i in range(24)]
     varied.append(dict(case, summary='another failure'))
-    assert sample_cases(varied)[1]['summary'] == 'another failure'
+    assert sample_cases(varied, limit=3)[1]['summary'] == 'another failure'
 
 
 def test_partial_agent_keeps_only_grounded_items_and_can_retry(tmp_path, provider):

@@ -124,3 +124,84 @@ it('requires an explicit new selection for legacy reports and a replacement for 
   expect(vi.mocked(api).mock.calls.some(([path])=>path.endsWith('/preview'))).toBe(false)
   expect(post).not.toHaveBeenCalled()
 })
+
+const v5='agent-improvements-v5'
+const cases=Array.from({length:6},(_,i)=>({...sample,id:'E'+(i+1),trace_id:'a'+i,title:'审批失败 '+i,agent_name:'审批'}))
+const refund={...cases[0],trace_id:'b0',title:'退款失败',agent_name:'退款'}
+const groupedReport={...report,
+  snapshot:{version:v5,total:7,included:7,records:[...cases,refund],agents:[
+    {key:'a',agent:{name:'审批'},count:6,samples:cases},
+    {key:'b',agent:{name:'退款'},count:1,samples:[refund]},
+  ]},
+  results:{
+    a:{status:'partial',error:'部分分组失败，请重试。',unassigned_ids:['E5'],failed_ids:['E6'],insufficient_group_ids:['G2'],groups:[
+      {id:'G1',priority:'high',label:'未执行审批检查',member_ids:['E1','E2','E3'],representative_ids:['E1','E2']},
+      {id:'G2',priority:'medium',label:'未提交审批请求',member_ids:['E4'],representative_ids:['E4']},
+    ],suggestions:[{...suggestion,group_id:'G1'}]},
+    b:{status:'completed',suggestions:[{...suggestion,problem:'退款缺少金额'}]},
+  },
+}
+function showGrouped(params=''){
+  vi.mocked(api).mockResolvedValue(groupedReport)
+  render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go:vi.fn(),
+    action:async work=>work(),openSettings:vi.fn()}}>
+    <ImprovementDetail id="r" params={new URLSearchParams(params)}/>
+  </WorkspaceContext>)
+}
+
+it('previews every eligible case without promising one call per Agent or pre-sampling',async()=>{
+  vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'
+    ? {items:[{id:'a',name:'A',model:'unit',is_default:true}]}:{...preview,version:v5})
+  render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go:vi.fn(),
+    action:async work=>work(),openSettings:vi.fn()}}>
+    <ImprovementCreate selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>
+  </WorkspaceContext>)
+  expect(await screen.findByText(/全部纳入的轨迹都参与分析/)).toBeTruthy()
+  expect(screen.getByText(/模型按批次分析/)).toBeTruthy()
+  expect(screen.queryByText(/抽样|预计调用模型/)).toBeNull()
+})
+
+it('separates affected cases from cited examples, failed cases and groups with no verified suggestion',async()=>{
+  showGrouped()
+  expect(await screen.findByText(/2 个问题 · 代表证据 3 条 · 建议引用 1 条/)).toBeTruthy()
+  expect(screen.getByText('代表证据不足以支持具体改动，未生成建议。')).toBeTruthy()
+  expect(screen.getByText('部分分组失败，请重试。')).toBeTruthy()
+  expect(screen.getByText('查看证据 · 引用 1 条轨迹')).toBeTruthy()
+  const prefix='#/tasks/improvements/r?tab=traces&agent=a&problem='
+  expect(screen.getByRole('link',{name:/关联 3 条（50%）/}).getAttribute('href')).toBe(prefix+'G1')
+  expect(screen.getByRole('link',{name:/关联 1 条（16.7%）/}).getAttribute('href')).toBe(prefix+'G2')
+  expect(screen.getByRole('link',{name:'证据不足未归组 1 条'}).getAttribute('href')).toBe(prefix+'unassigned')
+  expect(screen.getByRole('link',{name:'分组失败 1 条'}).getAttribute('href')).toBe(prefix+'failed')
+  expect(screen.queryByText(/抽样/)).toBeNull()
+})
+
+it('links uncited members by local Agent evidence IDs and preserves group selection on return',async()=>{
+  showGrouped('tab=traces&agent=a&problem=G1')
+  const href=(await screen.findByRole('link',{name:'审批失败 2'})).getAttribute('href')
+  expect(href).toContain('/traces/a2?tab=traces')
+  expect(href).toContain('agent=a&problem=G1')
+  expect(screen.queryByText('退款失败')).toBeNull()
+  expect(screen.getByText('代表证据（2）')).toBeTruthy()
+  expect(screen.getByText('已引用（1）')).toBeTruthy()
+  const filter=screen.getByLabelText('按分析范围筛选')
+  fireEvent.change(filter,{target:{value:'sampled'}})
+  expect(screen.getAllByRole('link',{name:/审批失败/})).toHaveLength(2)
+  fireEvent.change(filter,{target:{value:'cited'}})
+  expect(screen.getAllByRole('link',{name:/审批失败/})).toHaveLength(1)
+  const problem=screen.getByLabelText('按主要问题筛选')
+  fireEvent.change(problem,{target:{value:'a/unassigned'}})
+  expect(screen.getByRole('link',{name:'审批失败 4'})).toBeTruthy()
+  fireEvent.change(problem,{target:{value:'a/failed'}})
+  expect(screen.getByRole('link',{name:'审批失败 5'})).toBeTruthy()
+  fireEvent.change(problem,{target:{value:''}})
+  expect(screen.getByRole('link',{name:'退款失败'})).toBeTruthy()
+  expect(screen.getByText('已引用（2）')).toBeTruthy()
+  expect(screen.getByText('代表证据（4）')).toBeTruthy()
+})
+
+it('keeps a direct single-case suggestion readable without inventing groups', async()=>{
+  showGrouped('agent=b')
+  expect(await screen.findByText('退款缺少金额')).toBeTruthy()
+  expect(screen.getByText(/代表证据 1 条 · 建议引用 1 条/)).toBeTruthy()
+  expect(screen.queryByText(/抽样|未归组|分组失败/)).toBeNull()
+})

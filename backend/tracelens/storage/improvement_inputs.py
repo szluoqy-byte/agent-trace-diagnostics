@@ -91,8 +91,8 @@ def build_scope(db, task_id, run_id, trace_ids, goal=''):
 
 
 def preview(scope):
-    return {**{k: scope[k] for k in ('total', 'failed', 'included', 'exclusions', 'revision')},
+    return {**{k: scope[k] for k in ('version', 'total', 'failed', 'included', 'exclusions', 'revision')},
             'records': [{k: v for k, v in record.items() if k not in ('summary', 'outcome_deviation')}
                         for record in scope['records']],
             'agents': [{'key': group['key'], 'name': group['agent']['name'], 'count': group['count'],
-                        'human': group['human'], 'sampled': len(group['samples'])} for group in scope['agents']]}
+                        'human': group['human']} for group in scope['agents']]}

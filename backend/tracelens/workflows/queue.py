@@ -11,6 +11,7 @@ from tracelens.observability import CURRENT, log_event, log_exception, log_scope
 from tracelens.trajectories.models import Trajectory
 from tracelens.storage.business_results import with_analysis_business
 from tracelens.workflows.improvements.task import generate_agent_suggestions
+from tracelens.workflows.improvements.scope import PROMPT_VERSION
 
 class JobQueue:
     def __init__(self, store, settings):
@@ -162,7 +163,10 @@ class JobQueue:
                 if prior.get('status') == 'completed':
                     continue
                 try:
-                    result = await generate_agent_suggestions(agent, job['snapshot']['goal'], execution)
+                    result = await generate_agent_suggestions(
+                        agent, job['snapshot']['goal'], execution, prior=prior,
+                        grouped=job['snapshot'].get('version') == PROMPT_VERSION,
+                    )
                 except ModelError as exc:
                     result = {'status': 'failed', 'error': str(exc), 'usage': exc.usage}
                     log_exception("improvement.group_failed", exc, level="WARNING")

@@ -21,15 +21,19 @@ export type Sample = ScopeRecord & {
   id:string; step:number; quote:string; summary:string; quote_kind?:string; task_description?:string; outcome_deviation?:string
 }
 export type AgentGroup = {key:string; agent:{name:string; agent_id?:string}; count:number; human?:number; samples:Sample[]}
-type Suggestion = {priority:'high'|'medium'|'low'; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
+type Priority = 'high'|'medium'|'low'
+export type ProblemGroup = {id:string; label:string; priority:Priority; member_ids:string[]; representative_ids:string[]}
+type Suggestion = {group_id?:string; priority:Priority; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
 type GroupResult = {
   status:'completed'|'partial'|'failed'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean
+  groups?:ProblemGroup[]; unassigned_ids?:string[]; failed_ids?:string[]
+  failed_group_ids?:string[]; insufficient_group_ids?:string[]
   usage?:{requests:number; prompt_tokens:number; completion_tokens:number}
 }
 type Counts = {total:number; failed:number; included:number; exclusions:Record<string,number>}
 export type Preview = Counts & {
-  revision:string; records:ScopeRecord[]
-  agents:{key:string; name:string; count:number; human:number; sampled:number}[]
+  version?:string; revision:string; records:ScopeRecord[]
+  agents:{key:string; name:string; count:number; human:number; sampled?:number}[]
 }
 export type Improvement = {
   id:string; name:string; status:ImprovementStatus; model:string; created_at:string; error?:string
@@ -42,6 +46,14 @@ export type Improvement = {
 
 export const improvementPath = (id:string, params?:URLSearchParams) =>
   '/tasks/improvements/'+encodeURIComponent(id)+(params?.size?'?'+params:'')
+export const fullScope = (version?:string) => version === 'agent-improvements-v5'
+export const problemPath = (id:string, agent:string, problem:string) =>
+  '#'+improvementPath(id,new URLSearchParams({tab:'traces',agent,problem}))
+export function evidenceSets(result?:GroupResult) {
+  const cited=new Set(result?.suggestions?.flatMap(item=>item.evidence_ids))
+  const representatives=result?.groups?new Set(result.groups.flatMap(issue=>issue.representative_ids)):cited
+  return {cited, representatives}
+}
 export function openImprovement(scope:ScopeRequest) {
   const back = location.hash.slice(1)
   const query = new URLSearchParams({from:scope.source_run_id?'task':'library'})

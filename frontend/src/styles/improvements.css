@@ -29,13 +29,24 @@
 .imp-detail { margin-top:12px; }
 .imp-detail .improvement-results { min-height:0; }
 .imp-detail .improvement-agent { font-size:inherit; overflow-wrap:anywhere; }
+.imp-detail .improvement-agent header p { font-size:.96em; }
+.imp-detail .improvement-agent header a,.imp-associated { white-space:nowrap; }
+.imp-detail .improvement-item-heading { align-items:baseline; }
 .imp-detail .improvement-item-heading h4 { font-size:1.08em; }
+.imp-detail :is(.improvement-priority,.improvement-source) { font-size:.88em; }
+.imp-associated { display:inline-flex; align-items:center; gap:3px; font-size:.94em; font-variant-numeric:tabular-nums; }
+.imp-associated:hover { text-decoration:underline; }
+.improvement-agent .imp-no-suggestion { margin:6px 0 0; }
 .imp-detail .ws-config dd { white-space:pre-wrap; overflow-wrap:anywhere; }
 .improvement-inventory .ws-filters input { flex:1; min-width:150px; }
+.improvement-inventory .imp-problem-filter { max-width:44%; text-overflow:ellipsis; }
 .improvement-inventory .ws-table-scroll { min-height:0; }
 .improvement-inventory .ws-table-scroll table { table-layout:fixed; width:100%; min-width:550px; }
 .improvement-inventory .ws-table-scroll th:first-child { width:33%; }
 .improvement-inventory .ws-table-scroll th:last-child { width:29%; }
+.improvement-inventory .imp-with-issues th:first-child { width:25%; }
+.improvement-inventory .imp-with-issues th:nth-child(3) { width:23%; }
+.improvement-inventory .imp-with-issues th:last-child { width:23%; }
 .improvement-inventory .ws-table-scroll :is(td,th),.imp-agent-table .ws-table-scroll :is(td,th) {
   font-size:.95em; white-space:normal; overflow-wrap:anywhere; padding-inline:12px; line-height:1.5;
 }

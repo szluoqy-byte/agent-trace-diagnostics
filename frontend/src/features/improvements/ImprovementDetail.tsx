@@ -10,7 +10,7 @@ import {Badge,useResource,useWorkspace} from '../../workspace'
 import TraceDiagnosisDetail, {TraceDiagnosisHeading} from '../traces/TraceDiagnosisDetail'
 import AgentReport from './AgentReport'
 import ScopeTable from './ScopeTable'
-import {active, exclusions, improvementPath, statusLabels, type Improvement} from './improvements'
+import {active, exclusions, fullScope, improvementPath, statusLabels, type Improvement} from './improvements'
 
 const poll = (report:Improvement)=>active(report.status)?1800:0
 const tabs=[{id:'results',label:'改进建议'},{id:'traces',label:'轨迹列表'},{id:'config',label:'数据与配置'}]
@@ -30,6 +30,7 @@ function Config({report}:{report:Improvement}) {
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
       {snapshot.total>snapshot.included?<><dt>未纳入</dt><dd>{Object.entries(snapshot.exclusions).map(([k,v])=>(exclusions[k]??k)+' '+v+' 条').join(' · ')||'未保留明细'}</dd></>:null}
       <dt>证据范围</dt><dd>采用任务创建时的诊断与复核，后续更改不影响本次建议。</dd>
+      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent 纳入的轨迹数为分母，仅反映本次选择范围。系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。</dd></>:null}
     </dl>
     <h3>模型与用量</h3><dl>
       <dt>分析模型</dt><dd>{report.model}</dd>
@@ -84,6 +85,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
   const change=(key:string,value:string)=>{
     const q=new URLSearchParams(params)
     q.delete('suggestion')
+    q.delete('problem')
     q.set(key,value)
     go(improvementPath(id,q),true)
   }
@@ -111,7 +113,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
     <Tabs id="improvements" label="改进建议任务内容" className="ws-tabs" items={visibleTabs} active={tab} onChange={value=>change('tab',value)}/>
     <div className="ws-fit-route imp-detail" role="tabpanel" id={'improvements-panel-'+tab} aria-labelledby={'improvements-tab-'+tab}>
       {tab==='traces'?<>
-        {!scope.records?<p className="muted">历史报告仅保留了抽样轨迹，以下为当时的样本。</p>:null}
+        {!scope.records?<p className="muted">{fullScope(scope.version)?'仅显示本次纳入分析的轨迹。':'历史报告仅保留了抽样轨迹，以下为当时的样本。'}</p>:null}
         <ScopeTable rows={records} report={report} params={params}/>
       </>:tab==='config'?<Config report={report}/>:groups.length?
         <AgentReport report={report} selected={params.get('agent')} expanded={params.get('suggestion')} onSelect={value=>change('agent',value)}/>

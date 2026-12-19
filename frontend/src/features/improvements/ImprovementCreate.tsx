@@ -3,7 +3,7 @@ import {RefreshCw, Plus} from 'lucide-react'
 import {api,post} from '../../api'
 import {useResource, useWorkspace} from '../../workspace'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
-import {exclusions, improvementPath, type Preview, type Improvement, type ScopeRequest} from './improvements'
+import {exclusions, fullScope, improvementPath, type Preview, type Improvement, type ScopeRequest} from './improvements'
 import {copyName,PromptLanguage,TaskCreateHeader,TaskSubmit} from '../tasks/TaskControls'
 import ImprovementPicker from './ImprovementPicker'
 import ScopeTable from './ScopeTable'
@@ -11,7 +11,7 @@ import ScopeTable from './ScopeTable'
 function Range({preview}:{preview:Preview}) {
   const [view,setView]=useState<'agents'|'all'|'excluded'>(preview.included?'agents':'excluded')
   const human=preview.agents.reduce((sum,a)=>sum+a.human,0)
-  const samples=preview.agents.reduce((sum,a)=>sum+a.sampled,0)
+  const allCases=fullScope(preview.version)
   const previous=preview.records.filter(r=>!r.reason && r.using_previous).length
   const earlier=preview.records.filter(r=>!r.reason && r.earlier_review).length
   const tasks=new Set(preview.records.filter(r=>!r.reason && r.task_id).map(r=>r.task_id))
@@ -20,7 +20,8 @@ function Range({preview}:{preview:Preview}) {
       <div><span>已选轨迹</span><strong>{preview.total}</strong></div>
       <div><span>可纳入</span><strong>{preview.included}</strong></div>
       <div><span>Agent</span><strong>{preview.agents.length}</strong></div>
-      <div><span>预计抽样</span><strong>{samples}</strong></div>
+      {allCases?<div><span>人工结论</span><strong>{human}</strong></div>:
+        <div><span>预计抽样</span><strong>{preview.agents.reduce((sum,a)=>sum+(a.sampled??0),0)}</strong></div>}
     </div>
     <div className="ws-segments imp-switch" role="group" aria-label="查看分析范围">
       <button type="button" className={view==='agents'?'active':''} aria-pressed={view==='agents'} onClick={()=>setView('agents')}>按 Agent</button>
@@ -30,11 +31,12 @@ function Range({preview}:{preview:Preview}) {
     {!preview.included?<p role="status" className="improvement-warning">暂无可用证据。请选择业务失败、已完成诊断且有可核对证据和 Agent 的轨迹。</p>:null}
     {view==='agents'?<>
       <div className="ws-table-frame ws-surface imp-agent-table">
-        <div className="ws-table-scroll"><table><thead><tr><th>Agent</th><th>纳入</th><th>人工结论</th><th>AI 结论</th><th>抽样</th></tr></thead>
-          <tbody>{preview.agents.map(g=><tr key={g.key}><td>{g.name}</td><td>{g.count}</td><td>{g.human}</td><td>{g.count-g.human}</td><td>{g.sampled}</td></tr>)}</tbody>
+        <div className="ws-table-scroll"><table><thead><tr><th>Agent</th><th>纳入</th><th>人工结论</th><th>AI 结论</th>{!allCases&&<th>抽样</th>}</tr></thead>
+          <tbody>{preview.agents.map(g=><tr key={g.key}><td>{g.name}</td><td>{g.count}</td><td>{g.human}</td><td>{g.count-g.human}</td>{!allCases&&<td>{g.sampled}</td>}</tr>)}</tbody>
         </table></div>
       </div>
-      {preview.included?<p className="muted">{tasks.size?'来源诊断任务 '+tasks.size+' 个 · ':''}人工结论 {human} 条 · AI 结论 {preview.included-human} 条。每个 Agent 最多抽样 12 条，优先覆盖不同问题。</p>:null}
+      {preview.included?<p className="muted">{tasks.size?'来源诊断任务 '+tasks.size+' 个 · ':''}人工结论 {human} 条 · AI 结论 {preview.included-human} 条。
+        {allCases?'全部纳入的轨迹都参与分析。同一 Agent 的多条轨迹按主要问题归组，最多为优先级靠前的 10 组生成建议。':'每个 Agent 最多抽样 12 条，优先覆盖不同问题。'}</p>:null}
       {previous||earlier?<p className="improvement-warning">{previous?`${previous} 条采用上次完成的诊断。`:''}{earlier?`${earlier} 条更早的诊断有人工结论，本次采用当前诊断。`:''}可在轨迹明细核对。</p>:null}
       {preview.total>preview.included?<div className="imp-exclusions">
         {Object.entries(preview.exclusions).map(([k,count])=><button type="button" key={k} onClick={()=>setView('excluded')}>{exclusions[k]??k} · {count}</button>)}
@@ -131,7 +133,8 @@ function CreateForm({original,selection,onCreated}:Props & {original:Improvement
         <dl><dt>轨迹数量</dt><dd>{preview?.total??0} 条</dd><dt>可纳入</dt><dd>{preview?.included??0} 条</dd>
           <dt>Agent</dt><dd>{preview?.agents.length??0} 个</dd><dt>分析模型</dt><dd>{models.missing?'原模型不可用，请重新选择':models.selected?.model??'未选择'}</dd>
           <dt>提示词语言</dt><dd>{language==='zh'?'中文':'English'}</dd></dl>
-        {preview?.included?<p className="muted">预计调用模型 {preview.agents.length} 次，重试可能增加调用。</p>:<p className="muted">请选择至少一条可纳入的轨迹。</p>}
+        {preview?.included?<p className="muted">{fullScope(preview.version)?'模型按批次分析，调用次数取决于轨迹数量、问题分组和重试情况。':
+          `预计调用模型 ${preview.agents.length} 次，重试可能增加调用。`}</p>:<p className="muted">请选择至少一条可纳入的轨迹。</p>}
         {error?<p className="error-inline" role="alert">{error}</p>:null}
         <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label="创建并生成建议"/>
         <p className="ws-help">保存时固定诊断证据。启动后按组向模型发送任务说明、验收偏差、诊断摘要、原文节选和优化目标。</p>
