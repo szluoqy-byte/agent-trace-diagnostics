@@ -179,6 +179,9 @@
   .trace-record-toolbar { padding: 9px 12px; }
   .trace-record-detail { padding: 12px; }
 }
+@media (max-width: 800px) {
+  .trace-detail-pane:has(> .execution-panel) { overflow-y: auto; }
+}
 @media (min-width: 1600px) {
   .trace-record-filters button,.trace-record-list-meta,.trace-record-detail pre,.trace-overview-body small { font-size: 14px; }
 }
@@ -251,10 +254,6 @@
 .request-message-toggle:hover,.request-context-toggle:hover { color:var(--accent); }
 .request-message .text-button { display:inline-flex; gap:4px; align-items:center; }
 .trace-record-detail .request-message pre { margin:0 0 6px; max-height:32vh; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
-
-.mainline-input {padding:10px 12px;background:#f5f8ff;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
-.mainline-input summary {color:#38527e;cursor:pointer;line-height:1.6}
-.mainline-input pre {white-space:pre-wrap;max-height:25vh;overflow:auto;font:inherit}
 
 /* Keep navigation and common actions visible without consuming the reading area. */
 @media (min-width: 1024px) {

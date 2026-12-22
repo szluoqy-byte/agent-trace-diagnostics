@@ -121,6 +121,23 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(api).not.toHaveBeenCalled()
 })
 
+it.each(['ams_noc_cowork','ams_troubleshooting'])('keeps the %s task in its recorded message without a second mainline preview',async format=>{
+  const data={...trace.data,deepagent:undefined,input_format:format,adapter_source:{version:'v1',has_calls:true}}
+  const user={...source.calls[0],span_id:'question',kind:'USER',title:'用户输入',input:data.task_description,output:null,finish_reason:null}
+  const reply={...source.calls[0],parent_id:user.span_id,input:null,has_request:false}
+  vi.mocked(api).mockResolvedValue({calls:[user,reply],message_sources:[
+    {step:0,span_id:user.span_id,primary:true},{step:1,span_id:reply.span_id,primary:true},
+  ]})
+  render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
+  const list=within(await screen.findByRole('tabpanel',{name:'调用列表'}))
+  expect(list.getByRole('button',{name:'执行主线'}).getAttribute('aria-pressed')).toBe('true')
+  expect(list.getByRole('button',{name:/#2 Model call/})).toBeTruthy()
+  expect(list.queryByText(data.task_description,{exact:false})).toBeNull()
+  fireEvent.click(list.getByRole('button',{name:'消息'}))
+  expect(list.getByRole('button',{name:/#1 用户输入/})).toBeTruthy()
+  expect(list.getByLabelText('输入').textContent).toBe(data.task_description)
+})
+
 it.each(['extension','ams_noc_cowork','ams_troubleshooting'])('respects %s request availability when a model call contains an input without messages',async format=>{
   vi.mocked(api).mockResolvedValue({...source,calls:[{...source.calls[0],has_request:false}]})
   const data={...trace.data,deepagent:undefined,input_format:format,adapter_source:{version:'v1',has_calls:true}}
@@ -286,6 +303,7 @@ it('keeps the task start, follow-up and linked final reply separate on one Agent
       event_path:'events.jsonl',file_count:1,blob_count:0,referenced_files:0,resolved_refs:0,unresolved_refs:0,template_refs:0,indexed:true}}}
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
   expect(await screen.findByText('First request')).toBeTruthy()
+  expect(screen.getByRole('button',{name:/#1 任务输入 · root/})).toBeTruthy()
   expect(screen.queryByText('Last reply')).toBeNull()
   expect(screen.getByText('用户输入')).toBeTruthy()
   fireEvent.click(screen.getByText('执行结果 · root'))

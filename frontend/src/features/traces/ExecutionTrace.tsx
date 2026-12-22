@@ -334,9 +334,6 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
     {active==='calls' ? <div className="trace-record-split" role="tabpanel" id={`${tabsId}-panel-calls`} aria-labelledby={`${tabsId}-tab-calls`}>
       <div className="trace-record-list">{filters}
         <div className="trace-record-rows" ref={callViewport}>
-          {showMainline && !term && !page && !indexed && trace.data.task_description.trim() ?
-            <details className="mainline-input"><summary>任务输入 · {trace.data.task_description.slice(0,72)}</summary>
-              <pre>{trace.data.task_description}</pre></details> : null}
           {current.map(call=><button type="button" key={call.rowId} className="trace-record-row" data-call-id={call.rowId}
             aria-pressed={focus?.rowId===call.rowId} onClick={()=>setFocusedSpan(call.rowId)}>
             <span className="step-number">#{call.number}</span><span className="trace-record-row-text">
