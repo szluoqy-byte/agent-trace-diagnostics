@@ -1,0 +1,73 @@
+[
+  {
+    "display_name": {"zh_CN": "网络巡检", "en_US": "Network inspection"},
+    "status": "succeeded",
+    "outputs": {
+      "output": [
+        {
+          "info": {
+            "id": "msg_inspect_question",
+            "session_id": "ses_inspect",
+            "role": "user",
+            "time": {"created": 1767225600000}
+          },
+          "parts": [
+            {
+              "id": "prt_inspect_question",
+              "session_id": "ses_inspect",
+              "message_id": "msg_inspect_question",
+              "type": "text",
+              "text": "查看演练网关 A 的在线状态。"
+            }
+          ]
+        },
+        {
+          "info": {
+            "id": "msg_inspect_query",
+            "session_id": "ses_inspect",
+            "parent_id": "msg_inspect_question",
+            "role": "assistant",
+            "time": {"created": 1767225600100, "completed": 1767225600900},
+            "finish": "tool-calls"
+          },
+          "parts": [
+            {
+              "id": "prt_inspect_query",
+              "session_id": "ses_inspect",
+              "message_id": "msg_inspect_query",
+              "type": "tool",
+              "call_id": "call_gateway_status",
+              "tool": "gateway_status",
+              "state": {
+                "status": "completed",
+                "input": {"gateway": "example-A"},
+                "output": "在线，最近一次心跳在 5 秒前。",
+                "time": {"start": 1767225600300, "end": 1767225600800}
+              }
+            }
+          ]
+        },
+        {
+          "info": {
+            "id": "msg_inspect_answer",
+            "session_id": "ses_inspect",
+            "parent_id": "msg_inspect_question",
+            "role": "assistant",
+            "time": {"created": 1767225601000, "completed": 1767225601500},
+            "finish": "stop"
+          },
+          "parts": [
+            {
+              "id": "prt_inspect_answer",
+              "session_id": "ses_inspect",
+              "message_id": "msg_inspect_answer",
+              "type": "text",
+              "text": "演练网关 A 在线，5 秒前刚收到心跳。"
+            }
+          ]
+        }
+      ],
+      "reasoning_answers": []
+    }
+  }
+]

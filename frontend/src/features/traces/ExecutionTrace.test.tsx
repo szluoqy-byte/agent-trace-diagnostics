@@ -121,13 +121,16 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(api).not.toHaveBeenCalled()
 })
 
-it('respects adapter request availability when a model call contains an input without messages',async()=>{
+it.each(['extension','ams_noc_cowork','ams_troubleshooting'])('respects %s request availability when a model call contains an input without messages',async format=>{
   vi.mocked(api).mockResolvedValue({...source,calls:[{...source.calls[0],has_request:false}]})
-  const data={...trace.data,deepagent:undefined,input_format:'extension',adapter_source:{version:'v1',has_calls:true}}
+  const data={...trace.data,deepagent:undefined,input_format:format,adapter_source:{version:'v1',has_calls:true}}
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={0} selection={null}/>)
   const record = await screen.findByRole('article',{name:'调用详情'})
   expect(within(record).getByLabelText('输入').textContent).toContain('Read status')
+  expect(within(record).getByLabelText('原始记录 llm')).toBeTruthy()
+  expect(within(record).getByText('调用 ID')).toBeTruthy()
   expect(within(record).queryByRole('link',{name:/Playground/})).toBeNull()
+  expect(screen.queryByRole('link',{name:/下载原始/})).toBeNull()
 })
 
 it('opens step details without a call request or raw download for a message-only adapter',()=>{

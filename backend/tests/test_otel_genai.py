@@ -276,7 +276,9 @@ def test_mixed_frontend_upload_is_atomic_idempotent_and_persists_sources(tmp_pat
              ("files", ("deepagent.json", json.dumps(deepagent_template), "application/json"))]
     raw_messages = "\n".join(json.dumps({"role": role, "content": role}) for role in ("user", "assistant"))
     rejected = client.post("/api/import", files=[*files, ("files", ("messages.jsonl", raw_messages))])
-    assert rejected.status_code == 422 and "仅支持 DeepAgent" in rejected.json()["detail"]
+    assert rejected.status_code == 422
+    detail = rejected.json()["detail"]
+    assert detail.startswith("工作台仅支持") and "DeepAgent" in detail and "OTel GenAI" in detail
     assert client.get("/api/traces").json() == []
     response = client.post("/api/import", files=files, data={"outcome": "failed"})
     assert response.status_code == 200, response.text

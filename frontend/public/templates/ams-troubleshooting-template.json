@@ -1,0 +1,101 @@
+[
+  {
+    "id": "diagnosis_process_backup",
+    "name": "diagnosis_process_backup",
+    "display_name": {"zh_CN": "备份排障", "en_US": "Backup diagnosis"},
+    "type": "node",
+    "status": "inited",
+    "process_data": {"node_type": "deepagent"},
+    "input_type": "run",
+    "parent_id": "diagnosis_process",
+    "session_id": "example-session-backup",
+    "flow_id": "example-flow-backup",
+    "start_time": 1767225660000,
+    "end_time": 0,
+    "inputs": {"message": "演练环境里，为什么备份任务 B 没有完成？"},
+    "outputs": {}
+  },
+  {
+    "id": "diagnosis_process_backup",
+    "name": "diagnosis_process_backup",
+    "display_name": {"zh_CN": "备份排障", "en_US": "Backup diagnosis"},
+    "type": "node",
+    "status": "succeeded",
+    "process_data": {"node_type": "deepagent"},
+    "input_type": "run",
+    "parent_id": "diagnosis_process",
+    "session_id": "example-session-backup",
+    "flow_id": "example-flow-backup",
+    "start_time": 1767225660000,
+    "end_time": 1767225662000,
+    "inputs": {"message": "演练环境里，为什么备份任务 B 没有完成？"},
+    "outputs": {
+      "session_id": "ses_backup",
+      "output": [
+        {
+          "info": {
+            "id": "msg_backup_question",
+            "session_id": "ses_backup",
+            "role": "user",
+            "time": {"created": 1767225660100}
+          },
+          "parts": [
+            {
+              "id": "prt_backup_question",
+              "session_id": "ses_backup",
+              "message_id": "msg_backup_question",
+              "type": "text",
+              "text": "演练环境里，为什么备份任务 B 没有完成？"
+            }
+          ]
+        },
+        {
+          "info": {
+            "id": "msg_backup_query",
+            "session_id": "ses_backup",
+            "parent_id": "msg_backup_question",
+            "role": "assistant",
+            "time": {"created": 1767225660200, "completed": 1767225660900},
+            "finish": "tool-calls"
+          },
+          "parts": [
+            {
+              "id": "prt_backup_query",
+              "session_id": "ses_backup",
+              "message_id": "msg_backup_query",
+              "type": "tool",
+              "call_id": "call_backup_log",
+              "tool": "read_backup_log",
+              "state": {
+                "status": "completed",
+                "input": {"task": "example-B"},
+                "output": "目标卷可用空间 2 GB，备份需要 5 GB，已停止写入。",
+                "time": {"start": 1767225660400, "end": 1767225660800}
+              }
+            }
+          ]
+        },
+        {
+          "info": {
+            "id": "msg_backup_answer",
+            "session_id": "ses_backup",
+            "parent_id": "msg_backup_question",
+            "role": "assistant",
+            "time": {"created": 1767225661000, "completed": 1767225661900},
+            "finish": "stop"
+          },
+          "parts": [
+            {
+              "id": "prt_backup_answer",
+              "session_id": "ses_backup",
+              "message_id": "msg_backup_answer",
+              "type": "text",
+              "text": "备份任务 B 因目标卷可用空间不足而中止。请至少腾出 3 GB 后重试。"
+            }
+          ]
+        }
+      ],
+      "reasoning_answers": []
+    }
+  }
+]

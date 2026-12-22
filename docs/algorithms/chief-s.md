@@ -35,7 +35,7 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 span 类型和已采集的父步骤。检查每步正文、角色及父步骤引用，分段和归因逻辑保持不变。 [回归验证](../../backend/tests/test_deepagent.py)
 
-**改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在子任务划分前核对 history 的 content、顺序与所属角色，工具结果不可提前出现在请求步骤。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
+**改造 · [各来源的诊断正文](shared.md#各来源的诊断正文)。** 在子任务划分前核对 history 的 content、顺序与所属角色，工具结果不可提前出现在请求步骤。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 
 ## 运行、结果与验证
 

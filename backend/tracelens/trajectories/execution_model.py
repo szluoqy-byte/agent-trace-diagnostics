@@ -150,7 +150,7 @@ def captured_span(call, refs, origin_us, *, attributes=None, name=None, resource
                 _packet=call)
 
 
-def _portable_view(data):
+def portable_view(data):
     source = data.get("adapter_source") or {}
     calls, mappings, depths, seen = [], [], {}, set()
     for item in source.get("calls", []):
@@ -175,7 +175,7 @@ def execution_trace(trace: Trajectory | dict, *, hydrate=False) -> ExecutionTrac
     adapter = registered_adapters().get(trajectory_format(data))
     if adapter and adapter.normalize:
         return adapter.normalize(data, hydrate)
-    view = adapter.execution(data) if adapter and adapter.execution else _portable_view(data)
+    view = adapter.execution(data) if adapter and adapter.execution else portable_view(data)
     spans = (captured_span(call, (SourceRef(call["span_id"]),), view.get("time_origin_unix_us"))
              for call in view["calls"])
     return execution(data, data.get("task_id", ""), view, spans)

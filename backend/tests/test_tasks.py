@@ -453,7 +453,8 @@ def test_preview_mixed_formats_exclusion_unknown_dedup_and_atomic_create(tmp_pat
     assert response.status_code==200,response.text
     preview=response.json()
     assert {r['input_format'] for r in preview['rows']}=={'deepagent','otel_genai'}
-    assert '仅支持 DeepAgent' in preview['files'][2]['errors'][0]
+    unsupported = preview['files'][2]['errors'][0]
+    assert unsupported.startswith('工作台仅支持') and 'DeepAgent' in unsupported
     before=len(app.state.store.traces())
     body={'name':'mixed','preview_id':preview['id'],'unknown_outcome':'failed'}
     assert client.post('/api/tasks',json=body).status_code==422

@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    Source["DeepAgent / OTel GenAI / GDEClaw ZIP / 扩展格式"]
+    Source["DeepAgent / OTel GenAI / GDEClaw ZIP / AMS / 扩展格式"]
     Model["OpenAI 兼容模型服务"]
 
     subgraph Tianluo["天罗智能轨迹诊断"]
@@ -41,7 +41,10 @@ flowchart TB
     DA["DeepAgent JSON / JSONL"] --> A["DeepAgent 适配器"]
     OT["OTel GenAI JSON / JSONL"] --> B["OTel GenAI 适配器"]
     GD["GDEClaw ZIP"] --> C["GDEClaw 适配器"]
-    A & B & C --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
+    NC["AMS_NOCCowork"] --> N["会话消息适配器"]
+    TS["AMS_TroubleshootingAgent"] --> W["工作流节点适配器"]
+    N & W --> AMS["AMS 消息与工具证据映射"]
+    A & B & C & AMS --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
     Store --> Facts["统一执行模型 ExecutionTrace<br/>Span · Event · Link · 来源引用"]
     Facts --> Read["调用时序、对话、原文与 Playground"]
     Store --> Gate{"任务快照中的业务结果"}
@@ -67,8 +70,11 @@ flowchart TB
 
 ## 从导入到结论
 
-1. **接入与归库。** 轨迹库是默认入口，用户可直接导入 DeepAgent JSON / JSONL、OTel GenAI JSON / JSONL 和 GDEClaw ZIP。适配层保留原始 span 或会话事件，并按采集完整性生成诊断消息或仅供查看的调用索引。GDEClaw 按会话序号还原事件，每条记录都映射到诊断步骤，调用视图再按生命周期聚合这些事件。GDEClaw 索引记录调用、事件和可回查的正文位置。完整 ZIP 按内容标识原样保存，同一归档中的会话共享副本。无法还原的位置在读取时标记，原始引用和未关联文件可在 ZIP 中核验。采集时间存在时用于显示调用时序。步骤与原文的映射让用户可以从诊断结论回到执行记录。同一轨迹归库去重，可被多个任务引用。缺少业务结果的轨迹可先入库，在分析前补齐业务结果。
+1. **接入与归库。** 轨迹库是默认入口，用户可直接导入 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL 和 GDEClaw ZIP。适配层保留原始 span、消息或会话事件，并按采集完整性生成诊断消息或仅供查看的调用索引。GDEClaw 按会话序号还原事件，每条记录都映射到诊断步骤，调用视图再按生命周期聚合这些事件。GDEClaw 索引记录调用、事件和可回查的正文位置。完整 ZIP 按内容标识原样保存，同一归档中的会话共享副本。无法还原的位置在读取时标记，原始引用和未关联文件可在 ZIP 中核验。采集时间存在时用于显示调用时序。步骤与原文的映射让用户可以从诊断结论回到执行记录。同一轨迹归库去重，可被多个任务引用。缺少业务结果的轨迹可先入库，在分析前补齐业务结果。
    DeepAgent 以解压后的独立导出文件为边界。原始 span 支撑原文核查与 Playground 回放，诊断输入按完成顺序保留步骤，页面按父子关系和调用开始时间组织。工具结果只在来源可核对时关联，工作台与 TRACE-S 共用关联规则，避免将策略检查和网关转发计作执行。详见[公共证据处理](algorithms/shared.md#deepagent-证据处理)。
+
+   AMS 两种导出格式使用独立接入适配器，按底层会话归库。工作流节点适配器先关联初始化、中断和恢复记录，补齐只出现在节点输入中的用户轮次。两条路径共用消息、工具及原文位置映射。外层节点状态仅描述执行进度，业务验收由用户补充。详见 [AMS 接入边界](trajectory-adapters.md#ams-会话导入)。
+
    [诊断正文](diagnostic-content-review.md)统一步骤、角色与证据映射。DeepAgent 记录一次调用的输入和输出，GDEClaw 关联分时到达的事件，OTel 只追加可确认的新消息。这一边界保留了每次决策实际可见的信息。成功轨迹另行从调用视图提取结构化证据。
    工作台根据调用索引和消息来源映射生成「执行主线」。同一次 Agent 调用的开始与结束可以在列表中分开展示，共用调用编号，分别定位到原始步骤。时序图只计算一次调用。主线筛选只影响阅读视图，不改变诊断输入、证据编号或 Playground 请求。
 

@@ -37,7 +37,7 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源适配器按 span 类型区分模型返回、Agent 步骤、工具结果与其他观测。通用消息中的 `tool` 角色也承载网关和检查记录，不能据此推断发生了工具执行。验证事件类型、原始父步骤和正文映射。 [回归验证](../../backend/tests/test_deepagent.py)
 
-**改造 · [三类轨迹的诊断正文](shared.md#三类轨迹的诊断正文)。** 在 Detect 前核对每个事件的 input 或 output 与统一正文逐步一致，保留原事件类型及父事件关系。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
+**改造 · [各来源的诊断正文](shared.md#各来源的诊断正文)。** 在 Detect 前核对每个事件的 input 或 output 与统一正文逐步一致，保留原事件类型及父事件关系。 无额外模型调用。[样本验证](../diagnostic-content-review.md)
 
 ## 运行、结果与验证
 

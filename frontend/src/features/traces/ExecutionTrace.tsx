@@ -64,11 +64,12 @@ function CapturedField({label, value}: {label: string; value: unknown}) {
   </section>
 }
 
-function CallRecord({call, stepLabel, traceId, parentTitle, steps, sources, critical, gdeclaw, hasArchive, indexed, onStep, onCall}: {
+function CallRecord({call, stepLabel, traceId, parentTitle, steps, sources, critical, sourceType, hasArchive, indexed, onStep, onCall}: {
   traceId: string; stepLabel: string
   call: MainlineRow<Call & {number: number}>; parentTitle?: string; steps: number[]; sources:Map<number,StepSource>; critical: boolean;
-  gdeclaw: boolean; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void; onCall:(spanId:string)=>void
+  sourceType: 'gdeclaw'|'adapter'|'span'; hasArchive:boolean; indexed:boolean; onStep: (step: number) => void; onCall:(spanId:string)=>void
 }) {
+  const gdeclaw = sourceType==='gdeclaw'
   const opening = call.phase==='start'
   const closing = call.phase==='end'
   const outputOnly = call.phase==='output'
@@ -81,8 +82,9 @@ function CallRecord({call, stepLabel, traceId, parentTitle, steps, sources, crit
     {!closing && <CapturedField label="输入" value={call.input}/>}
     {!opening && <CapturedField label="输出" value={call.output}/>}
   </div>
-  const rawLabel = gdeclaw ? '原始事件' : '原始 span'
-  const callIdLabel = gdeclaw ? '调用 ID' : 'Span ID'
+  const rawLabel = gdeclaw ? '原始事件' : sourceType==='adapter' ? '原始记录' : '原始 span'
+  const callIdLabel = sourceType==='span' ? 'Span ID' : '调用 ID'
+  const statusLabel = gdeclaw ? '事件状态' : sourceType==='adapter' ? '调用状态' : 'Span 状态码'
 
   return <article className="trace-record-detail execution-call-body" aria-label="调用详情">
     <div className="trace-record-detail-title">
@@ -96,7 +98,7 @@ function CallRecord({call, stepLabel, traceId, parentTitle, steps, sources, crit
         {call.facts?.missing_parent ? <span>父调用未采集</span> : call.parent_id && call.facts && parentTitle ? <button type="button" className="text-button"
           onClick={()=>onCall(call.parent_id!)}>父调用 {parentTitle}</button>
           : call.parent_id ? <span>父调用 {parentTitle || call.parent_id}</span> : null}
-        {!opening && call.status_code != null && call.status_code !== '' ? <span>{gdeclaw ? '事件状态' : 'Span 状态码'} <code>{call.status_code}</code></span> : null}
+        {!opening && call.status_code != null && call.status_code !== '' ? <span>{statusLabel} <code>{call.status_code}</code></span> : null}
         {call.finish_reason ? <span>结束原因 <code>{call.finish_reason}</code></span> : null}
       </div>
       {indexed && ['LLM','TOOL','AGENT','APPROVAL','message.observed'].includes(String(call.kind))
@@ -351,7 +353,8 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
       {focus ? <CallRecord key={focus.rowId} stepLabel={stepsTab.label} call={focus} traceId={trace.id}
         parentTitle={focus.parent_id ? byId.get(focus.parent_id)?.title : undefined}
         steps={focusSteps} sources={sources} critical={isCritical(focus)}
-        gdeclaw={!!gdeclaw} hasArchive={!!gdeclaw?.archive} indexed={indexed} onStep={openStep} onCall={openCall}/>
+        sourceType={gdeclaw?'gdeclaw':trace.data.adapter_source?'adapter':'span'}
+        hasArchive={!!gdeclaw?.archive} indexed={indexed} onStep={openStep} onCall={openCall}/>
         : <div className="trace-record-detail"><p className="muted">选择一次调用查看详情。</p></div>}
     </div> : null}
     {active==='timeline' && totalUs!=null ? <div className="trace-timeline-panel" role="tabpanel"

@@ -49,6 +49,19 @@ ADAPTER = TrajectoryAdapter(
 | 原生调用或事件结构 | `normalize(data, hydrate)` 构建 [ExecutionTrace](trajectory-dsl.md)，提供调用、事件、步骤与原始记录映射。未实现时复用通用调用结构 | 原文、工作台与引擎证据。默认读取索引，归档正文按用途读取 |
 | 特殊阅读语义 | `conversation` 可覆盖对话视图。已有 `execution` 回调在未提供 `normalize` 时保留兼容 | 工作台展示。标准 `LLM` 调用若记录了 `input.messages`，可将该次请求带入 Playground |
 
+## AMS 会话导入
+
+轨迹库和新建任务都接受 JSON 对象、对象数组和逐行对象的 JSONL。内容决定格式，文件名不参与判断。
+
+| 导出 | 识别与归库 | 模板 |
+| --- | --- | --- |
+| [AMS_NOCCowork](../backend/tracelens/trajectories/adapters/ams_noc_cowork_adapter.py) | 直接读取 `outputs.output[]` 中带 `info` 和 `parts` 的消息，按底层 `session_id` 归组。Agent 显示为 NOCCowork。 | [JSON](../frontend/public/templates/ams-noc-cowork-template.json) |
+| [AMS_TroubleshootingAgent](../backend/tracelens/trajectories/adapters/ams_troubleshooting_adapter.py) | 识别 `type=node` 和 `process_data.node_type=deepagent`。底层会话相同的多轮运行共用一条轨迹。仅带外层标识的节点通过外层会话和 `flow_id` 关联，关联不唯一时拒绝导入。Agent 显示为 TroubleshootingAgent。 | [JSON](../frontend/public/templates/ams-troubleshooting-template.json) |
+
+同一会话的快照按消息 ID 去重，保留原始记录。用户输入优先读取消息正文。工作流缺少用户消息时，用助手的 `parent_id` 匹配缺口，从同一流程的 `inputs.message` 补回。系统中的历史、重复节点和问答工具恢复不产生额外轮次。不同 ID 的相同提问仍为独立轮次。
+
+工具请求引用 `call_id`，关联 `state.input`、`state.output` 或 `state.error`。工具报告完成但退出码非零时标为执行异常。返回正文缺失时保留调用，模型不会收到虚构的结果。原始消息和工具字段可在调用详情核对。导出没有完整的逐次模型请求，Playground 只提供从初始系统上下文和用户输入发起的新调试。外层 `status` 与业务结果分开，用户可在轨迹库设置业务结果。
+
 ## 边界与验证
 
 - 可采集与可串行归因分别判断。仅有非线性调用索引时设置 `linear_error` 并保留来源，避免把索引当作执行消息。成功评估应为无法可靠排序的来源提供保守的取证逻辑。
