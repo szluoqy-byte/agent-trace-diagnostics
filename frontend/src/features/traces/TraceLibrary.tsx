@@ -5,9 +5,11 @@ import {playgroundLink} from '../playground/replayRequest'
 import {api, dateLabel} from '../../api'
 import {sourceLabel} from '../../branding'
 import DeleteRecord, {DeleteRecords, traceDeletionBlock} from '../../components/DeleteRecord'
+import {Dialog} from '../../components/Dialog'
 import LibraryTimeFilter from './LibraryTimeFilter'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
+import TraceFilePicker from './TraceFilePicker'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
@@ -17,17 +19,40 @@ import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} fr
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
 
+function TraceImportDialog({onClose}: {onClose:()=>void}) {
+  const {action, busy, notify} = useWorkspace()
+  const [error, setError] = useState('')
+
+  async function importFiles(files: File[]) {
+    setError('')
+    const form = new FormData()
+    files.forEach(file => form.append('files', file))
+    const result = await action(() => api<{trace_ids: string[]; outcome_conflicts?: string[]}>(
+      '/import', {method: 'POST', body: form}), undefined, setError)
+    if (!result) return
+    const conflicts = result.outcome_conflicts?.length
+    notify(conflicts ? `有 ${conflicts} 条重复轨迹的业务结果或验收说明不一致，已保留库中记录`
+      : `已导入 ${result.trace_ids.length} 条轨迹`)
+    onClose()
+  }
+
+  return <Dialog title="导入轨迹" className="trace-import-dialog" busy={busy} onClose={onClose}>
+    <div className="modal-body">
+      <TraceFilePicker target="library" pending={busy} onFiles={importFiles}/>
+      {error ? <p className="error-inline" role="alert">{error}</p> : null}
+    </div>
+  </Dialog>
+}
+
 export default function TraceLibrary({params, selected, onSelect}: {
   params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[]) => void
 }) {
-  const {formats,formatLabel,uploadDescription,uploadAccept} = useTrajectoryFormats()
-  const {go, version, refresh, notify, busy} = useWorkspace()
+  const {formats,formatLabel} = useTrajectoryFormats()
+  const {go, version, refresh, busy} = useWorkspace()
   const search = params.get('search') ?? ''
   const [searchInput, setSearchInput] = useState(search)
-  const [importing, setImporting] = useState(false)
-  const [importError, setImportError] = useState('')
+  const [importOpen, setImportOpen] = useState(false)
   const [outcomeEdit,setOutcomeEdit] = useState<{targets:OutcomeTarget[]; batch?:boolean}|null>(null)
-  const importInput = useRef<HTMLInputElement>(null)
   useEffect(() => setSearchInput(search), [search])
 
   const requestedPage = Number(params.get('page'))
@@ -98,34 +123,15 @@ export default function TraceLibrary({params, selected, onSelect}: {
     }))
   }
 
-  async function importFiles(files: File[]) {
-    if (!files.length || importing) return
-    setImporting(true)
-    setImportError('')
-    try {
-      const form = new FormData()
-      files.forEach(file => form.append('files', file))
-      const result = await api<{trace_ids: string[]; outcome_conflicts?: string[]}>('/import', {method: 'POST', body: form})
-      const conflicts = result.outcome_conflicts?.length
-      notify(conflicts ? `有 ${conflicts} 条重复轨迹的业务结果或验收说明不一致，已保留库中记录`
-        : `已导入 ${result.trace_ids.length} 条轨迹`)
-      refresh()
-    } catch (error) {
-      setImportError((error as Error).message)
-    } finally {
-      setImporting(false)
-    }
-  }
-
   return <>
     <div className="ws-heading">
-      <div><h1>轨迹库</h1><p>{params.get('intent')==='improvement'?'选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。':'支持导入 '+uploadDescription+'。'}</p></div>
-      <div className="ws-actions"><input ref={importInput} hidden type="file" multiple accept={uploadAccept}
-        aria-label="选择要导入的轨迹文件" onChange={event => {void importFiles(Array.from(event.target.files ?? [])); event.target.value = ''}}/>
-        <button className="secondary" disabled={importing} onClick={() => importInput.current?.click()}><Upload size={15}/>{importing ? '正在导入…' : '导入轨迹'}</button>
+      <div><h1>轨迹库</h1>{params.get('intent')==='improvement' ?
+        <p>选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。</p> : null}</div>
+      <div className="ws-actions">
+        <button className="secondary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
         <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>
     </div>
-    {importError ? <p className="error-inline" role="alert">{importError}</p> : null}
+    {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)}/> : null}
     <div className="ws-segments library-status-filters" aria-label="按分析状态筛选" role="group">
       {statusFilters.map(([value,label]) => {
         const active = filters.diagnosis === value || value === 'active' && isAnalyzing(filters.diagnosis)

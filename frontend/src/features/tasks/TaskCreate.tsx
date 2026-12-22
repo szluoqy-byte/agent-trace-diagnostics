@@ -3,7 +3,8 @@ import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnos
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel} from '../../types'
 import {useEffect,useRef,useState} from 'react'
-import {Upload,FileCheck} from 'lucide-react'
+import {FileCheck} from 'lucide-react'
+import TraceFilePicker from '../traces/TraceFilePicker'
 import {uiText} from '../../branding'
 import {api,post} from '../../api'
 import {isAnalyzing} from '../traces/libraryState'
@@ -12,18 +13,8 @@ import type {LibrarySelection} from '../traces/libraryState'
 import {useTrajectoryFormats,useResource,useWorkspace} from '../../workspace'
 import type {AnalysisTask,ImportPreview} from '../../workspace'
 
-const uploadTemplates = [
-  {format:'deepagent', file:'deepagent-template.json', suffix:' JSON'},
-  {format:'otel_genai', file:'otel-genai-template.json'},
-  {format:'otel_genai', file:'otel-genai-batch-template.json', suffix:' 批量'},
-  {format:'gdeclaw', file:'gdeclaw-template.zip', suffix:' ZIP'},
-  {format:'ams_noc_cowork', file:'ams-noc-cowork-template.json', suffix:' JSON'},
-  {format:'ams_troubleshooting', file:'ams-troubleshooting-template.json', suffix:' JSON'},
-]
-
 export default function TaskCreate({source,library}:{source:string|null;library?:{items:LibrarySelection[];back:string;onCreated:()=>void}}){
-  const {formats,formatLabel,uploadDescription,uploadAccept} = useTrajectoryFormats()
-  const templates = uploadTemplates.filter(template=>formats.some(({id})=>id===template.format))
+  const {formatLabel,uploadDescription} = useTrajectoryFormats()
   const {busy,action,go}=useWorkspace(),{data:original,error:sourceError}=useResource<AnalysisTask>(source?`/tasks/${source}`:null)
   const today=new Date().toLocaleDateString('sv-SE')
   const [name,setName]=useState(`轨迹分析 · ${today}`),[promptLanguage,setPromptLanguage]=useState<'en'|'zh'>('zh')
@@ -35,7 +26,7 @@ export default function TaskCreate({source,library}:{source:string|null;library?
   const [fallback,setFallback]=useState(''),[parsing,setParsing]=useState(false),[error,setError]=useState('')
   const [deviation,setDeviation]=useState('')
   const [submitError,setSubmitError]=useState('')
-  const input=useRef<HTMLInputElement>(null),loadedSource=useRef(''),generation=useRef(0)
+  const loadedSource=useRef(''),generation=useRef(0)
   useEffect(()=>{
     if(!original||loadedSource.current===original.id)return
     loadedSource.current=original.id
@@ -114,12 +105,10 @@ export default function TaskCreate({source,library}:{source:string|null;library?
         </details>:<p className="muted">请先在轨迹库选择本次分析的轨迹。</p>}
         {libraryUnknown ? <p className="ws-warning">请先补齐所选轨迹的业务结果。</p> : null}
         {libraryRunning ? <p className="ws-warning">所选轨迹中有记录正在分析，请返回轨迹库调整选择。</p> : null}
-      </>:source?<><div className="ws-info"><FileCheck size={18}/><span>来源任务：{original?.name??'正在读取…'}<br/>沿用来源任务的轨迹范围。诊断、建议和复核记录按任务独立保存。</span></div>{sourceError?<p role="alert" className="error-inline">{sourceError}</p>:null}<p className="muted">共 {total} 条轨迹 · {original?.formats.map(formatLabel).join('、')}</p><a href="#/tasks/new">上传新文件</a></>:<><p className="muted">支持 {uploadDescription}。可混合上传。</p><a className="library-source-link" href="#/library">从轨迹库选择</a><div className="ws-upload" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!parsing&&!busy&&e.dataTransfer.files.length)void parse([...files,...Array.from(e.dataTransfer.files)],excluded)}}><Upload size={26}/><strong>{parsing?'正在校验轨迹文件…':'将轨迹文件拖到此处'}</strong><span>单个文件最多 10 MB，每次上传最多 20 MB，每个任务最多 500 条轨迹</span>
-        {templates.length ? <div className="ws-template-links" aria-label="下载轨迹模板">
-          <span>没有轨迹文件？下载模板</span>
-          {templates.map(({format,file,suffix})=><a key={file} href={'/templates/'+file} download>{formatLabel(format)}{suffix}</a>)}
-        </div> : null}
-        <input ref={input} hidden aria-label="选择轨迹文件" type="file" multiple accept={uploadAccept} onChange={e=>{const next=Array.from(e.target.files??[]);if(next.length)void parse([...files,...next],excluded);e.target.value=''}}/><div className="ws-actions"><button className="primary" disabled={parsing||busy} onClick={()=>input.current?.click()}>{files.length?'添加文件':'选择文件'}</button></div></div><p className="ws-help">上传和校验在本地完成。缺少业务结果的轨迹需要在保存前补齐。</p>
+      </>:source?<><div className="ws-info"><FileCheck size={18}/><span>来源任务：{original?.name??'正在读取…'}<br/>沿用来源任务的轨迹范围。诊断、建议和复核记录按任务独立保存。</span></div>{sourceError?<p role="alert" className="error-inline">{sourceError}</p>:null}<p className="muted">共 {total} 条轨迹 · {original?.formats.map(formatLabel).join('、')}</p><a href="#/tasks/new">上传新文件</a></>:<><p className="muted">支持 {uploadDescription}。可混合上传。</p><a className="library-source-link" href="#/library">从轨迹库选择</a>
+        <TraceFilePicker target="task" pending={parsing} disabled={busy} hasFiles={!!files.length}
+          onFiles={next => void parse([...files, ...next], excluded)}/>
+        <p className="ws-help">上传和校验在本地完成。缺少业务结果的轨迹需要在保存前补齐。</p>
   {error?<p role="alert" className="error-inline">{error}</p>:null}
   {preview?<><div className="ws-preview-summary" role="status"><span><b>{total}</b> 条有效轨迹</span><span>{includedRows.length-rows.length} 条重复，自动跳过</span><span className={unknown?'ws-error':''}>{unknown} 条结果未知</span><span className={invalid?'ws-error':''}>{invalid} 个文件有错误</span></div><div className="ws-table-scroll"><table className="ws-file-table"><thead><tr><th>文件及格式</th><th>识别条数</th><th>校验结果</th><th>操作</th></tr></thead><tbody>{preview.files.map(f=><tr key={f.id} className={excluded.includes(f.id)?'ws-excluded':''}><td>{f.name}<small>{f.formats.map(formatLabel).join('、')}</small></td><td>{f.count} 条</td><td>{excluded.includes(f.id)?'已排除':f.errors.length?<div className="ws-error">{uiText(f.errors[0])}</div>:<BadgeOk/>}</td><td><button className="text-button" aria-label={`${excluded.includes(f.id)?'重新加入':'排除文件'} ${f.name}`} disabled={parsing||busy} onClick={()=>setExcluded(old=>old.includes(f.id)?old.filter(x=>x!==f.id):[...old,f.id])}>{excluded.includes(f.id)?'重新加入':'排除文件'}</button>{files.length?<button type="button" className="text-button ws-remove-file" aria-label={`移除 ${f.name}`} disabled={parsing||busy} onClick={()=>removeFile(f.id)}>移除</button>:null}</td></tr>)}</tbody></table></div>{hasUnknown?<><label className="ws-outcome-label">补充缺失的业务结果<select value={fallback} onChange={e=>setFallback(e.target.value)}><option value="">请选择业务结果</option><option value="failed">将未知项标记为业务失败</option><option value="succeeded">将未知项标记为业务成功</option></select></label><p className="ws-help">此设置仅应用于缺少业务结果的轨迹。</p>
     {fallback==='failed'?<OutcomeDeviationField value={deviation} onChange={setDeviation} disabled={busy||parsing} shared={includedRows.filter(row=>row.outcome==='unknown').length>1}/>:null}
