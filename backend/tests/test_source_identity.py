@@ -196,3 +196,24 @@ def test_missing_deepagent_source_can_be_restored_after_a_verdict_edit(tmp_path,
     # Once the capture is restored, the old alias must not consume a different raw import.
     deepagent_template["result"]["spans"][0]["end_time"] += 1
     assert store.add_trace(parse(deepagent_template))["id"] != legacy["id"]
+
+
+@pytest.mark.parametrize(("template", "format_id"), [
+    ("deepagent-template.json", "deepagent"),
+    ("gdeclaw-template.zip", "gdeclaw"),
+    ("otel-genai-template.json", "otel_genai"),
+])
+def test_legacy_format_is_consistent_in_library_and_task_queries(tmp_path, template, format_id):
+    store = Store(tmp_path)
+    trace, = parse_upload((TEMPLATES / template).read_bytes(), template, workbench=True)
+    trace.outcome = "failed"
+    trace_id = store.add_trace(trace)["id"]
+    with store.connect() as db:
+        db.execute("UPDATE traces SET data=json_remove(data, '$.input_format') WHERE id=?", (trace_id,))
+    saved = Trajectory.model_validate(store.trace(trace_id)["data"])
+    assert saved.format_id == format_id and fingerprint(saved) == fingerprint(trace)
+    assert store.trace_library(1, 10, "", "all", "all", format_id)["total"] == 1
+    assert store.trace_library(1, 10, "", "all", "all", "messages")["total"] == 0
+    fields = dict(name="legacy", agent="", version="", goal="", prompt_language="en")
+    _, run_id = store.create_task(fields, trace_ids=[trace_id], config={})
+    assert store.run_rows(run_id)[0]["input_format"] == format_id

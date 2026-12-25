@@ -3,7 +3,7 @@
 from collections import defaultdict
 import json
 
-from .adapters.deepagent import call_scope
+from .protocols.deepagent import call_scope
 from .diagnostic_content import decoded, model_choice, obj, payload
 
 

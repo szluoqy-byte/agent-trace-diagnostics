@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### 轨迹适配器拆分与输入一致性核验（2026-12-26）
+
+- Stage A 前，[注册表](../backend/tracelens/trajectories/registry.py)按入库格式选择诊断投影和来源映射。[每个格式的入口](trajectory-adapters.md#文件职责与注册校验)集中声明读取能力。TrajDebug-S 的消息顺序、引用规则、提示词和模型调用次数保持不变。
+- 用 5 种内置格式的 6 个模板文件导入 7 条轨迹，与 `2e71ff0` 对照。160 项结果一致，覆盖指纹、诊断快照、三个失败引擎的输入、TRACE-S 证据、视图、回放和原件下载。另用[单文件扩展测试](../backend/tests/test_adapter_registry.py)核对步骤和父调用引用。未调用真实模型评测准确率。
+- 若同一采集记录的指纹、步骤或证据引用发生变化，回退适配器及读取分派的改动，按原始采集和已有快照复核。无需迁移存量轨迹。
+
 ### 失败引擎详情按证据展示（2026-12-26）
 
 - [TrajDebug-S 详情](../frontend/src/features/diagnosis/TrajDebugDetails.tsx)以关键实例串联行为、约束、状态与修复证据。模型选步与投影结果一致时补充失败模式和判断依据。三个失败引擎均可查看已保存的原始报告。五个阶段、模型请求、分类与选步规则保持不变。
@@ -37,7 +43,7 @@
 
 ### OPT-010 区分 OTel 本轮用户请求与预加载历史（2026-12-25）
 
-- Stage A 前的 [OTel v3 投影](../backend/tracelens/trajectories/adapters/otel_genai.py)核对重复采集的问答，将可确认的误标回复映射到模型原文，保留外层引用。以快照中本轮用户请求为目标，预加载的历史回答标记为不可归因。未改动上游阶段和提示词。
+- Stage A 前的 [OTel v3 投影](../backend/tracelens/trajectories/adapters/otel_genai_adapter.py)核对重复采集的问答，将可确认的误标回复映射到模型原文，保留外层引用。以快照中本轮用户请求为目标，预加载的历史回答标记为不可归因。未改动上游阶段和提示词。
 - [回归测试](../backend/tests/test_otel_projection.py)覆盖重复问答、并发分支、未确认的输出角色与历史投影刷新。离线复验一份实际导出，4 个原始 span 还原 40 条消息，本轮回答对应步骤 39。验证范围为接入、输入和证据映射，未评测模型准确率。
 - 若发生跨分支错误合并或引用错位，回退本次 OTel 适配变更及投影版本，保留原始 span 和已生成报告。重新核验受影响轨迹的来源顺序后再运行诊断。
 
@@ -67,19 +73,19 @@
 
 ### OPT-005 GDEClaw 长轨迹证据分配与快照差分（2026-12-12）
 
-- 在 Stage A 之前启用 [v6 公共投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py)。同一轨迹的累积快照仅复用核验相同的前缀。状态变化、执行错误、相关入参和末轮回复优先保留，原始记录及引用编号不变。未改动上游模型阶段。
+- 在 Stage A 之前启用 [v6 公共投影](../backend/tracelens/trajectories/gdeclaw/projection.py)。同一轨迹的累积快照仅复用核验相同的前缀。状态变化、执行错误、相关入参和末轮回复优先保留，原始记录及引用编号不变。未改动上游模型阶段。
 - [两份真实归档的离线检查](gdeclaw-evidence-review.md)覆盖 1,147 步。被裁剪或延后显示的模型返回从 126 次降至 32 次。回归核对真实压缩、改写、跨轨迹隔离、证据定位和原始回放。未复测关键失败步骤命中率。
 - 若出现跨上下文误复用、引用错误或评测集命中率回退，恢复 v5 投影及对应的工具报文处理规则，使用原 ZIP 重建对照。历史报告继续读取已保存快照。
 
 ### GDEClaw 消息块取证（2026-12-10）
 
-- Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) 使用 v5。共用的归档读取器按原位置展开已采集的消息块，记录缺失块并保留证据步骤号。
+- Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/gdeclaw/projection.py) 使用 v5。共用的归档读取器按原位置展开已采集的消息块，记录缺失块并保留证据步骤号。
 - [归档回归](../backend/tests/test_gdeclaw_archive.py) 核对消息顺序、引用状态、失败诊断输入与 Playground 回放。此次验证针对输入和证据映射。
 - 如需回滚可恢复 v4 和原归档读取规则。已保存的输入快照和原始 ZIP 可用于对照。
 
 ### GDEClaw 分离性能指标与业务证据（2026-12-10）
 
-- 在 Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) 启用 `gdeclaw-evidence-v4`。采集性能指标供单步查看，同一步重复的操作名和相同工具报文副本只提供一次，保留业务报文、异常状态、原步骤号和字段引用。
+- 在 Stage A 前的 [GDEClaw 证据投影](../backend/tracelens/trajectories/gdeclaw/projection.py) 启用 `gdeclaw-evidence-v4`。采集性能指标供单步查看，同一步重复的操作名和相同工具报文副本只提供一次，保留业务报文、异常状态、原步骤号和字段引用。
 - [归档回归](../backend/tests/test_gdeclaw_archive.py) 覆盖三路失败输入和 TRACE-S 证据，核对采集指标、相同业务字段、异常恢复、原始报文和归档。此次验证针对数据契约与交互，无模型准确率复测。
 - 如需回滚，可恢复 v3 投影及其输入策略。旧诊断快照和原始归档仍可用于对照。
 
@@ -195,7 +201,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-02 |
-| 代码 | `tracelens/trajectories/adapters/gdeclaw_input.py` 与诊断调度 |
+| 代码 | `tracelens/trajectories/gdeclaw/projection.py` 与诊断调度 |
 | 位置 | GDEClaw ZIP 的诊断输入适配层和证据映射 |
 | 改动 | 按事件解析所需字段，保留全部步骤编号，去重复现的消息与工具正文，优先为异常和结尾步骤分配证据预算。报告保存本次输入和字段定位。 |
 | 影响 | TrajDebug 接收新的 GDEClaw 输入版本，与另外两个失败诊断引擎共用此证据投影。 |
@@ -220,7 +226,7 @@
 | --- | --- |
 | 日期 | 2026-12-11 |
 | 位置 | TrajDebug-S Stage A 前的失败诊断公共层，亦覆盖 AgentDebugX-S 和 CHIEF-S。 |
-| 改动 | `gdeclaw-evidence-v3` 统一 ZIP 和独立 JSONL 的投影。在归档展开后按事件类型再次筛字段。用位置范围回指完整纳入的重复消息，同次工具调用的相同正文复用来源，保留事件编号和引文位置。 [实现](../backend/tracelens/trajectories/adapters/gdeclaw_input.py) |
+| 改动 | `gdeclaw-evidence-v3` 统一 ZIP 和独立 JSONL 的投影。在归档展开后按事件类型再次筛字段。用位置范围回指完整纳入的重复消息，同次工具调用的相同正文复用来源，保留事件编号和引文位置。 [实现](../backend/tracelens/trajectories/gdeclaw/projection.py) |
 | 验证 | 45 事件合成轨迹保持原步骤数，投影正文由 28,377 字节减至 8,424 字节。归档和 JSONL 回归覆盖快照、证据回查、空操作与异常区分、调用 ID 重用和 Playground 回放。 |
 | 回滚依据 | 对照生产轨迹输入体积、关键步骤命中及原文证据定位。历史报告继续使用各自保存的输入快照。 |
 

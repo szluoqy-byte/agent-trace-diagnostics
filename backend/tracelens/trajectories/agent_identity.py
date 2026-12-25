@@ -69,13 +69,15 @@ def otel_span(record):
     return AgentSpan(span_id, text(span.get('parentSpanId')).lower(), operation == 'invoke_agent', identity)
 
 
+def legacy_entry(data):
+    """Backfill rows created before agent_identity was persisted at import."""
+    if source := data.get("deepagent"):
+        return AgentOwnership(map(deepagent_span, source.get("spans", []))).entry()
+    return AgentOwnership(map(otel_span, (data.get("otel") or {}).get("spans", []))).entry()
+
+
 class AgentOwnership:
-    def __init__(self, data):
-        self.deepagent = bool(data.get('deepagent'))
-        if self.deepagent:
-            spans = map(deepagent_span, data['deepagent'].get('spans', []))
-        else:
-            spans = map(otel_span, (data.get('otel') or {}).get('spans', []))
+    def __init__(self, spans):
         self.spans = {span.id: span for span in spans}
 
     def ancestry(self, span_id):

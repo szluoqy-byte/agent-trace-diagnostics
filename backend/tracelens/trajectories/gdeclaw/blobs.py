@@ -1,22 +1,19 @@
 """Resolve captured GDEClaw references against an archive-local blob directory."""
 
+import json
+import re
 from collections import defaultdict
 from gzip import GzipFile
 from io import BytesIO
-import json
 from pathlib import PurePosixPath
-import re
 from zipfile import ZipFile
 from zlib import error as CompressionError
 
+from ..body_references import BLOCK, BODY, FIELDS, UNAVAILABLE
 
 MAX_BLOB_BYTES = 20 * 1024 * 1024
 MAX_BLOB_TOTAL = 40 * 1024 * 1024
-BODY = "_trajectory_blob_ref"
-BLOCK = "_trajectory_block_ref"
-FIELDS = {"toolset_ref": "toolset", "model_config_ref": "model_config"}
 MESSAGE_LISTS = {"removed_message_refs": "removed_messages", "after_message_refs": "after_messages"}
-UNAVAILABLE = "_gdeclaw_unavailable"
 CAPTURED_FIELDS = "_gdeclaw_captured_fields"
 TEMPLATE_NAMES = {"system-prompt": "system_template.json", "model-config": "model_template.json",
                   "skill-text": "skill_template.json", "toolset": "toolset_template.json"}

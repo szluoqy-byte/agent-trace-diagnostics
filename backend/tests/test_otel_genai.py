@@ -354,9 +354,9 @@ def test_otel_finish_is_separate_from_snapshot_and_unchanged_schemas_are_linked(
 
 def test_otel_chat_format_preserves_function_request_tool_id_and_refusal(envelope):
     from tracelens.diagnosis.engines.trace.evidence import build_evidence
-    from tracelens.trajectories.adapters.otel_genai import _attributes
+    from tracelens.trajectories.protocols.otlp import read_attributes
     first, tool, last = spans(envelope)
-    attrs = _attributes(tool["attributes"])
+    attrs = read_attributes(tool["attributes"])
     key = attrs["gen_ai.tool.call.id"]
     start = {"role": "user", "content": "check"}
     action = {"role": "assistant", "content": None,

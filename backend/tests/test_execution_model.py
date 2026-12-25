@@ -60,7 +60,7 @@ def test_gdeclaw_index_only_and_distinct_point_event(monkeypatch):
     trace = sample("gdeclaw-template.zip")
     def refuse(*args, **kwargs):
         pytest.fail("The execution index must not open the ZIP")
-    monkeypatch.setattr("tracelens.trajectories.gdeclaw_reader.open_archive", refuse)
+    monkeypatch.setattr("tracelens.trajectories.gdeclaw.reader.open_archive", refuse)
     facts = execution_trace(trace)
     root, model = facts.spans
     assert model.parent_span_id == root.span_id

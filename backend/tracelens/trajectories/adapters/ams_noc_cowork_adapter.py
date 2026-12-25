@@ -2,9 +2,8 @@
 
 from collections import defaultdict
 
-from . import ams, ams_views
-from ..registry import TrajectoryAdapter
-
+from ..protocols import ams
+from ..registry import TrajectoryAdapter, UploadTemplate
 
 FORMAT = "ams_noc_cowork"
 
@@ -29,7 +28,8 @@ def convert_batch(rows, filename):
 
 
 ADAPTER = TrajectoryAdapter(
+    template=UploadTemplate("ams-noc-cowork-template.json", "AMS_NOCCowork JSON"),
     id=FORMAT, label="AMS_NOCCowork", matches=matches, convert_batch=convert_batch,
-    normalize=ams_views.normalize, conversation=ams_views.conversation,
-    diagnosis_sources=ams_views.diagnosis_sources, quality=ams_views.quality, quality_profile="ams-tool-evidence-v1",
+    normalize=ams.normalize, conversation=ams.conversation,
+    diagnosis_sources=ams.diagnosis_sources, quality=ams.quality, quality_profile="ams-tool-evidence-v1",
 )

@@ -18,9 +18,12 @@ vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('
   const url=new URL(path,'http://localhost'),parts=url.pathname.split('/').filter(Boolean)
   if(path==='/config')return {ready:true,model:'fixture',base_url:'http://localhost/v1',has_key:false,concurrency:2,max_retries:0,engine:'test',
     trajectory_formats:[{id:'deepagent',label:'DeepAgent',extensions:['.json','.jsonl']},
-      {id:'ams_noc_cowork',label:'AMS_NOCCowork',extensions:['.json','.jsonl']},
-      {id:'ams_troubleshooting',label:'AMS_TroubleshootingAgent',extensions:['.json','.jsonl']},
-      {id:'extension',label:'Adapter Test',extensions:['.json','.test']}]}
+      {id:'ams_noc_cowork',label:'AMS_NOCCowork',extensions:['.json','.jsonl'],
+        template:{file:'ams-noc-cowork-template.json',label:'AMS_NOCCowork JSON'}},
+      {id:'ams_troubleshooting',label:'AMS_TroubleshootingAgent',extensions:['.json','.jsonl'],
+        template:{file:'ams-troubleshooting-template.json',label:'AMS_TroubleshootingAgent JSON'}},
+      {id:'extension',label:'Adapter Test',extensions:['.json','.test'],
+        template:{file:'custom-example.test',label:'自定义样例'}}]}
   if(path==='/model-configurations')return {items:[{id:'configured',name:'Fixture',model:'fixture',is_default:true}]}
   if(path==='/tasks')return [fixtures.task]
   if(path==='/tasks?kind=all')return [
@@ -124,6 +127,8 @@ it('uses registered formats in both uploaders and filters by id without offering
   expect(dialog.getByText('将轨迹文件拖到此处')).toBeTruthy()
   expect(dialog.getByText(/每批最多 50 条轨迹/)).toBeTruthy()
   expect(dialog.getByRole('link',{name:'AMS_NOCCowork JSON'}).getAttribute('href')).toBe('/templates/ams-noc-cowork-template.json')
+  expect(dialog.getByRole('link',{name:'自定义样例'}).getAttribute('href')).toBe('/templates/custom-example.test')
+  expect(dialog.queryByRole('link',{name:'DeepAgent JSON'})).toBeNull()
   expect(dialog.queryByRole('link',{name:'GDEClaw ZIP'})).toBeNull()
   const accept=dialog.getByLabelText('选择要导入的轨迹文件').getAttribute('accept')!
   expect(accept.split(',').filter(ext=>ext==='.json')).toHaveLength(1)
@@ -140,6 +145,8 @@ it('uses registered formats in both uploaders and filters by id without offering
   expect(screen.getByLabelText('选择轨迹文件').getAttribute('accept')).toBe(accept)
   expect(screen.getByRole('link',{name:'AMS_NOCCowork JSON'}).getAttribute('href')).toBe('/templates/ams-noc-cowork-template.json')
   expect(screen.getByRole('link',{name:'AMS_TroubleshootingAgent JSON'}).getAttribute('href')).toBe('/templates/ams-troubleshooting-template.json')
+  expect(screen.getByRole('link',{name:'自定义样例'}).getAttribute('href')).toBe('/templates/custom-example.test')
+  expect(screen.queryByRole('link',{name:'DeepAgent JSON'})).toBeNull()
   expect(screen.queryByRole('link',{name:'GDEClaw ZIP'})).toBeNull()
 })
 

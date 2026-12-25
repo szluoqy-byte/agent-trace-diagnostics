@@ -4,7 +4,7 @@
 
 ## 最小接入
 
-在 `backend/tracelens/trajectories/adapters/` 放置一个非私有的 `*_adapter.py` 文件，导出 `ADAPTER`。重新启动所有服务进程后，工作台从 `/api/config` 读取格式名称和文件扩展名。导入、预览、筛选、轨迹详情和诊断任务共用这一份注册信息。
+在 [`adapters/`](../backend/tracelens/trajectories/adapters/) 新增一个 `<格式 ID>_adapter.py`，在同一文件内定义识别、转换、特有的分组规则，导出唯一的 `ADAPTER`。只提供消息或通用调用时，一个 Python 文件即可完成接入。服务重启后，轨迹库和新建任务从 `/api/config` 读取格式名称、文件扩展名和可选模板。上传文件无法指定要导入的模块。
 
 以下文件可接入带有明确格式标记、任务 ID、用户问题和最终答复的 JSON 或 JSONL。它只提供消息证据。业务结果在轨迹库补充。
 
@@ -34,7 +34,20 @@ ADAPTER = TrajectoryAdapter(
 )
 ```
 
-服务只发现随应用安装的可信 Python 模块。上传文件不能指定模块或运行代码。新增文件需要重启，不支持运行中热加载。格式 ID 会持久化，应长期保持不变。用小写字母开头，允许小写字母、数字和下划线，最多 64 个字符。`all` 和 `messages` 为保留值。无效声明或重复 ID 会阻止启动，同时命中多个同级识别器的上传会报错。
+## 文件职责与注册校验
+
+| 格式 ID | 入口脚本 | 入口负责的决定 |
+| --- | --- | --- |
+| `ams_noc_cowork` | [ams_noc_cowork_adapter.py](../backend/tracelens/trajectories/adapters/ams_noc_cowork_adapter.py) | 区分直接导出与工作流节点，按底层会话归组 |
+| `ams_troubleshooting` | [ams_troubleshooting_adapter.py](../backend/tracelens/trajectories/adapters/ams_troubleshooting_adapter.py) | 关联工作流和会话，补回节点输入中的用户轮次 |
+| `deepagent` | [deepagent_adapter.py](../backend/tracelens/trajectories/adapters/deepagent_adapter.py) | 按 trace 分组，将完成的 span 转成步骤，恢复原导出结构 |
+| `gdeclaw` | [gdeclaw_adapter.py](../backend/tracelens/trajectories/adapters/gdeclaw_adapter.py) | 校验 ZIP 和展开预算，按会话建索引，绑定归档读取能力 |
+| `otel_genai` | [otel_genai_adapter.py](../backend/tracelens/trajectories/adapters/otel_genai_adapter.py) | 合并 OTLP 信封，判断能否串行归因，按 trace 拆分原文 |
+
+- `adapters/` 除包初始化文件外只放注册脚本。其他模块通过[注册表](../backend/tracelens/trajectories/registry.py)分派，适配器之间也避免直接导入。多处使用的字段解析放在 [protocols/](../backend/tracelens/trajectories/protocols/)，归档读取、消息展开与证据投影放在 [gdeclaw/](../backend/tracelens/trajectories/gdeclaw/)。这些模块不参与发现。
+- 服务启动时只发现可信包中非私有的 `*_adapter.py`，注册表在进程内只读缓存。修改后重启所有服务进程。内置脚本名与 ID 一一对应，已安装扩展仍按导出的 ID 寻址。ID 持久化后应长期保持不变，使用小写字母开头，允许小写字母、数字和下划线，最多 64 个字符。`all` 与 `messages` 为保留值。
+- 重名模块、重复 ID、单文件多份声明、非法扩展名、回调签名错误或能力不配对都会使启动失败。JSON 识别器必须配一个转换函数，文件识别器必须配文件解析函数。上传同时命中多个同级识别器时提示冲突，专用签名优先于通用容器签名。
+- 如需提供示例，在 `frontend/public/templates/` 放置静态文件，在脚本的 `TrajectoryAdapter` 中声明 `template=UploadTemplate("dialogue.json", "Dialogue JSON")`。`UploadTemplate` 从 `tracelens.trajectories.registry` 导入。文件名以英文字母或数字开头，后续可使用英文字母、数字、点、下划线和连字符，扩展名需在 `extensions` 中声明。部署时一并发布模板。未声明模板的格式仍能正常上传和筛选。
 
 ## 接入能力
 
@@ -47,7 +60,9 @@ ADAPTER = TrajectoryAdapter(
 | 调用父子关系、工具与交付 | `CapturedCall` 记录唯一 ID、名称、类型、映射步骤，可附输入输出、相对微秒和状态。父调用在子调用之前，同一个步骤可关联多个调用，按录入顺序以第一个为主关联。单个调用中不得重复填写同一步骤 | 调用时序、失败证据、TRACE-S。通用类型使用 `AGENT`、`LLM`、`TOOL` |
 | 多阶段或特殊报文 | `prepare_failure` 提供本次失败诊断正文与快照，`diagnosis_sources` 提供按步骤索引的来源事实。`quality` 提供成功评估的证据读取上下文，输入规则变化时更新 `quality_profile` | 引擎仍自行转换原生输入，调度器无需识别来源 |
 | 原生调用或事件结构 | `normalize(data, hydrate)` 构建 [ExecutionTrace](trajectory-dsl.md)，提供调用、事件、步骤与原始记录映射。未实现时复用通用调用结构 | 原文、工作台与引擎证据。默认读取索引，归档正文按用途读取 |
-| 特殊阅读语义 | `conversation` 可覆盖对话视图。已有 `execution` 回调在未提供 `normalize` 时保留兼容 | 工作台展示。标准 `LLM` 调用若记录了 `input.messages`，可将该次请求带入 Playground |
+| 工作台展示 | `present(data, execution, summary)` 生成执行视图，`conversation(data, offset)` 生成对话分页。旧 `execution` 与 `normalize` 二选一 | 概览只返回必要字段，归档仅展开所选页 |
+| 模型请求回放 | 标准 `LLM` 调用带有 `input.messages` 时直接回放。其他结构可用 `replay` 声明 [ReplaySource](../backend/tracelens/trajectories/replay.py) 子类，覆盖调用选择、请求构造或分段报文读取 | Playground 统一校验可回放参数，连接地址、凭据与流式选项来自当前模型配置 |
+| 拆分与恢复原件 | `partition_records(records)` 以唯一的 `task_id` 为键，返回各条轨迹的原始记录列表。`restore_original(data, jsonl)` 从已保存的来源恢复 `OriginalFile`，返回 `None` 时沿用通用导出 | [原始轨迹下载](#原始轨迹下载) |
 
 ## AMS 会话导入
 
@@ -68,14 +83,13 @@ ADAPTER = TrajectoryAdapter(
 
 - [导入](../backend/tracelens/trajectories/ingest.py)时，单条轨迹独占的文件按原字节保存。独立 JSON 记录与其他记录共用文件时，按当前记录生成附件。任务预览在服务端暂存原件，确认入库后与轨迹在同一事务中写入。重复导入保留已有副本。
 - 多条轨迹共用 JSON / JSONL 时，DeepAgent 按原导出结构和当前轨迹的 span 还原。OTel 按 `traceId` 拆分同一 scope 内的 span，保留资源和作用域。AMS 使用 `adapter_source.payload.records` 中按会话分组的原始记录，保留节点顺序和各次快照。GDEClaw ZIP 沿用完整归档，历史独立事件导出 JSONL。
-- 扩展适配器按批次生成多条轨迹时，可在各自的 `payload.records` 中保存原始记录数组。单条记录输出为 JSON 对象，多条输出为数组，JSONL 则每条一行。没有原文件和原始记录时，导出已保存的消息、任务上下文及已有的适配器来源。详见[下载回归测试](../backend/tests/test_original_download.py)。
+- 扩展适配器按批次生成多条轨迹时，可在各自的 `payload.records` 中保存原始记录数组。若会过滤记录或拆分同一对象内的多条轨迹，使用 `partition_records` 明确原件归属。只有选中的内容覆盖整个文件时才保留完整文件。已自行保存二进制原件的适配器可设置 `stores_file=True` 并提供 `restore_original`，避免重复存储。单条记录输出为 JSON 对象，多条输出为数组，JSONL 则每条一行。没有原文件和原始记录时，导出已保存的消息、任务上下文及已有的适配器来源。详见[下载回归测试](../backend/tests/test_original_download.py)。
 
 ## 边界与验证
 
 - 可采集与可串行归因分别判断。仅有非线性调用索引时设置 `linear_error` 并保留来源，避免把索引当作执行消息。成功评估应为无法可靠排序的来源提供保守的取证逻辑。
-
 - `Trajectory` 记录稳定的任务、运行时输入和连续步骤。消息的 `source_step` 定位到采集来源。失败诊断投影不能重排、删除或新增步骤。投影发生变化时返回新轨迹与含版本和消息的快照。历史报告用当次快照回查。
 - 只把执行时可见的文本放进消息。禁止将事后验收、标注答案、凭据或内部请求头作为模型可见内容。调用的输入输出可在工作台显示，`DiagnosisSource.metadata` 可能随引擎事件发送，适配器需主动筛选。
 - 若只有对话文本，仍能进行失败诊断。TRACE-S 需要可核对的调用证据，缺少时按证据不足处理。平台不会根据对话虚构工具调用。非标准协议回放或独立大文件存储需要实现相应能力。
-- 旧的三个格式沿用原始来源字段和归档存储，避免重写已入库数据。新格式通过通用来源接入。删除已安装的适配器前应处理存量记录，缺少适配器时诊断会明确报错。
-- 执行 `python -m pytest backend/tests/test_adapter_registry.py backend/tests/test_engine_inputs.py`。用真实样本检查导入去重、调用与步骤映射、可见性、模型输入、交付识别和回查，尤其是未采集工具调用的场景。
+- 旧的三个格式沿用原始来源字段和归档存储，避免重写已入库数据。新格式通过通用来源接入。删除已安装的适配器前应处理存量记录，缺少适配器时仍可下载已保存的原件、查看通用消息和调用，再次诊断会明确报错。
+- 执行 `python -m pytest backend/tests/test_adapter_registry.py backend/tests/test_original_download.py backend/tests/test_source_identity.py backend/tests/test_engine_inputs.py`。用真实样本检查导入去重、调用与步骤映射、可见性、模型输入、交付识别和回查，尤其是未采集工具调用的场景。

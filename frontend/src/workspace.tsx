@@ -1,6 +1,6 @@
 import {createContext, useContext, useEffect, useState} from 'react'
 import {api} from './api'
-import type {Config, DiagnosisMode, Job, Trace, TrajectoryFormat} from './types'
+import type {Config, DiagnosisMode, Job, Trace} from './types'
 
 export type Counts = Record<string,number>
 export interface AnalysisRun {id:string; task_id:string; number:number; created_at:string; improvement_active?:boolean; config:Record<string,unknown>; counts:Counts; status:string; read_only:boolean; categories:{name:string;count:number}[]}
@@ -37,15 +37,9 @@ export function useResource<T>(path:string|null,version=0,poll:number|((data:T)=
 interface Workspace {openSettings:()=>void; config:Config|null; version:number; busy:boolean; action:<T>(work:()=>Promise<T>,message?:string,onError?:(message:string)=>void)=>Promise<T|undefined>; notify:(message:string)=>void; refresh:()=>void; go:(path:string,replace?:boolean)=>void}
 export const WorkspaceContext=createContext<Workspace|null>(null)
 export function useWorkspace(){const value=useContext(WorkspaceContext);if(!value)throw new Error('Workspace context missing');return value}
-// Fallback for older servers. Legacy message traces are searchable but cannot be uploaded.
-const defaultFormats: TrajectoryFormat[] = [
-  {id:'deepagent',label:'DeepAgent',extensions:['.json','.jsonl']},
-  {id:'otel_genai',label:'OTel GenAI',extensions:['.json','.jsonl']},
-  {id:'gdeclaw',label:'GDEClaw',extensions:['.zip']},
-]
 export function useTrajectoryFormats() {
   const {config} = useWorkspace()
-  const formats = config?.trajectory_formats ?? defaultFormats
+  const formats = config?.trajectory_formats ?? []
   const extensions = new Set(formats.flatMap(format=>format.extensions))
   const mimeTypes = {'.json':'application/json','.jsonl':'application/x-ndjson','.zip':'application/zip'}
   const uploadAccept = [...extensions, ...Object.entries(mimeTypes)
@@ -53,7 +47,7 @@ export function useTrajectoryFormats() {
   const uploadDescription = formats.map(({label,extensions})=>{
     const names = extensions.map(ext=>ext.slice(1).toUpperCase())
     return names.length>1 ? label+'（'+names.join(' / ')+'）' : [label,...names].join(' ')
-  }).join('、')
+  }).join('、') || '服务端已注册的轨迹格式'
   const formatLabel = (id:string) => !id || id==='messages' ? '标准轨迹 JSON'
     : formats.find(format=>format.id===id)?.label ?? id
   return {formats,formatLabel,uploadDescription,uploadAccept}

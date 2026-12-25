@@ -15,13 +15,13 @@ from tracelens.diagnosis.engines.trace.assessment import Assessment
 from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.evidence import locate_quote
-from tracelens.trajectories.adapters.gdeclaw_input import project_failure_trace
+from tracelens.trajectories.gdeclaw.projection import project_failure_trace
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
-from tracelens.trajectories.adapters.gdeclaw_blobs import BlobResolver
-from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
-from tracelens.trajectories.gdeclaw_view import archived_event_packet, performance_steps, step_performance
+from tracelens.trajectories.adapters.gdeclaw_adapter import convert_gdeclaw
+from tracelens.trajectories.gdeclaw.blobs import BlobResolver
+from tracelens.trajectories.gdeclaw.reader import read_gdeclaw
+from tracelens.trajectories.gdeclaw.view import archived_event_packet, performance_steps, step_performance
 from tracelens.trajectories.ingest import parse_upload
 
 from test_trajdebug import provider
@@ -364,7 +364,7 @@ def test_trace_only_falls_back_to_a_verified_current_turn_model_terminal(tail, f
 
 
 def test_message_block_references_keep_original_positions_in_replay_and_diagnosis():
-    from tracelens.api.playground import prepare_gdeclaw
+    from tracelens.api.playground import trace_request
 
     rows = [
         {"type": "session.header", "seq": 0, "root_session_id": "message-blocks"},
@@ -385,7 +385,7 @@ def test_message_block_references_keep_original_positions_in_replay_and_diagnosi
     ])
     trace, = parse_upload(raw, "blocks.zip", workbench=True)
     data = trace.model_dump()
-    replay = prepare_gdeclaw({"title": trace.title, "data": data}, "gdeclaw-2")
+    replay = trace_request({"title": trace.title, "data": data}, "gdeclaw-2")
     assert replay["parameters"]["messages"] == [{"role": "user", "content": [{"type": "text", "text": "请查询订单"}]}]
     response = archived_event_packet(data, 2)["event"]["data"]["response"]["content"]
     assert response == [{"type": "text", "text": "查询完成"}, {"_gdeclaw_unavailable": "invalid_block"},
@@ -435,9 +435,9 @@ def test_import_indexes_repeated_messages_without_copying_bodies():
 
 
 def test_repeated_evidence_points_to_a_complete_excerpt_in_the_same_trace(monkeypatch):
-    from tracelens.trajectories.adapters import gdeclaw_input
+    from tracelens.trajectories.gdeclaw import projection
 
-    monkeypatch.setattr(gdeclaw_input, "BODY_BYTES", 1280)
+    monkeypatch.setattr(projection, "BODY_BYTES", 1280)
     text = "preserve this constraint in the model context " * 4
     message = {"role": "user", "content": text}
     rows = [
@@ -484,7 +484,7 @@ def test_context_links_preserve_order_without_copying_prior_messages():
 
 
 def test_failure_projection_filters_wrapped_fields_and_compacts_context_without_changing_replay():
-    from tracelens.api.playground import prepare_gdeclaw
+    from tracelens.api.playground import trace_request
 
     messages = [{"role": "system", "content": "Use the current permissions"},
                 *[{"role": "user", "content": f"Context item {i}"} for i in range(5)]]
@@ -519,8 +519,8 @@ def test_failure_projection_filters_wrapped_fields_and_compacts_context_without_
     assert projected.messages[6].content.endswith("no file changes")
     assert "/data/snapshot_rolled_back\ntrue" in projected.messages[7].content
     assert "recorded error" in projected.messages[8].content and "compaction error" in projected.messages[8].content
-    original_replay = prepare_gdeclaw({"title": trace.title, "data": trace.model_dump()}, "gdeclaw-5")
-    projected_replay = prepare_gdeclaw({"title": trace.title, "data": projected.model_dump()}, "gdeclaw-5")
+    original_replay = trace_request({"title": trace.title, "data": trace.model_dump()}, "gdeclaw-5")
+    projected_replay = trace_request({"title": trace.title, "data": projected.model_dump()}, "gdeclaw-5")
     assert original_replay == projected_replay
     assert original_replay["parameters"]["messages"] == second["request"]["messages"]
 
@@ -636,7 +636,7 @@ def test_tool_evidence_removes_only_verified_wrapper_duplicates():
     assert result["metadata"]["validation"]["warning"] == "important detail"
     assert archived_event_packet(trace.model_dump(), 2)["event"]["data"]["response"] == response
 
-    from tracelens.trajectories.adapters.gdeclaw import tool_evidence_result
+    from tracelens.trajectories.gdeclaw.events import tool_evidence_result
 
     distinct = {**execution, "status": "provider_failed"}
     annotated = {**response, "metadata": {"shell_execution": execution, "error": distinct,
@@ -726,7 +726,7 @@ def test_gdeclaw_performance_is_available_per_step_and_separate_from_all_engine_
 
 
 def test_workbench_bounds_the_combined_expanded_archives(tmp_path, archive):
-    from tracelens.trajectories.adapters.gdeclaw_archive import archive_import_bytes
+    from tracelens.trajectories.adapters.gdeclaw_adapter import archive_import_bytes
 
     raw, _, _ = archive
     entries = parse_upload(raw, "one.zip", workbench=True)
@@ -987,7 +987,7 @@ def test_zip_rejects_symbolic_links():
 
 
 def test_snapshot_delta_keeps_edits_new_blocks_and_original_packets():
-    from tracelens.trajectories.gdeclaw_preview import call_preview
+    from tracelens.trajectories.gdeclaw.preview import call_preview
 
     call = {"type": "tool_call", "id": "run", "name": "query", "input": {"created_at": "business-time"},
             "created_at": "recorder-time", "state": "pending"}
@@ -1071,7 +1071,7 @@ def test_gdeclaw_reuses_arguments_only_from_verified_full_requests(variant, monk
     if variant == "scope":
         rows[1]["trace"] = "different-agent"
     if variant == "partial":
-        monkeypatch.setattr("tracelens.trajectories.adapters.gdeclaw_input.ROW_BYTES", 100)
+        monkeypatch.setattr("tracelens.trajectories.gdeclaw.projection.ROW_BYTES", 100)
     if variant == "reused":
         rows.append(event("tool.queued", 5, tool))
     trace, = convert_gdeclaw(rows, "events.jsonl")

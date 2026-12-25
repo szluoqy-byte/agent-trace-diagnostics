@@ -8,10 +8,17 @@ from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.diagnosis.review_policy import review_status, valid_review_step
 from tracelens.diagnosis.synthesis import participating_attributions, resolve_synthesis, review_target
 from tracelens.contracts import Review
-from tracelens.trajectories.models import Trajectory
+from tracelens.trajectories.models import LEGACY_SOURCES, Trajectory
 from tracelens.trajectories.identity import fingerprint, has_source
 from tracelens.storage.trace_identity import matching_source
 from tracelens.storage.business_results import business_snapshot_sql, job_input_sql, outdated_business_sql, with_analysis_business
+
+
+# Match trajectory_format without decoding large captures or relying on currently installed plugins.
+_LEGACY_FORMATS = " ".join(
+    f"WHEN json_type(t.data,'$.{key}')='object' THEN '{format_id}'" for key, format_id in LEGACY_SOURCES
+)
+_TRACE_FORMAT = f"COALESCE(json_extract(t.data,'$.input_format'), CASE {_LEGACY_FORMATS} ELSE 'messages' END)"
 
 
 SCHEMA = """
@@ -182,8 +189,7 @@ class TaskStore:
                 json_extract(t.data,'$.linear_error') AS linear_error,
                 json_extract(t.data,'$.agent_identity.name') AS agent_name,
                 json_array_length(t.data,'$.messages') AS steps,
-                COALESCE(json_extract(t.data,'$.input_format'),
-                         CASE WHEN json_type(t.data,'$.otel')='object' THEN 'otel_genai' ELSE 'messages' END) AS input_format,
+                {_TRACE_FORMAT} AS input_format,
                 CASE WHEN current.status='completed' AND {outdated} THEN 'outdated'
                      ELSE COALESCE(current.status,'pending') END AS diagnosis
             FROM traces t
@@ -692,15 +698,14 @@ class TaskStore:
 
     def run_rows(self, run_id):
         with self.connect() as db:
-            rows = [dict(r) for r in db.execute("""
+            rows = [dict(r) for r in db.execute(f"""
             SELECT t.id,t.title,t.created_at,x.position,
              json_extract(t.data,'$.dataset') dataset,json_extract(t.data,'$.task_id') task_id,
              json_extract(t.data,'$.source') source,
              json_extract(COALESCE(j.business_input,x.business_input,t.data),'$.outcome') outcome,
              json_extract(t.data,'$.agent_identity.name') agent_name,
              json_extract(t.data,'$.kind') kind,json_array_length(t.data,'$.messages') steps,
-             COALESCE(json_extract(t.data,'$.input_format'),
-                      CASE WHEN json_type(t.data,'$.otel')='object' THEN 'otel_genai' ELSE 'messages' END) input_format,
+             {_TRACE_FORMAT} input_format,
              j.id job_id,COALESCE(j.status,'pending') diagnosis,j.stage,j.progress,j.error,j.updated_at,
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,

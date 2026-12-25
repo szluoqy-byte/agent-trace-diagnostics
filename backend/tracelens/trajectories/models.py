@@ -153,7 +153,7 @@ class Trajectory(Contract):
 
     @property
     def legacy_format(self) -> str:
-        return _legacy_format(self.otel, self.deepagent, self.gdeclaw)
+        return _legacy_format(vars(self))
 
     @model_validator(mode="after")
     def indices(self):
@@ -222,10 +222,13 @@ class Trajectory(Contract):
         return self.model_dump_json(exclude=excluded_fields)
 
 
-def _legacy_format(otel, deepagent, gdeclaw) -> str:
-    # Historical rows (notably OTLP) can predate an explicit format id.
-    return "otel_genai" if otel else "deepagent" if deepagent else "gdeclaw" if gdeclaw else "messages"
+# Fixed historical storage keys. All new formats use input_format and adapter_source.
+LEGACY_SOURCES = (("otel", "otel_genai"), ("deepagent", "deepagent"), ("gdeclaw", "gdeclaw"))
+
+
+def _legacy_format(data: dict) -> str:
+    return next((format_id for field, format_id in LEGACY_SOURCES if data.get(field)), "messages")
 
 
 def trajectory_format(data: dict) -> str:
-    return data.get("input_format") or _legacy_format(data.get("otel"), data.get("deepagent"), data.get("gdeclaw"))
+    return data.get("input_format") or _legacy_format(data)

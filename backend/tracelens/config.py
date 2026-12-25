@@ -5,7 +5,8 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env", encoding="utf-8-sig")
-GDECLAW_IMPORT_MAX_BYTES = max(1, int(os.getenv("TRACELENS_GDECLAW_IMPORT_MAX_MIB", "1024"))) * 1024 * 1024
+ARCHIVE_IMPORT_MAX_BYTES = max(1, int(os.getenv("TRACELENS_GDECLAW_IMPORT_MAX_MIB", "1024"))) * 1024 * 1024
+GDECLAW_IMPORT_MAX_BYTES = ARCHIVE_IMPORT_MAX_BYTES  # Compatibility for existing deployments.
 
 
 @dataclass
@@ -24,8 +25,13 @@ class Settings:
     max_tokens: int = max(1024, int(os.getenv("DIAG_MAX_TOKENS", "32768")))
     cluster_json_mode: bool = os.getenv("DIAG_CLUSTER_JSON_MODE", "false").lower() == "true"
     enable_validation_data: bool = os.getenv("TRACELENS_ENABLE_VALIDATION_DATA", "false").lower() == "true"
-    gdeclaw_import_max_bytes: int = GDECLAW_IMPORT_MAX_BYTES
+    gdeclaw_import_max_bytes: int = ARCHIVE_IMPORT_MAX_BYTES
     stream: bool = os.getenv("DIAG_STREAM", "false").lower() == "true"
+
+    @property
+    def archive_import_max_bytes(self):
+        # Preserve the existing environment variable and constructor argument for deployments.
+        return self.gdeclaw_import_max_bytes
 
     @property
     def ready(self):

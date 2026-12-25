@@ -1,12 +1,14 @@
 """Native spans and observations from OTLP and DeepAgent captures."""
 
-from .adapters.deepagent import error_signal, span_error
-from .adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish, wrapper_ids
 from .agent_identity import is_subagent
-from .deepagent_observations import observed_tools
-from .diagnostic_content import decoded, obj
+from .deepagent_observations import observation_summary, observed_tools
+from .diagnostic_content import decoded, http_status, model_choice, obj, payload
 from .execution_model import Event, SourceRef, Span, StepSource, captured_span, execution
-from .sources import source_bundle, span_display_layout
+from .execution_view import public_view, recorded_issue
+from .protocols.deepagent import agent_text, error_signal, file_metadata, span_error
+from .protocols.otlp import INPUT, OUTPUT, SYSTEM, read_attributes, response_finish, wrapper_ids
+from .sources import source_bundle
+from .span_layout import span_display_layout
 
 
 def deepagent_execution(data, hydrate=False):
@@ -64,6 +66,89 @@ def deepagent_execution(data, hydrate=False):
     return execution(data, bundle["trace_id"], view, normalized, events, edges=edges)
 
 
+def _deepagent_facts(call):
+    raw = call["raw"]
+    attrs = obj(raw.get("attributes"))
+    output = obj(call["output"])
+    request = obj(call["input"])
+    kind = call["kind"]
+    facts = {"status_error": str(call["status_code"]) in ("1", "2")}
+    if attributes_error := attrs.get("error.type"):
+        facts["error_type"] = str(attributes_error)[:100]
+    code = http_status(attrs)
+    if code is not None:
+        facts["http_status"] = code
+    error = span_error(attrs, output)
+    if error:
+        error = payload(error)
+        detail = obj(error)
+        text = detail.get("message") or detail.get("type") or error
+        facts["error"] = str(text)[:600]
+    if kind == "LLM":
+        if model := request.get("model") or attrs.get("gen_ai.model_name"):
+            facts["model"] = str(model)[:120]
+        messages = request.get("messages")
+        if isinstance(messages, list):
+            facts["message_count"] = len(messages)
+        message = obj(model_choice(output).get("message"))
+        if isinstance(message.get("content"), str) and message["content"].strip():
+            facts["reply"] = message["content"][:2400]
+            facts["truncated"] = len(message["content"]) > 2400
+        tools = message.get("tool_calls")
+        if isinstance(tools, list):
+            facts["requested_tools"] = [str(name)[:100] for item in tools
+                                        if (name := obj(obj(item).get("function")).get("name"))]
+    elif kind == "AGENT":
+        text = agent_text(decoded(call["output"]))
+        if text.strip():
+            facts["reply"] = text[:2400]
+            facts["truncated"] = len(text) > 2400
+    if kind in ("AGENT", "API") and (files := file_metadata(request)):
+        facts["files"] = [str(item["name"])[:180] for item in files if item.get("name")]
+    elif kind == "POLICY_CHECK":
+        facts["decision"] = str(obj(output.get("data")).get("action"))[:80]
+    if kind == "STEP" and attrs.get("gen_ai.agent.step.round") is not None:
+        facts["round"] = str(attrs["gen_ai.agent.step.round"])
+    if kind == "RISK_CHECK" and (guard := raw.get("guardrail_result") or attrs.get("gen_ai.guardrail.result")):
+        facts["decision"] = str(guard)[:80]
+    return facts
+
+
+def deepagent_presentation(data, execution, summary):
+    view = execution.as_view()
+    agent_owner = {}
+    ids = {call["span_id"] for call in view["calls"]}
+    for call in view["calls"]:
+        facts = call["facts"] = _deepagent_facts(call)
+        if call.get("parent_id") and call["parent_id"] not in ids:
+            facts["missing_parent"] = True
+        parent = agent_owner.get(call["parent_id"])
+        if call["kind"] == "AGENT":
+            facts["entry"] = parent is None and not call["subagent"]
+            agent_owner[call["span_id"]] = call["span_id"]
+        else:
+            agent_owner[call["span_id"]] = parent
+        if call["kind"] == "LLM":
+            messages = obj(call.get("input")).get("messages")
+            facts["model_request"] = isinstance(messages, list) and bool(messages)
+    for row in execution.observed_tools(view["calls"]):
+        facts = row["observation"]["facts"]
+        facts.setdefault("tools", []).append(observation_summary(row) if not summary else {"name": row["name"]})
+    for call in view["calls"]:
+        issue = recorded_issue(call)
+        finish = str(call["finish_reason"]).lower().replace("-", "_")
+        if issue != "timeout":
+            if finish in ("ai_security_guard_input", "ai_security_guard_output"):
+                issue = "content_filter"
+            elif finish in ("aborted", "cancelled", "canceled"):
+                issue = "aborted"
+        error = call.pop("deepagent_error")
+        call["recorded_issue"] = issue or ("error" if error else None)
+        if summary and not call["facts"].get("entry"):
+            call["facts"].pop("reply", None)
+    return public_view(view, summary, "facts", "finish_reason", "parent_id")
+
+
 def replayable_otel(attrs):
     if attrs.get("gen_ai.operation.name") in {"execute_tool", "invoke_agent", "invoke_workflow", "create_agent", "embeddings"}:
         return False
@@ -85,7 +170,7 @@ def otel_execution(data, hydrate=False):
     calls, normalized, events, positions = [], [], [], {}
     for span, start, end, depth in span_display_layout(spans):
         raw = span["raw"]
-        attrs = _attributes(raw.get("attributes", []))
+        attrs = read_attributes(raw.get("attributes", []))
         tool = attrs.get("gen_ai.operation.name") == "execute_tool"
         status = raw.get("status")
         calls.append({
@@ -120,7 +205,7 @@ def otel_execution(data, hydrate=False):
                 continue
             try:
                 timestamp = int(event["timeUnixNano"]) if "timeUnixNano" in event else None
-                attributes = _attributes(event.get("attributes", []))
+                attributes = read_attributes(event.get("attributes", []))
             except (TypeError, ValueError, OverflowError):
                 continue
             events.append(Event(
@@ -146,3 +231,12 @@ def otel_execution(data, hydrate=False):
     origin_ns = min((span["start_time"] for span in spans), default=0)
     view = {"calls": calls, "time_origin_unix_us": origin_ns // 1000 if spans else None}
     return execution(data, data["otel"]["trace_id"], view, normalized, events, edges=edges)
+
+
+def otel_presentation(data, execution, summary):
+    view = execution.as_view()
+    for call in view["calls"]:
+        call["recorded_issue"] = recorded_issue(call) or ("error" if str(call["status_code"]) == "2" else None)
+        call["has_agent_output"] = (not call["parent_id"] and call["kind"] in {"invoke_agent", "invoke_workflow"}
+                                    and bool(decoded(call["output"])))
+    return public_view(view, summary, "parent_id", "has_agent_output")

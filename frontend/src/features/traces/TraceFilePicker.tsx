@@ -2,19 +2,11 @@ import {useId, useRef, useState} from 'react'
 import {Upload} from 'lucide-react'
 import {useTrajectoryFormats} from '../../workspace'
 
-const uploadTemplates = [
-  {format:'deepagent', file:'deepagent-template.json', suffix:' JSON'},
-  {format:'otel_genai', file:'otel-genai-template.json'},
-  {format:'gdeclaw', file:'gdeclaw-template.zip', suffix:' ZIP'},
-  {format:'ams_noc_cowork', file:'ams-noc-cowork-template.json', suffix:' JSON'},
-  {format:'ams_troubleshooting', file:'ams-troubleshooting-template.json', suffix:' JSON'},
-]
-
 export default function TraceFilePicker({target, onFiles, pending, disabled=false, hasFiles=false}: {
   target:'library'|'task'; onFiles:(files:File[])=>void; pending:boolean; disabled?:boolean; hasFiles?:boolean
 }) {
-  const {formats, formatLabel, uploadAccept} = useTrajectoryFormats()
-  const templates = uploadTemplates.filter(template=>formats.some(({id})=>id===template.format))
+  const {formats, uploadAccept} = useTrajectoryFormats()
+  const templates = formats.flatMap(({id,template}) => template ? [{id,...template}] : [])
   const input = useRef<HTMLInputElement>(null)
   const limitsId = useId()
   const [dragging, setDragging] = useState(false)
@@ -56,7 +48,7 @@ export default function TraceFilePicker({target, onFiles, pending, disabled=fals
     </button>
     {templates.length ? <div className="ws-template-links" role="group" aria-label="下载轨迹模板">
       <span>没有轨迹文件？下载模板</span>
-      {templates.map(({format,file,suffix})=><a key={file} href={'/templates/'+file} download>{formatLabel(format)}{suffix}</a>)}
+      {templates.map(({id,file,label})=><a key={id} href={'/templates/'+encodeURIComponent(file)} download>{label}</a>)}
     </div> : null}
   </div>
 }

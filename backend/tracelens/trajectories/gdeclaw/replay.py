@@ -2,10 +2,12 @@
 
 import json
 
-from .diagnostic_content import payload
-from .adapters.gdeclaw import blob_count, object_value
-from .gdeclaw_reader import read_gdeclaw
-from .replay import system_already_recorded
+from ..body_references import blob_count
+from ..diagnostic_content import model_choice, payload
+from ..execution_model import execution_trace
+from ..replay import ReplayCapture, ReplaySource, output_fields, system_already_recorded
+from .events import object_value
+from .reader import read_gdeclaw
 
 REQUEST_FIELDS = {"request", "input", "messages", "tools", "toolset", "toolset_ref", "model_config",
                   "model_config_ref", "structured_output", "system", "system_instructions", "model",
@@ -198,3 +200,58 @@ def gdeclaw_replay(source, call):
         link.get("match") == "template" for link in provenance
     ) else "reconstructed"
     return payload(request), payload(captured), payload(end), mode
+
+
+def output_preview(message, limit=64000):
+    """Bound a long archive response without replacing its prose with serialized JSON."""
+    content = message.get("content")
+    rendered = content if isinstance(content, str) and len(message) == 1 else json.dumps(message, ensure_ascii=False)
+    if len(rendered) <= limit:
+        return message, False
+    if isinstance(content, list):
+        content = "\n".join(part["text"] for part in content
+                            if isinstance(part, dict) and part.get("type") == "text"
+                            and isinstance(part.get("text"), str))
+    preview = {}
+    for field, text in (("content", content), ("refusal", message.get("refusal")), ("error", message.get("error"))):
+        if isinstance(text, dict) and field == "error":
+            text = text.get("message")
+        if isinstance(text, str) and text and limit > 0:
+            preview[field] = text[:limit]
+            limit -= len(preview[field])
+    return preview, True
+
+
+class GDEClawReplay(ReplaySource):
+    # List calls from the index. Open the archive only for the selected invocation.
+    hydrate = False
+
+    def selectable(self, call):
+        return call.get("has_request")
+
+    def packet(self, span_id, direction, fields):
+        _, selected = self.select_call(execution_trace(self.data), span_id)
+        _, request, output, _ = gdeclaw_replay(self.data["gdeclaw"], selected)
+        return (request if direction == "request" else output), f"gdeclaw-{direction}.json"
+
+    def capture(self, call, facts):
+        request, original, terminal, mode = gdeclaw_replay(self.data["gdeclaw"], call)
+        model = request.get("model")
+        return ReplayCapture(request, self.response(terminal) if terminal else None, mode, bool(original),
+                             {"original_model": model if isinstance(model, str) else None})
+
+    def response(self, terminal):
+        response = terminal.get("response", terminal.get("output"))
+        from_stream = stream_response(terminal) if response is None else None
+        response = from_stream if from_stream is not None else response
+        choice = model_choice(response) if isinstance(response, dict) else {}
+        message = choice.get("message", response.get("message", response)) if isinstance(response, dict) else None
+        output = output_fields(chat_message(message)) or ({"content": response} if response is not None else {})
+        if terminal.get("error"):
+            output["error"] = terminal["error"]
+        preview, partial = output_preview(output)
+
+        return {"body": "", "is_json": True, "format": self.format_id, "message": preview,
+                "partial": partial, "reconstructed": from_stream is not None,
+                "finish_reason": choice.get("finish_reason") or (
+                    message.get("finished_reason") if isinstance(message, dict) else None)}

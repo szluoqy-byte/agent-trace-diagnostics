@@ -10,7 +10,7 @@ from test_gdeclaw_archive import encode, event, packed
 from test_otel_genai import set_attribute, spans
 from tracelens.config import Settings
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, _attributes, _structured
+from tracelens.trajectories.protocols.otlp import INPUT, OUTPUT, read_attributes, structured_value
 from tracelens.trajectories.conversation_view import conversation_view
 from tracelens.trajectories.ingest import parse_upload
 
@@ -105,12 +105,12 @@ def test_gdeclaw_reused_run_id_and_block_reference_with_latest_unanswered_turn(t
 def test_otel_serial_tool_call_and_new_user_remain_separate():
     envelope = json.loads((Path(__file__).parents[2] / "examples/otel-genai.json").read_text())
     last = spans(envelope)[-1]
-    attrs = _attributes(last["attributes"])
+    attrs = read_attributes(last["attributes"])
     new_call = deepcopy(last)
     new_call["spanId"] = "5555555555555555"
     new_call["startTimeUnixNano"] = str(int(last["endTimeUnixNano"]) + 1000)
     new_call["endTimeUnixNano"] = str(int(new_call["startTimeUnixNano"]) + 1000)
-    set_attribute(new_call, INPUT, [*_structured(attrs[INPUT], INPUT), *_structured(attrs[OUTPUT], OUTPUT), user("follow-up")])
+    set_attribute(new_call, INPUT, [*structured_value(attrs[INPUT], INPUT), *structured_value(attrs[OUTPUT], OUTPUT), user("follow-up")])
     set_attribute(new_call, OUTPUT, [])
     spans(envelope).append(new_call)
     trace, = parse_upload(encode(envelope), "fixture.json")

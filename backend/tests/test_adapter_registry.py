@@ -1,23 +1,24 @@
-"""A real, discoverable fourth format. No edits to the model, router or engine dispatch."""
+"""Install single-file adapters without editing the model, router or engine dispatch."""
 
-from dataclasses import replace
+import ast
 import json
 import sys
+from dataclasses import replace
+from importlib.util import resolve_name
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-
-from tracelens.config import Settings
+from tracelens.config import ROOT, Settings
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.engines.trajdebug.input import to_unified
 from tracelens.main import create_app
 from tracelens.trajectories import adapters, registry
-from tracelens.trajectories.ingest import fingerprint, parse_upload
+from tracelens.trajectories.ingest import expanded_bytes, fingerprint, parse_upload
 from tracelens.trajectories.models import Trajectory
-
 
 MODULE = """
 from tracelens.trajectories.registry import TrajectoryAdapter
@@ -167,12 +168,10 @@ def test_specific_archive_signature_takes_precedence_over_generic_zip(installed)
     from io import BytesIO
     from zipfile import ZipFile
 
-    (installed / "other_adapter.py").write_text("""
+    (installed / "other_adapter.py").write_text(MODULE.split("ADAPTER =")[0] + """
 from io import BytesIO
 from zipfile import ZipFile
 import json
-from .order_adapter import convert
-from tracelens.trajectories.registry import TrajectoryAdapter
 
 
 def parse_file(content, name, limit):
@@ -219,3 +218,160 @@ def test_invalid_parent_reference_fails_before_engine_input(installed, monkeypat
     monkeypatch.setattr(registry, "registered_adapters", lambda: {adapter.id: adapter})
     with pytest.raises(ValueError, match="父步骤越界"):
         to_agentdebugx(trace)
+
+
+def test_one_module_per_builtin_and_no_imports_from_specific_adapters():
+    """Keep the catalog navigable and prevent readers from bypassing discovery."""
+    package = Path(adapters.__file__).parent
+    paths = {path.stem for path in package.glob("*.py") if path.name != "__init__.py"}
+    assert paths == {f"{entry.id}_adapter" for entry in registry.registered_adapters().values()}
+    for path in package.parents[1].rglob("*.py"):
+        if "_vendor" in path.parts:
+            continue
+        parent = ".".join(path.parent.relative_to(package.parents[2]).parts)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
+            if isinstance(node, ast.ImportFrom):
+                module = resolve_name("." * node.level + (node.module or ""), parent)
+                imports = [f"{module}.{name.name}" for name in node.names]
+            elif isinstance(node, ast.Import):
+                imports = [name.name for name in node.names]
+            else:
+                continue
+            for name in imports:
+                assert not name.startswith(adapters.__name__ + "."), (path, name)
+                if name == adapters.__name__:
+                    assert path == Path(registry.__file__), path
+
+
+def test_every_declared_template_imports_as_its_registered_format():
+    for entry in registry.registered_adapters().values():
+        if entry.template:
+            file = ROOT / "frontend" / "public" / "templates" / entry.template.file
+            traces = parse_upload(file.read_bytes(), file.name, workbench=True)
+            assert {trace.format_id for trace in traces} == {entry.id}
+
+
+@pytest.mark.parametrize(("declaration", "error"), [
+    ('label=""', "格式名称"),
+    ('extensions=(".json", ".json")', "扩展名"),
+    ('template=UploadTemplate("../orders.json", "Orders")', "上传模板"),
+    ('template=UploadTemplate("orders.zip", "Orders")', "上传模板"),
+    ("matches=None", "识别与解析"),
+    ("convert_batch=convert", "识别与解析"),
+    ("file_fallback=True", "识别与解析"),
+    ("stores_file=True", "识别与解析"),
+    ("normalize=lambda data, hydrate: None, execution=lambda data: {}", "normalize"),
+    ("quality=lambda trace: None", "quality_profile"),
+    ('quality_profile="profile"', "quality_profile"),
+    ("convert=True", "order_adapter.convert"),
+    ("conversation=lambda data: {}", "order_adapter.conversation"),
+    ("matches=async_match", "order_adapter.matches"),
+    ("replay=lambda data: None", "ReplaySource"),
+    ("restore_original=lambda data, *, jsonl: None", "order_adapter.restore_original"),
+])
+def test_startup_rejects_incomplete_registration(installed, declaration, error):
+    extras = """
+from dataclasses import replace
+from tracelens.trajectories.registry import UploadTemplate
+
+async def async_match(row):
+    return True
+"""
+    (installed / "order_adapter.py").write_text(
+        MODULE + extras + f"\nADAPTER = replace(ADAPTER, {declaration})\n", encoding="utf8")
+    with pytest.raises(ValueError, match=error):
+        create_app(Settings(data_dir=installed.parent))
+
+
+def test_only_one_registration_per_script(installed):
+    (installed / "order_adapter.py").write_text(MODULE + """
+OTHER = TrajectoryAdapter(id="other", label="Other", matches=lambda row: False, convert=convert)
+""", encoding="utf8")
+    with pytest.raises(ValueError, match="每个脚本只能声明一个"):
+        registry.registered_adapters()
+
+
+def test_shadowed_module_name_is_not_silently_ignored(installed):
+    (installed / "deepagent_adapter.py").write_text(MODULE, encoding="utf8")
+    with pytest.raises(ValueError, match="模块重名.*deepagent_adapter"):
+        registry.registered_adapters()
+
+
+def test_invalid_conversion_and_expansion_fail_as_import_errors(installed):
+    (installed / "order_adapter.py").write_text(MODULE + """
+from dataclasses import replace
+ADAPTER = replace(ADAPTER, matches_file=lambda raw, name: False,
+                  parse_file=lambda raw, name, limit: [], expanded_bytes=lambda traces: -1)
+""", encoding="utf8")
+    adapter = registry.registered_adapters()["order_log"]
+    for invalid in (None, {}, [RECORD]):
+        with pytest.raises(ValueError, match="Trajectory 列表"):
+            adapter.bind(invalid)
+    trace, = parse_upload(json.dumps(RECORD).encode(), "orders.json", workbench=True)
+    with pytest.raises(ValueError, match="来源不匹配"):
+        adapter.bind([trace.model_copy(update={"input_format": "unrelated"})])
+    with pytest.raises(ValueError, match="展开大小无效"):
+        expanded_bytes([trace])
+
+
+def test_single_script_registers_batch_download_and_replay_then_can_be_removed(installed, tmp_path, monkeypatch):
+    plugin = MODULE.split("ADAPTER =")[0] + """
+from tracelens.trajectories.originals import json_file
+from tracelens.trajectories.registry import UploadTemplate
+from tracelens.trajectories.replay import ReplaySource, ReplayCapture
+
+
+def convert_batch(rows, name):
+    return [convert(row, name)[0] for row in rows if row["answer"]]
+
+
+class OrderReplay(ReplaySource):
+    def capture(self, call, facts):
+        capture = super().capture(call, facts)
+        return ReplayCapture({**capture.request, "temperature": 0.25, "base_url": "private"},
+                             capture.output, mode="reconstructed")
+
+
+def restore(data, jsonl):
+    return json_file([{"case_id": data["task_id"]}], jsonl)
+
+
+ADAPTER = TrajectoryAdapter(
+    id="order_log", label="Order Log", template=UploadTemplate("orders.json", "Orders"),
+    matches=lambda row: "case_id" in row, convert_batch=convert_batch, replay=OrderReplay,
+    partition_records=lambda rows: {row["case_id"]: [row] for row in rows if row["answer"]}, restore_original=restore,
+)
+"""
+    (installed / "order_adapter.py").write_text(plugin, encoding="utf8")
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    formats = client.get("/api/config").json()["trajectory_formats"]
+    template = next(f["template"] for f in formats if f["id"] == "order_log")
+    assert template == {"file": "orders.json", "label": "Orders"}
+    # Even when one record was skipped, its bytes must not enter the retained trace.
+    rows = [RECORD, dict(RECORD, case_id="ignored", answer="")]
+    files = {"files": ("orders.json", json.dumps(rows))}
+    trace_id, = client.post("/api/import", files=files).json()["trace_ids"]
+    path = f"/api/traces/{trace_id}"
+    assert client.get(path + "/original").json() == RECORD
+    extra = dict(RECORD, case_id="second-order")
+    multiple = {"files": ("orders.jsonl", "\n".join(map(json.dumps, [*rows, extra])))}
+    replayed, second = client.post("/api/import", files=multiple).json()["trace_ids"]
+    assert replayed == trace_id
+    assert client.get(f"/api/traces/{second}/original").json() == extra
+    play = client.get(f"/api/playground/traces/{trace_id}").json()
+    assert play["capture"]["mode"] == "reconstructed"
+    assert play["parameters"]["temperature"] == 0.25 and "base_url" not in play["parameters"]
+    # Exercise historical rows with no retained upload.
+    other, = parse_upload(json.dumps(dict(RECORD, case_id="older")).encode(), "other.json")
+    old_id = app.state.store.add_trace(other)["id"]
+    assert client.get(f"/api/traces/{old_id}/original").json() == {"case_id": "older"}
+
+    monkeypatch.setattr(adapters, "__path__", [path for path in adapters.__path__ if path != str(installed)])
+    registry.registered_adapters.cache_clear()
+    restarted = TestClient(create_app(Settings(data_dir=tmp_path)))
+    assert "order_log" not in {f["id"] for f in restarted.get("/api/config").json()["trajectory_formats"]}
+    assert restarted.get(path + "/original").json() == RECORD
+    assert restarted.get(path + "/execution").json()["calls"][2]["has_request"]
+    with pytest.raises(ValueError, match="未安装轨迹适配器"):
+        registry.prepare_failure_trace(other)

@@ -1,19 +1,20 @@
 """Group GDEClaw lifecycle events for the shared call viewer."""
 
-from collections import defaultdict
-from base64 import b64decode
-from datetime import datetime, timezone
 import json
 import math
+from base64 import b64decode
+from collections import defaultdict
+from datetime import datetime, timezone
 
-from .diagnostic_content import payload
-from .adapters.gdeclaw import event_failed, object_value, ordered_records
-from .adapters.gdeclaw_blobs import BODY, BlobResolver, open_archive
-from .gdeclaw_performance import PERFORMANCE_FIELDS, capture_performance
-from .gdeclaw_reader import read_gdeclaw
-from .sources import span_display_layout
-from .execution_model import Event, SourceRef, StepSource, captured_span, execution, execution_view
-
+from ..body_references import BODY
+from ..diagnostic_content import obj, payload
+from ..execution_model import Event, SourceRef, StepSource, captured_span, execution, execution_view
+from ..execution_view import public_view, recorded_issue
+from ..span_layout import span_display_layout
+from .blobs import BlobResolver, open_archive
+from .events import event_failed, object_value, ordered_records
+from .performance import PERFORMANCE_FIELDS, capture_performance
+from .reader import read_gdeclaw
 
 LIFECYCLES = {"AGENT", "LLM", "TOOL", "COMPACTION", "APPROVAL"}
 START = (".started", ".requested")
@@ -305,3 +306,57 @@ def gdeclaw_sources(trace):
         earlier = first_steps.get(parent)
         sources[step] = (span_id, kind, owners[span_id], earlier if earlier is not None and earlier < step else None)
     return sources
+
+
+def _event_labels(data, mappings):
+    """Attach recorded lifecycle facts to the UI mapping, independent of diagnosis text."""
+    records = data["gdeclaw"]["records"]
+    for link in mappings:
+        number = mapped_record_number(data, link["step"])
+        if number is None:
+            continue
+        event = records[number - 1]
+        link["event_type"] = event["type"]
+        info = event.get("data")
+        if not isinstance(info, dict):
+            continue
+        execution = info.get("execution")
+        if isinstance(execution, dict) and type(execution.get("exit_code")) is int:
+            link["exit_code"] = execution["exit_code"]
+        if event["type"].startswith("approval.") and isinstance(info.get("decision"), str):
+            link["decision"] = info["decision"][:80]
+
+
+def _gdeclaw_milestone(records, call):
+    """Use only persisted index facts, never load bodies or infer delivery from success."""
+    for number in call["records"]:
+        event = records[number - 1]
+        kind = event["type"]
+        info = obj(event.get("data"))
+        if kind == "message.observed" and obj(info.get("message")).get("role") == "user":
+            return "user"
+        if kind == "context.compaction.completed" and info.get("changed") is not False:
+            return "compaction"
+        if kind == "context.input_changed":
+            before, after = info.get("before_count"), info.get("after_count")
+            reason = info.get("reason")
+            if (info.get("changed") is True or (before is not None and after is not None and before != after)
+                    or reason and reason != "unknown"):
+                return "context"
+    return None
+
+
+def gdeclaw_presentation(data, execution, summary):
+    view = execution.as_view()
+    source = data["gdeclaw"]
+    _event_labels(data, view["message_sources"])
+    for call in view["calls"]:
+        # Lifecycle status is already in the index. Do not inspect archived bodies for a summary.
+        call["recorded_issue"] = recorded_issue(call, inspect_output=False)
+        call["milestone"] = _gdeclaw_milestone(source["records"], call)
+        if source.get("archive"):
+            for key in ("raw", "resolved_completion", "records"):
+                call.pop(key, None)
+    if not summary:
+        view["performance_steps"] = performance_steps(data)
+    return public_view(view, summary, "milestone", "parent_id")

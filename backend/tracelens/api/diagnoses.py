@@ -215,7 +215,7 @@ def attach_diagnosis_routes(app, store, settings):
         feedback = store.completed_feedback(job_id)
         job = {**job, "result": public_report(project_synthesis(job["result"], step_count=len(trace["data"]["messages"]),
                                                                 outcome=trace["data"]["outcome"]))}
-        payload = {"trace": trace_with_source_summary(trace, include_gdeclaw=True), "job": {**job, "review_status": job_review_status(job, reviews)}, "reviews": reviews,
+        payload = {"trace": trace_with_source_summary(trace, for_export=True), "job": {**job, "review_status": job_review_status(job, reviews)}, "reviews": reviews,
                    "feedback": feedback, "feedback_history": store.feedback_history(job_id)}
         headers = {"Content-Disposition": f'attachment; filename="tianluo-diagnosis-{job_id[:8]}.{format}"'}
         if format == "json":

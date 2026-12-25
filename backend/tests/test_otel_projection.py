@@ -13,7 +13,7 @@ from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.engines.trajdebug.input import to_unified
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.otel_genai import INPUT, OPERATION, OUTPUT
+from tracelens.trajectories.protocols.otlp import INPUT, OPERATION, OUTPUT
 from tracelens.trajectories.conversation_view import conversation_view
 from tracelens.trajectories.registry import prepare_failure_trace
 

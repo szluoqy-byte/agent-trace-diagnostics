@@ -2,8 +2,8 @@
 
 from contextlib import nullcontext
 
-from .adapters.deepagent import call_scope
-from .adapters.otel_genai import INPUT, OUTPUT, projected_reply, wrapper_ids
+from .protocols.deepagent import call_scope
+from .protocols.otlp import INPUT, OUTPUT, projected_reply, wrapper_ids
 from .diagnostic_content import decoded, model_choice, obj
 from .execution_model import execution_trace
 from .quality_delivery import AGENT_KINDS, Delivery, candidate, end_time, model_kind, tool_kind

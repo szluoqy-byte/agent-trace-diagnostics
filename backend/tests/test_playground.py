@@ -5,12 +5,10 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-
 from tracelens.config import Settings
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.otel_genai import _attributes
 from tracelens.trajectories.ingest import normalize, parse_upload
-
+from tracelens.trajectories.protocols.otlp import read_attributes
 
 TEMPLATES = Path(__file__).parents[2] / "frontend" / "public" / "templates"
 
@@ -204,7 +202,7 @@ def test_otel_replay_keeps_text_around_tool_results_and_scopes_the_capture(tmp_p
     span = spans[-1]
     attrs = span["attributes"]
     field = next(a["value"] for a in attrs if a["key"] == "gen_ai.input.messages")
-    inputs = _attributes(attrs)["gen_ai.input.messages"]
+    inputs = read_attributes(attrs)["gen_ai.input.messages"]
     inputs[-1] = {"role": "user", "parts": [
         {"type": "text", "content": "before"},
         {"type": "tool_call_response", "id": "refund-42", "response": "ok"},
@@ -280,3 +278,19 @@ def test_preview_keeps_assistant_tool_context_and_respects_completion_budget(tmp
             "messages": messages, "model": "test", "stream": False, "top_p": 0.45,
             **(options or {"max_tokens": 2048}),
         }
+
+
+def test_archive_non_model_call_has_the_same_error_in_replay_and_packet_views(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path))
+    client = TestClient(app)
+    name = "gdeclaw-template.zip"
+    trace, = parse_upload((TEMPLATES / name).read_bytes(), name, workbench=True)
+    trace_id = app.state.store.add_trace(trace)["id"]
+    calls = client.get(f"/api/traces/{trace_id}/execution").json()["calls"]
+    span_id = next(call["span_id"] for call in calls if not call.get("has_request"))
+    url = f"/api/playground/traces/{trace_id}"
+    for route, params in ((url, {}), (url + "/packet", {"direction": "request"}),
+                          (url + "/packet", {"direction": "output"})):
+        response = client.get(route, params={"span_id": span_id, **params})
+        assert response.status_code == 404
+        assert response.json()["detail"] == "此调用没有可直接带入的模型请求。"

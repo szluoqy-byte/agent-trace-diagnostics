@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 from typing import Literal
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, model_validator
 from tracelens.contracts import Contract
@@ -11,8 +11,7 @@ from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.ingest import expanded_bytes, parse_upload, fingerprint
 from tracelens.trajectories.identity import has_source
-from tracelens.trajectories.registry import adapter_for, workbench_format_error
-from tracelens.trajectories.adapters import ImportExpansionLimit
+from tracelens.trajectories.registry import ImportExpansionLimit, adapter_for, workbench_format_error
 from tracelens.observability import log_event
 from tracelens.model_runtime.execution import selected_execution, snapshot, run_settings
 from tracelens.evaluation.samples import load_official_samples
@@ -163,7 +162,7 @@ def attach_task_routes(app, store, settings, job_view):
         if len(files)>50:
             raise HTTPException(413, '每次最多上传 50 个文件')
         total, count, expanded, results = 0, 0, 0, []
-        expanded_limit = settings.gdeclaw_import_max_bytes
+        expanded_limit = settings.archive_import_max_bytes
         for index,file in enumerate(files):
             content = await file.read(10*1024*1024+1)
             total += len(content)
@@ -451,7 +450,7 @@ def attach_task_routes(app, store, settings, job_view):
             if trace_id is not None and row['id'] not in trace_id:
                 continue
             trace = trace_in_scope(row['id'], run_id, row['job_id'])
-            items.append({'trace':trace_with_source_summary(trace, include_gdeclaw=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
+            items.append({'trace':trace_with_source_summary(trace, for_export=True), 'job':job_view(row['job_id']) if row['job_id'] else None,
                           'attempts':[{'job':job_view(a['id']),'feedback_history':store.feedback_history(a['id'])} for a in store.item_attempts(run_id,row['id'])]})
         payload = {'schema_version':1,'task':require_task(task_id),'analysis':run,'trajectories':items}
         return Response(json.dumps(payload,ensure_ascii=False,indent=2), media_type='application/json',

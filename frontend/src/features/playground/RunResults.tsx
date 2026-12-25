@@ -110,7 +110,7 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
     if(!item&&!original)return null
     const finish=original?.finish_reason??source?.capture?.finish_reason
     const content=original?.message.content
-    const candidates=!item && original?.format==='otel_genai' && Array.isArray(content)
+    const candidates=!item && Array.isArray(content)
       && content.length>1 && content.every(candidate=>record(candidate).role==='assistant') ? content : null
     return <section className="pg-answer">
       {comparing?<header>

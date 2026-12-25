@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from base64 import b64encode
-from tracelens.trajectories.agent_identity import AgentOwnership
+from tracelens.trajectories.agent_identity import legacy_entry
 from tracelens.diagnosis.review_policy import active_reviews
 from tracelens.trajectories.models import OriginalFile, Trajectory
 from tracelens.storage.deletion import DeletionStore
@@ -93,7 +93,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             for row in db.execute('''SELECT id,data FROM traces
                 WHERE json_extract(data,'$.agent_identity') IS NULL
                 AND (json_type(data,'$.deepagent')='object' OR json_type(data,'$.otel')='object')'''):
-                if identity := AgentOwnership(json.loads(row['data'])).entry():
+                if identity := legacy_entry(json.loads(row['data'])):
                     db.execute("UPDATE traces SET data=json_set(data,'$.agent_identity',json(?)) WHERE id=?",
                                (identity.model_dump_json(), row['id']))
             db.execute('INSERT INTO workspace_meta VALUES (?,?)', (key, '1'))

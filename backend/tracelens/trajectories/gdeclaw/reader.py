@@ -1,14 +1,14 @@
 """Read selected events from a GDEClaw archive without hydrating the session."""
 
+import json
 from base64 import b64decode
 from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
-import json
 from threading import Lock
 
-from .adapters.gdeclaw import object_value, ordered_records
-from .adapters.gdeclaw_blobs import BODY, JSON_OPTIONS, MAX_BLOB_TOTAL, ArchiveBodyLimit, BlobResolver, open_archive
-
+from ..body_references import BODY
+from .blobs import JSON_OPTIONS, MAX_BLOB_TOTAL, ArchiveBodyLimit, BlobResolver, open_archive
+from .events import object_value, ordered_records
 
 EVENT_CACHE_BYTES = 32 * 1024 * 1024
 _event_cache = OrderedDict()

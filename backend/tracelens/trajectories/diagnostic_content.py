@@ -6,6 +6,12 @@ import json
 FAILURE_REASONS = {"content_filter", "error", "failed", "ai_security_guard_input", "ai_security_guard_output"}
 
 
+def content_text(value):
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def decoded(value):
     if isinstance(value, str):
         try:

@@ -1,6 +1,9 @@
 import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
-from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
+from collections import defaultdict
+
+from tracelens.config import ARCHIVE_IMPORT_MAX_BYTES
+
 from .identity import fingerprint as fingerprint
 from .models import Message, OriginalFile, Trajectory
 from .originals import retain_json
@@ -75,13 +78,13 @@ def unique_adapter(matches):
 
 
 def parse_upload(content: bytes, filename: str, *, workbench=False,
-                 expanded_archive_limit=GDECLAW_IMPORT_MAX_BYTES) -> list[Trajectory]:
+                 expanded_archive_limit=ARCHIVE_IMPORT_MAX_BYTES) -> list[Trajectory]:
     adapters = registered_adapters().values()
     files = [a for a in adapters if a.matches_file and a.matches_file(content, filename)]
     binary = unique_adapter([a for a in files if not a.file_fallback] or files)
     if binary:
         traces = binary.bind(binary.parse_file(content, filename, expanded_archive_limit))
-        if workbench and len(traces) == 1 and not traces[0].gdeclaw:
+        if workbench and len(traces) == 1 and not binary.stores_file and traces[0].original_file is None:
             extension = "zip" if ".zip" in binary.extensions and content.startswith(b"PK") else "bin"
             traces[0].original_file = OriginalFile(extension=extension, content=content)
         return traces
@@ -115,14 +118,14 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
         adapter = registered_adapters()[format_id]
         converted = adapter.bind(adapter.convert_batch(batch, filename))
         if workbench:
-            retain_json(converted, batch, content if len(batch) == len(records) else None, jsonl)
+            retain_json(adapter, converted, batch, content if len(batch) == len(records) else None, jsonl)
         traces.extend(converted)
     for index, (adapter, record) in enumerate(singles, 1):
         name = filename if len(records) == 1 else f"{filename}:{index}"
         if adapter:
             converted = adapter.bind(adapter.convert(record, name))
             if workbench:
-                retain_json(converted, [record], content if len(records) == 1 else None, jsonl)
+                retain_json(adapter, converted, [record], content if len(records) == 1 else None, jsonl)
             traces.extend(converted)
         elif workbench:
             raise ValueError(workbench_format_error())
@@ -132,5 +135,16 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
 
 
 def expanded_bytes(traces: list[Trajectory]) -> int:
-    return sum(a.expanded_bytes([t for t in traces if t.format_id == a.id])
-               for a in registered_adapters().values() if a.expanded_bytes)
+    groups = defaultdict(list)
+    for trace in traces:
+        groups[trace.format_id].append(trace)
+    total = 0
+    adapters = registered_adapters()
+    for format_id, group in groups.items():
+        adapter = adapters.get(format_id)
+        if adapter and adapter.expanded_bytes:
+            size = adapter.expanded_bytes(group)
+            if type(size) is not int or size < 0:
+                raise ValueError(f"{adapter.label} 适配器返回的展开大小无效")
+            total += size
+    return total

@@ -78,6 +78,19 @@ it('renders captured response blocks and live replies as readable content',async
   expect(container.querySelector('.playground-output pre')).toBeNull()
 })
 
+it('loads the selected output packet on demand for an installed archive format',async()=>{
+  vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({
+    ...source,original_output:{format:'order_bundle',body:'',is_json:true,message:{content:'回复节选'}},
+  }).mockResolvedValueOnce({body:'完整的订单回复',is_json:true,next_offset:null})
+  render(page())
+  await screen.findByText('回复节选')
+  const packet='/playground/traces/t/packet?span_id=b&direction=output&offset=0'
+  expect(vi.mocked(api).mock.calls.some(([path])=>path===packet)).toBe(false)
+  click('原始输出报文')
+  await screen.findByText('完整的订单回复')
+  expect(vi.mocked(api).mock.calls.some(([path])=>path===packet)).toBe(true)
+})
+
 it('renders separate captured OTel candidates from their text parts',async()=>{
   vi.mocked(api).mockResolvedValueOnce({items:connections}).mockResolvedValueOnce({
     ...source,original_output:{...source.original_output,message:{content:[

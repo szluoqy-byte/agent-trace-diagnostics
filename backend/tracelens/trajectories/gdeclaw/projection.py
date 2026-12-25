@@ -3,17 +3,20 @@
 import hashlib
 import json
 
-from tracelens.trajectories.diagnostic_content import decoded, payload
-from tracelens.trajectories.adapters.gdeclaw import (
-    blob_count, event_failed, event_message, evidence_content, object_value, tool_evidence_result,
+from ..body_references import BODY, UNAVAILABLE, blob_count
+from ..body_references import FIELDS as BLOB_FIELDS
+from ..diagnostic_content import decoded, payload
+from ..execution_model import execution_trace
+from .blobs import MESSAGE_LISTS, ArchiveBodyLimit, BlobResolver
+from .events import (
+    event_failed,
+    event_message,
+    evidence_content,
+    object_value,
+    tool_evidence_result,
 )
-from tracelens.trajectories.adapters.gdeclaw_blobs import (
-    ArchiveBodyLimit, BlobResolver, BODY, FIELDS as BLOB_FIELDS, MESSAGE_LISTS, UNAVAILABLE,
-)
-from tracelens.trajectories.gdeclaw_performance import without_performance
-from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
-from tracelens.trajectories.execution_model import execution_trace
-
+from .performance import without_performance
+from .reader import read_gdeclaw
 
 PROJECTION_VERSION = "gdeclaw-evidence-v7"
 BODY_BYTES = 128 * 1024

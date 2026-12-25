@@ -9,7 +9,7 @@ from typing import Literal
 from .diagnostic_content import decoded
 from .identity import source_ref
 from .models import Trajectory, trajectory_format
-from .registry import registered_adapters
+from .registry import reader_for
 
 
 @dataclass(frozen=True, eq=False)
@@ -172,7 +172,7 @@ def portable_view(data):
 
 def execution_trace(trace: Trajectory | dict, *, hydrate=False) -> ExecutionTrace:
     data = trace.model_dump() if isinstance(trace, Trajectory) else trace
-    adapter = registered_adapters().get(trajectory_format(data))
+    adapter = reader_for(data)
     if adapter and adapter.normalize:
         return adapter.normalize(data, hydrate)
     view = adapter.execution(data) if adapter and adapter.execution else portable_view(data)

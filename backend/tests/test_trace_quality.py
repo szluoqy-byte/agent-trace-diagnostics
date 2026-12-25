@@ -13,7 +13,7 @@ from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.main import create_app
 from tracelens.trajectories.ingest import parse_upload
-from tracelens.trajectories.adapters.otel_genai import INPUT, OUTPUT, _attributes
+from tracelens.trajectories.protocols.otlp import INPUT, OUTPUT, read_attributes
 
 from test_diagnosis_engines import agentdebugx_answer
 from test_trajdebug import pipeline_trace, provider
@@ -111,7 +111,7 @@ def test_otel_does_not_reuse_previous_answer_after_new_user_message():
     model = json.loads(json.dumps(spans[-1]))
     end = int(model["endTimeUnixNano"])
     model.update(spanId="0000000000000004", startTimeUnixNano=str(end + 100), endTimeUnixNano=str(end + 200))
-    attrs = _attributes(model["attributes"])
+    attrs = read_attributes(model["attributes"])
     messages = [*attrs[INPUT], *attrs[OUTPUT], {"role": "user", "content": "Another order"}]
     model["attributes"] = [attr for attr in model["attributes"] if attr["key"] not in {INPUT, OUTPUT}]
     model["attributes"].append({"key": INPUT, "value": {"stringValue": json.dumps(messages)}})

@@ -1,19 +1,24 @@
 """Summarize stored provenance and map DeepAgent spans to canonical steps."""
 
-from .adapters.deepagent import finish_reason, span_kind, span_timeline, span_title
 from .diagnostic_content import obj
 from .execution_model import execution_trace
-from .models import trajectory_format
-from .registry import registered_adapters
+from .protocols.deepagent import finish_reason, span_kind, span_title
+from .registry import reader_for
+from .span_layout import span_display_layout
 
 
-def trace_with_source_summary(trace, *, include_gdeclaw=False):
+def trace_with_source_summary(trace, *, for_export=False):
+    """Redact private storage fields even when a source plugin is absent.
+
+    Historical JSON exports include their event index. Normal views only need its count.
+    """
     data = trace["data"]
     if source := data.get("adapter_source"):
-        adapter = registered_adapters().get(trajectory_format(data))
-        summary = {"version": source["version"], "has_calls": bool(source.get("calls") or (adapter and (adapter.normalize or adapter.execution)))}
+        adapter = reader_for(data)
+        has_calls = bool(source.get("calls") or (adapter and (adapter.normalize or adapter.execution)))
+        summary = {"version": source["version"], "has_calls": has_calls}
         return {**trace, "data": {**data, "adapter_source": summary}}
-    if (gdeclaw := data.get("gdeclaw")) and not include_gdeclaw:
+    if (gdeclaw := data.get("gdeclaw")) and not for_export:
         summary = {"session_id": gdeclaw["session_id"], "record_count": len(gdeclaw["records"]),
                    "warnings": gdeclaw["warnings"]}
         if archive := gdeclaw.get("archive"):
@@ -24,22 +29,6 @@ def trace_with_source_summary(trace, *, include_gdeclaw=False):
         return trace
     summary = {"trace_id": source["trace_id"], "span_count": len({span["span_id"] for span in source["spans"]})}
     return {**trace, "data": {**trace["data"], "deepagent": summary}}
-
-
-def span_display_layout(spans):
-    by_id = {span["span_id"]: span for span in spans}
-    try:
-        ordered_ids = [span_id for span_id, event in span_timeline(by_id) if event == "start"]
-    except ValueError:
-        # Historical imports can contain cycles accepted by older converters.
-        ordered_ids = sorted(by_id, key=lambda span_id: (by_id[span_id]["start_time"], span_id))
-    origin = min((span["start_time"] for span in by_id.values()), default=0)
-    depths = {}
-    for span_id in ordered_ids:
-        span = by_id[span_id]
-        depth = depths.get(span.get("parent_id"), -1) + 1
-        depths[span_id] = depth
-        yield span, span["start_time"] - origin, span["end_time"] - origin, depth
 
 
 def deepagent_sources(trace):

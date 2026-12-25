@@ -3,24 +3,31 @@
 Only a validated serial history may become failure-engine input. Other valid traces
 keep the recorded spans and an inspection index, never a fabricated conversation.
 """
-from collections import defaultdict
-from dataclasses import dataclass
+
 import json
 import re
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import groupby
 
-from tracelens.trajectories.diagnostic_content import chat_body
-from tracelens.trajectories.agent_identity import AgentOwnership
-from tracelens.trajectories.models import Message, OTelProvenance, OTelSource, RuntimeInput, Trajectory
+from ..agent_identity import AgentOwnership, otel_span
+from ..conversation_view import turn_page
+from ..diagnosis_sources import DiagnosisSource
+from ..diagnostic_content import decoded, payload
+from ..execution_model import execution_trace
+from ..models import Message, OTelProvenance, RuntimeInput, Trajectory
+from ..originals import json_file
+from ..protocols import otlp
+from ..protocols.otlp import INPUT, MODEL_OPS, OPERATION, OUTPUT, SYSTEM, TOOLS, Span
+from ..registry import TrajectoryAdapter, UploadTemplate
+from ..replay import ReplayCapture, ReplaySource, output_fields
+from ..snapshots import refresh_projection
+from ..span_conversation import otel_turns
+from ..span_execution import otel_execution, otel_presentation
+from ..span_quality import otel_quality
 
-
-INPUT = "gen_ai.input.messages"
-OUTPUT = "gen_ai.output.messages"
-SYSTEM = "gen_ai.system_instructions"
 PROJECTION_VERSION = "otel-evidence-v3"
 OBSERVED_VERSION = "otel-observed-v1"
-OPERATION = "gen_ai.operation.name"
-MODEL_OPS = {"chat", "text_completion", "generate_content"}
-TOOLS = "gen_ai.tool.definitions"
 FRAMEWORK = (
     f"{PROJECTION_VERSION}. Finish reasons qualify a response, not a subsequent user instruction. "
     "A serial agent trajectory reconstructed from captured OpenTelemetry GenAI messages. "
@@ -36,226 +43,6 @@ def is_otlp(data):
     # Its explicit message format retains priority for backwards compatibility.
     return (isinstance(data, dict) and "resourceSpans" in data
             and not any(key in data for key in ("messages", "traj", "events", "trajectory")))
-
-
-def _array(value, where):
-    if not isinstance(value, list):
-        raise ValueError(f"OTel {where} 必须是数组")
-    return value
-
-
-def _object(value, where):
-    if not isinstance(value, dict):
-        raise ValueError(f"OTel {where} 必须是对象")
-    return value
-
-
-def _attributes(entries):
-    result = {}
-    for entry in _array(entries, "attributes"):
-        _object(entry, "attribute")
-        key = entry.get("key")
-        if not isinstance(key, str) or not key or key in result:
-            raise ValueError("OTel attribute key 必须非空且不能重复")
-        result[key] = _value(entry.get("value", {}))
-    return result
-
-
-def _value(value):
-    _object(value, "AnyValue")
-    if not value:
-        return None
-    if len(value) != 1:
-        raise ValueError("OTel AnyValue 必须只包含一种类型")
-    key, item = next(iter(value.items()))
-    if key == "arrayValue":
-        return [_value(v) for v in _array(_object(item, key).get("values", []), key)]
-    if key == "kvlistValue":
-        return _attributes(_object(item, key).get("values", []))
-    if key in {"stringValue", "bytesValue"} and isinstance(item, str):
-        return item
-    if key == "boolValue" and type(item) is bool:
-        return item
-    if key == "intValue" and not isinstance(item, bool) and re.fullmatch(r"-?\d+", str(item)):
-        return int(item)
-    if key == "doubleValue" and type(item) in {int, float}:
-        return item
-    raise ValueError(f"OTel AnyValue 类型或值不合法：{key}")
-
-
-def _structured(value, field):
-    # Older instrumentations encode the structured attribute as a JSON string.
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"OTel {field} 不是有效的 JSON 内容") from exc
-    return value
-
-
-def _json(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def _parts(parts):
-    text = []
-    for part in _array(parts, "message.parts"):
-        _object(part, "message part")
-        kind = part.get("type")
-        if kind == "text" and isinstance(part.get("content"), str):
-            text.append(part["content"])
-        elif kind == "tool_call" and isinstance(part.get("name"), str):
-            text.append(_json({k: part.get(k) for k in ("type", "id", "name", "arguments")}))
-        elif kind == "tool_call_response" and "response" in part:
-            text.append(_json({k: part[k] for k in ("type", "id", "name", "response", "is_error") if k in part}))
-        else:
-            # A text-only detector must not invent descriptions of media/opaque state.
-            raise ValueError(f"OTel 暂不支持消息部分 {kind!r}，请提供文本及工具调用消息")
-    return "\n".join(text)
-
-
-def _messages(items, field):
-    result = []
-    for raw in items:
-        _object(raw, field + " message")
-        role = raw.get("role", "assistant" if field == OUTPUT else None)
-        if not isinstance(role, str) or role not in {"user", "system", "assistant", "tool"}:
-            raise ValueError(f"OTel 消息 role 不合法：{role!r}")
-        if "parts" in raw:
-            content = _parts(raw["parts"])
-        elif isinstance(raw.get("content"), str):
-            content = raw["content"]
-        elif role == "assistant" and raw.get("content") is None and any(
-                raw.get(k) for k in ("tool_calls", "function_call", "refusal", "structured_output")):
-            content = ""
-        else:
-            raise ValueError("OTel 消息需要 parts 数组或文本 content")
-        # Some OTLP exporters retain OpenAI-style fields next to plain content.
-        content = chat_body(raw, content)
-        result.append({"role": role, "content": content, "name": str(raw.get("name") or "")})
-    return result
-
-
-def _tool_results(message):
-    if "parts" not in message:
-        key = message.get("tool_call_id")
-        if isinstance(key, str) and key:
-            yield key, message["content"]
-        return
-    for part in message["parts"]:
-        key = part.get("id")
-        if part["type"] == "tool_call_response" and isinstance(key, str) and key and part["response"] is not None:
-            yield key, part["response"]
-
-
-def response_finish(attrs):
-    reasons = attrs.get("gen_ai.response.finish_reasons")
-    if isinstance(reasons, str) and reasons.lstrip().startswith("["):
-        try:
-            reasons = json.loads(reasons)
-        except ValueError:
-            return None
-    if isinstance(reasons, list):
-        return ", ".join(item for item in reasons if isinstance(item, str) and item) or None
-    return reasons if isinstance(reasons, str) else None
-
-
-def _identity(message):
-    # Match a history position, never globally remove repeated text.
-    return message["role"], message["content"]
-
-
-@dataclass
-class Span:
-    raw: dict
-    resource: dict
-    scope: dict
-    location: str
-    attrs: dict
-    start: int
-    end: int
-
-    @property
-    def id(self):
-        return self.raw["spanId"].lower()
-
-    @property
-    def trace_id(self):
-        return self.raw["traceId"].lower()
-
-    @property
-    def parent_id(self):
-        return self.raw.get("parentSpanId", "").lower()
-
-    def ref(self, attribute, index=None):
-        return OTelSource(trace_id=self.trace_id, span_id=self.id, attribute=attribute, message_index=index)
-
-
-def _timestamp(value, where="span startTimeUnixNano/endTimeUnixNano"):
-    if isinstance(value, bool) or not re.fullmatch(r"\d+", str(value)) or not 0 < int(value) < 2**64:
-        raise ValueError(f"OTel {where} 需要有效的纳秒时间")
-    return int(value)
-
-
-def _validate_ids(record, where):
-    for key, width in (("traceId", 32), ("spanId", 16)):
-        identifier = record.get(key)
-        if (not isinstance(identifier, str) or not re.fullmatch(rf"[a-fA-F0-9]{{{width}}}", identifier)
-                or int(identifier, 16) == 0):
-            raise ValueError(f"OTel {where} {key} 必须为非零的 {width} 位十六进制字符串")
-
-
-def _validate_events_and_links(raw):
-    for event in _array(raw.get("events", []), "events"):
-        _object(event, "event")
-        if not isinstance(event.get("name"), str) or not event["name"].strip():
-            raise ValueError("OTel event.name 必须是非空字符串")
-        if "timeUnixNano" in event:
-            _timestamp(event["timeUnixNano"], "event.timeUnixNano")
-        _attributes(event.get("attributes", []))
-    for link in _array(raw.get("links", []), "links"):
-        _validate_ids(_object(link, "link"), "link")
-        _attributes(link.get("attributes", []))
-
-
-def _read_spans(envelopes):
-    groups = defaultdict(dict)
-    for doc, envelope in enumerate(envelopes):
-        for ri, resource in enumerate(_array(envelope["resourceSpans"], "resourceSpans")):
-            _object(resource, "resourceSpans item")
-            resource_info = _object(resource.get("resource", {}), "resource")
-            _attributes(resource_info.get("attributes", []))
-            for si, scope in enumerate(_array(resource.get("scopeSpans", []), "scopeSpans")):
-                _object(scope, "scopeSpans item")
-                scope_info = _object(scope.get("scope", {}), "scope")
-                _attributes(scope_info.get("attributes", []))
-                for pi, raw in enumerate(_array(scope.get("spans", []), "spans")):
-                    _object(raw, "span")
-                    _validate_ids(raw, "span")
-                    _validate_events_and_links(raw)
-                    if "name" in raw and not isinstance(raw["name"], str):
-                        raise ValueError("OTel span.name 必须是字符串")
-                    if "kind" in raw and type(raw["kind"]) not in (str, int):
-                        raise ValueError("OTel span.kind 必须是字符串或整数")
-                    status = _object(raw.get("status", {}), "span.status")
-                    if "code" in status and type(status["code"]) not in (str, int):
-                        raise ValueError("OTel span.status.code 必须是字符串或整数")
-                    start, end = _timestamp(raw.get("startTimeUnixNano")), _timestamp(raw.get("endTimeUnixNano"))
-                    if end < start:
-                        raise ValueError("OTel span 结束时间早于开始时间")
-                    parent = raw.get("parentSpanId", "")
-                    if not isinstance(parent, str) or (parent and not re.fullmatch(r"[a-fA-F0-9]{16}", parent)):
-                        raise ValueError("OTel parentSpanId 必须是 16 位十六进制字符串")
-                    span = Span(raw, resource_info, scope_info,
-                                f"document[{doc}].resourceSpans[{ri}].scopeSpans[{si}].spans[{pi}]",
-                                _attributes(raw.get("attributes", [])), start, end)
-                    previous = groups[span.trace_id].get(span.id)
-                    if previous and (previous.raw != raw or previous.resource != resource_info or previous.scope != scope_info):
-                        raise ValueError(f"OTel spanId {span.id} 存在冲突的重复记录")
-                    groups[span.trace_id][span.id] = previous or span
-                    if len(groups) > 50 or len(groups[span.trace_id]) > 20000:
-                        raise ValueError("OTel 单次最多 50 条 trace，每条最多 20000 个 span")
-    return groups
 
 
 class _NotLinear(Exception):
@@ -278,14 +65,14 @@ def _capture(span):
     attrs = span.attrs
     if OPERATION in attrs and (not isinstance(attrs[OPERATION], str) or not attrs[OPERATION].strip()):
         raise ValueError(f"OTel {OPERATION} 必须是非空字符串")
-    raw_inputs = _array(_structured(attrs.get(INPUT, []), INPUT), INPUT)
-    raw_outputs = _array(_structured(attrs.get(OUTPUT, []), OUTPUT), OUTPUT)
-    inputs = _messages(raw_inputs, INPUT)
-    outputs = _messages(raw_outputs, OUTPUT)
+    raw_inputs = otlp.require_array(otlp.structured_value(attrs.get(INPUT, []), INPUT), INPUT)
+    raw_outputs = otlp.require_array(otlp.structured_value(attrs.get(OUTPUT, []), OUTPUT), OUTPUT)
+    inputs = otlp.parse_messages(raw_inputs, INPUT)
+    outputs = otlp.parse_messages(raw_outputs, OUTPUT)
     instructions = []
     if SYSTEM in attrs:
-        instructions.append({"role": "system", "name": "", "content": _parts(_structured(attrs[SYSTEM], SYSTEM))})
-    return _Capture(raw_inputs, inputs, raw_outputs, outputs, instructions, _structured(attrs.get(TOOLS), TOOLS))
+        instructions.append({"role": "system", "name": "", "content": otlp.parts_text(otlp.structured_value(attrs[SYSTEM], SYSTEM))})
+    return _Capture(raw_inputs, inputs, raw_outputs, outputs, instructions, otlp.structured_value(attrs.get(TOOLS), TOOLS))
 
 
 def _entry_agents(spans):
@@ -325,8 +112,8 @@ def _confirmed_wrapper(outer, inner, captures):
             or outer.raw.get("links") or inner.raw.get("links")
             or str(outer.raw.get("status", {}).get("code")).lower() in {"2", "error", "failed", "status_code_error"}):
         return False
-    finish = response_finish(outer.attrs)
-    if finish and finish.lower() not in {"stop", "end_turn"} and finish != response_finish(inner.attrs):
+    finish = otlp.response_finish(outer.attrs)
+    if finish and finish.lower() not in {"stop", "end_turn"} and finish != otlp.response_finish(inner.attrs):
         return False
     for key in ("gen_ai.agent.id", "gen_ai.agent.name", "gen_ai.conversation.id", "gen_ai.request.model",
                 "gen_ai.response.id", "gen_ai.response.model", "gen_ai.provider.name", SYSTEM, TOOLS):
@@ -391,25 +178,13 @@ def _serial_calls(spans, captures):
     return calls, wrappers, len(leaves) < len(candidates)
 
 
-def wrapper_ids(edges):
-    """Only a corroborating wrapper has a secondary OUTPUT, never a history snapshot."""
-    return {edge.span_id for edge in edges if edge.field == OUTPUT and not edge.primary}
-
-
-def projected_reply(raw):
-    """Read a verified assistant OUTPUT edge without rewriting the captured packet."""
-    if isinstance(raw, dict) and raw.get("role") in (None, "user"):
-        return {**raw, "role": "assistant"}
-    return raw
-
-
 def _assistant_output(call, output, raw, wrapper):
     if output["role"] != "assistant" and not (wrapper and output["role"] == "user"):
         raise _NotLinear(f"span {call.id} 输出角色为 {output['role']}，缺少可确认 assistant 回复的证据")
     if "role" not in raw and (call.attrs.get(OPERATION) not in MODEL_OPS or raw.get("tool_call_id")
                               or any(p["type"] == "tool_call_response" for p in raw.get("parts", []))):
         raise _NotLinear(f"span {call.id} 输出缺少角色，无法确认模型回复")
-    return {**projected_reply(output), "name": output["name"] or str(call.attrs.get("gen_ai.agent.name") or "")}
+    return {**otlp.projected_reply(output), "name": output["name"] or str(call.attrs.get("gen_ai.agent.name") or "")}
 
 
 def _serial_projection(spans, captures):
@@ -426,7 +201,7 @@ def _serial_projection(spans, captures):
     def append(item, span, field, index):
         if len(messages) >= 20000:
             raise ValueError("OTel 转换后消息数超过每条轨迹 20000 条上限")
-        history.append(_identity(item))
+        history.append(otlp.message_identity(item))
         ref = span.ref(field, index)
         messages.append(Message(step=len(messages), **item,
                                 source_step=f"{span.trace_id}/{span.id}/{field}/{index}", source_refs=[ref],
@@ -446,7 +221,7 @@ def _serial_projection(spans, captures):
         duplicate_system = bool(instructions and inputs[0]["role"] == "system" and inputs[0]["content"] == instructions[0]["content"])
         snapshot = ([] if duplicate_system else instructions) + inputs
         refs = ([] if duplicate_system else [(SYSTEM, None)] * len(instructions)) + [(INPUT, i) for i in range(len(inputs))]
-        incoming = [_identity(m) for m in snapshot]
+        incoming = [otlp.message_identity(m) for m in snapshot]
         current = None
         if task is None:
             current = next((i for i in reversed(range(len(snapshot))) if snapshot[i]["role"] == "user"), None)
@@ -465,8 +240,8 @@ def _serial_projection(spans, captures):
                 messages[i].judgable = False
             field, index = refs[i]
             if field == INPUT and snapshot[i]["role"] == "tool":
-                for key, result in _tool_results(raw_inputs[index]):
-                    observations[key].append((i, call.start, _json(result)))
+                for key, result in otlp.tool_results(raw_inputs[index]):
+                    observations[key].append((i, call.start, otlp.json_text(result)))
         if duplicate_system:
             messages[0].source_refs.append(call.ref(SYSTEM))
         if wrapper:
@@ -475,7 +250,7 @@ def _serial_projection(spans, captures):
                 message.source_refs.append(wrapper.ref(INPUT, index))
         raw_outputs, outputs = capture.raw_outputs, capture.outputs
         if outputs and TOOLS in call.attrs:
-            schema = _json(capture.definitions)
+            schema = otlp.json_text(capture.definitions)
             context = (call.attrs.get("gen_ai.agent.id"), call.attrs.get("gen_ai.agent.name"), schema)
             if last_schema and last_schema[0] == context:
                 schema = f"Same tool definitions as step #{last_schema[1]}."
@@ -494,7 +269,7 @@ def _serial_projection(spans, captures):
                 if corrected:
                     warnings.append(f"span {'、'.join(corrected)} 的输出标为 user，经交叉核对按 assistant 解析，原始报文保留。")
             output = _assistant_output(call, output, raw, wrapper)
-            finish = raw.get("finish_reason") or raw.get("finished_reason") or response_finish(call.attrs)
+            finish = raw.get("finish_reason") or raw.get("finished_reason") or otlp.response_finish(call.attrs)
             if isinstance(finish, str) and finish.strip() and finish.lower() not in {"stop", "end_turn", "tool_calls"}:
                 finish_notes[len(messages)] = finish
             append(output, call, OUTPUT, i)
@@ -517,10 +292,10 @@ def _serial_projection(spans, captures):
         raw = span.attrs.get("gen_ai.tool.call.result")
         if not isinstance(call_id, str) or not call_id or raw is None:
             continue
-        accepted = {_json(raw)}
+        accepted = {otlp.json_text(raw)}
         if isinstance(raw, str):
             try:
-                accepted.add(_json(json.loads(raw)))
+                accepted.add(otlp.json_text(json.loads(raw)))
             except json.JSONDecodeError:
                 pass
         matched = False
@@ -614,7 +389,7 @@ def _convert_trace(spans, filename):
                       dataset="otel_genai", task_description=task, messages=messages, source=filename,
                       agent_framework_description=framework, runtime_inputs=runtime_inputs, otel=provenance,
                       linear_error=error,
-                      agent_identity=AgentOwnership({'otel': {'spans': provenance.spans}}).entry())
+                      agent_identity=AgentOwnership(map(otel_span, provenance.spans)).entry())
 
 
 def rebuild_import(source, filename):
@@ -623,8 +398,8 @@ def rebuild_import(source, filename):
     for entry in source.spans:
         raw = entry["span"]
         span = Span(raw, entry.get("resource", {}), entry.get("scope", {}), entry["location"],
-                    _attributes(raw.get("attributes", [])), _timestamp(raw["startTimeUnixNano"]),
-                    _timestamp(raw["endTimeUnixNano"]))
+                    otlp.read_attributes(raw.get("attributes", [])), otlp.timestamp_ns(raw["startTimeUnixNano"]),
+                    otlp.timestamp_ns(raw["endTimeUnixNano"]))
         spans[span.id] = span
     return _convert_trace(spans, filename)
 
@@ -632,10 +407,146 @@ def rebuild_import(source, filename):
 def convert_envelopes(envelopes, filename):
     """One trajectory per traceId, joining OTLP JSONL batches within this file."""
     traces = []
-    for spans in _read_spans(envelopes).values():
+    for spans in otlp.read_spans(envelopes).values():
         if not any(any(k.startswith("gen_ai.") for k in s.attrs) for s in spans.values()):
             continue
         traces.append(_convert_trace(spans, filename))
     if not traces:
         raise ValueError("OTel 文件没有包含 gen_ai.* 属性的 GenAI trace")
     return traces
+
+
+def partition_records(envelopes):
+    """Split even within one scope. Non-GenAI traces can be skipped by the importer."""
+    documents = defaultdict(list)
+    for envelope in envelopes:
+        resources = defaultdict(list)
+        for resource in envelope["resourceSpans"]:
+            scopes = defaultdict(list)
+            for scope in resource.get("scopeSpans", []):
+                spans = defaultdict(list)
+                for span in scope.get("spans", []):
+                    spans[span["traceId"].lower()].append(span)
+                for key, items in spans.items():
+                    scopes[key].append({**scope, "spans": items})
+            for key, items in scopes.items():
+                resources[key].append({**resource, "scopeSpans": items})
+        for key, items in resources.items():
+            documents[key].append({**envelope, "resourceSpans": items})
+    if len(documents) == 1:
+        # Empty scopes and other file-level metadata still belong to this single trace.
+        return {next(iter(documents)): envelopes}
+    return documents
+
+
+def _stored_otlp(spans):
+    """Restore envelope order from the locations saved before original files were retained."""
+    positioned = []
+    for index, item in enumerate(spans):
+        indices = re.findall(r"\[(\d+)\]", item.get("location") or "")
+        position = tuple(map(int, indices)) if len(indices) == 4 else (0, index, 0, 0)
+        positioned.append((position, item))
+    positioned.sort(key=lambda row: row[0])
+    documents = []
+    for _, document in groupby(positioned, key=lambda row: row[0][0]):
+        resources = []
+        for _, resource in groupby(document, key=lambda row: row[0][1]):
+            rows = list(resource)
+            scopes = []
+            for _, scope in groupby(rows, key=lambda row: row[0][2]):
+                entries = [item for _, item in scope]
+                scopes.append({"scope": entries[0].get("scope", {}), "spans": [e.get("span", e) for e in entries]})
+            resources.append({"resource": rows[0][1].get("resource", {}), "scopeSpans": scopes})
+        documents.append({"resourceSpans": resources})
+    return documents
+
+
+def restore_original(data, jsonl):
+    if spans := (data.get("otel") or {}).get("spans"):
+        return json_file(_stored_otlp(spans), jsonl)
+    return None
+
+
+def refresh(trace):
+    source = trace.otel
+    if not source or not source.spans or source.adapter_version == PROJECTION_VERSION:
+        return trace, None
+    updated = rebuild_import(source, trace.source)
+    if updated.linear_error:
+        # Never substitute a display-only span index for an older message snapshot.
+        raise ValueError(updated.linear_error)
+    return refresh_projection(trace, updated, PROJECTION_VERSION,
+                              otel=updated.otel, runtime_inputs=updated.runtime_inputs,
+                              task_description=updated.task_description)
+
+
+def otel_diagnosis_sources(trace: Trajectory) -> dict[int, DiagnosisSource]:
+    refs = defaultdict(list)
+    if trace.otel and trace.otel.spans:
+        # Execution identifiers are normalized for joining spans. Preserve the
+        # original ID spelling and trace association in the engine's contract.
+        original = {(m.step, r.span_id.lower(), r.attribute, r.message_index): r
+                    for m in trace.messages for r in m.source_refs}
+        for edge in execution_trace(trace).step_sources:
+            ref = original[edge.step, edge.span_id, edge.field, edge.message_index]
+            refs[edge.step].append(ref.model_dump())
+    else:
+        # Older stored reports can retain message citations without the spans.
+        for message in trace.messages:
+            if message.source_refs:
+                refs[message.step] = [ref.model_dump() for ref in message.source_refs]
+    # Tool names and span titles are not agent identities.
+    return {
+        message.step: DiagnosisSource(
+            agent_name=message.name if message.role == "assistant" else None,
+            metadata={"source_refs": refs[message.step]} if message.step in refs else {},
+        )
+        for message in trace.messages
+        if message.step in refs or (message.role == "assistant" and message.name)
+    }
+
+
+class OTelReplay(ReplaySource):
+    allow_task_fallback = False
+
+    def selectable(self, call):
+        return call["has_request"]
+
+    def capture(self, call, facts):
+        attrs = next(span.attributes for span in facts.spans if span.span_id == call["span_id"])
+        try:
+            request = otlp.otel_request(attrs) or {"messages": []}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Preserve the address of a capture whose parts cannot all be replayed.
+            request = {"messages": []}
+        details = {"finish_reason": call.get("finish_reason")}
+        if isinstance(attrs.get("gen_ai.request.model"), str):
+            details["original_model"] = attrs["gen_ai.request.model"]
+        return ReplayCapture(request, self.output(call), mode="reconstructed", details=details)
+
+    def output_message(self, value):
+        if value == []:
+            return {"content": None}
+        # A multi-candidate capture has no selected answer. Keep the full list.
+        if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+            try:
+                return output_fields(otlp.otel_chat_message(value[0])[0])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return {}
+        return super().output_message(value)
+
+    def request_packet(self, span, fields):
+        if INPUT not in span.attributes:
+            return None
+        return payload({k: decoded(v) for k, v in span.attributes.items() if k in otlp.OTEL_PACKET_ATTRIBUTES})
+
+
+ADAPTER = TrajectoryAdapter(
+    template=UploadTemplate("otel-genai-template.json", "OTel GenAI"),
+    id="otel_genai", label="OTel GenAI", matches=is_otlp, convert_batch=convert_envelopes,
+    partition_records=partition_records, restore_original=restore_original,
+    prepare_failure=refresh, diagnosis_sources=otel_diagnosis_sources,
+    replay=OTelReplay, normalize=otel_execution, present=otel_presentation,
+    conversation=lambda data, offset: turn_page(data, otel_turns(data), offset),
+    quality=otel_quality, quality_profile="otel-tool-evidence-v4",
+)

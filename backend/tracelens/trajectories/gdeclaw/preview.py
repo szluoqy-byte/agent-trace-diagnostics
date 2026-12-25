@@ -2,12 +2,12 @@
 
 import json
 
-from .diagnostic_content import decoded, payload
-from .adapters.gdeclaw import blob_count, object_value
-from .adapters.gdeclaw_blobs import ArchiveBodyLimit
-from .gdeclaw_reader import read_gdeclaw
-from .execution_model import execution_view
-
+from ..body_references import blob_count
+from ..diagnostic_content import decoded, payload
+from ..execution_model import execution_view
+from .blobs import ArchiveBodyLimit
+from .events import object_value
+from .reader import read_gdeclaw
 
 LIMIT = 2400
 FIELDS = {"input", "arguments", "response", "output", "result", "message", "error",

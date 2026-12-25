@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {Database, ExternalLink, Play, Plus, Settings2, SlidersHorizontal, Square, X} from 'lucide-react'
 import {api} from '../../api'
 import {Dialog} from '../../components/Dialog'
-import {useResource, useWorkspace} from '../../workspace'
+import {useResource, useTrajectoryFormats, useWorkspace} from '../../workspace'
 import {CapturedPacket, PacketPreview} from './Packets'
 import MoreActions from './MoreActions'
 import RequestEditor, {ParametersForm} from './RequestEditor'
@@ -16,6 +16,7 @@ type Props={traceId:string|null;initialSpan:string|null}
 
 export default function Playground({traceId,initialSpan}:Props) {
   const {version,go,openSettings,refresh}=useWorkspace()
+  const {formatLabel}=useTrajectoryFormats()
   const {data:models,loading:loadingModels,error:modelError}=useResource<{items:PlaygroundModel[]}>(
     '/model-configurations?purpose=playground',version)
   const [modelId,setModelId]=useState('')
@@ -120,10 +121,10 @@ export default function Playground({traceId,initialSpan}:Props) {
 
   function showOriginal(){
     if(!original)return
-    if(original.format==='gdeclaw'){setCaptured('output');return}
+    // An indexed capture keeps the full packet on the server until the user opens it.
+    if(!original.body){setCaptured('output');return}
     setPacket({...original,title:'原始输出报文',filename:'playground-original-output',
-      description:original.format==='otel_genai'?'本次调用采集的 gen_ai.output.messages 属性。'
-        :original.format==='deepagent'?'本次调用采集的 span_output。':'本次调用采集的原始输出。'})
+      description:`本次调用采集的 ${formatLabel(original.format)} 原始输出。`})
   }
 
   return <div className="playground" onKeyDown={e=>{

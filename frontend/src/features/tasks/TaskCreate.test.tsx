@@ -17,7 +17,18 @@ function renderUpload(source:string|null=null) {
     ]} as never)
     : request!(path,options))
   render(<WorkspaceContext value={{
-    config: null, busy: false, version: 0,
+    config: {
+      ready:true, model:'fixture', base_url:'', has_key:false, concurrency:1, max_retries:0,
+      timeout:300, llm_concurrency:1, max_tokens:1024, cluster_json_mode:false, engine:'fixture',
+      trajectory_formats:[
+        {id:'deepagent',label:'DeepAgent',extensions:['.json','.jsonl'],
+          template:{file:'deepagent-template.json',label:'DeepAgent JSON'}},
+        {id:'otel_genai',label:'OTel GenAI',extensions:['.json','.jsonl'],
+          template:{file:'otel-genai-template.json',label:'OTel GenAI'}},
+        {id:'gdeclaw',label:'GDEClaw',extensions:['.zip'],
+          template:{file:'gdeclaw-template.zip',label:'GDEClaw ZIP'}},
+      ],
+    }, busy: false, version: 0,
     action: async work => work(), notify: vi.fn(), refresh: vi.fn(), go: vi.fn(), openSettings: vi.fn(),
   }}><TaskCreate source={source}/></WorkspaceContext>)
 }

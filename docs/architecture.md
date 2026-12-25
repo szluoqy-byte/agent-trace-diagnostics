@@ -38,15 +38,18 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    DA["DeepAgent JSON / JSONL"] --> A["DeepAgent 适配器"]
-    OT["OTel GenAI JSON / JSONL"] --> B["OTel GenAI 适配器"]
-    GD["GDEClaw ZIP"] --> C["GDEClaw 适配器"]
-    NC["AMS_NOCCowork"] --> N["会话消息适配器"]
-    TS["AMS_TroubleshootingAgent"] --> W["工作流节点适配器"]
-    N & W --> AMS["AMS 消息与工具证据映射"]
-    A & B & C & AMS --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
+    Modules["adapters/ 每种格式一个脚本<br/>DeepAgent · OTel GenAI · GDEClaw · 两种 AMS · 扩展格式"]
+    Modules --> Registry["启动发现并校验 ADAPTER<br/>按格式 ID 建立只读注册表"]
+    Registry -->|名称、扩展名与模板| UI["轨迹库与新建任务"]
+    UI --> Upload["文件或 JSON 记录"]
+    Registry -->|识别与转换| Import["按文件、会话或追踪 ID 归组"]
+    Upload --> Import
+    Import --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
     Store --> Facts["统一执行模型 ExecutionTrace<br/>Span · Event · Link · 来源引用"]
-    Facts --> Read["调用时序、对话、原文与 Playground"]
+    Registry -.->|按已存格式 ID 读取| Facts
+    Facts --> Read["调用时序、对话与 Playground"]
+    Store --> Original["原件下载或按轨迹恢复"]
+    Registry -.->|拆分记录与恢复原件| Original
     Store --> Gate{"任务快照中的业务结果"}
     Gate -->|未知| Wait["补充业务结果"]
     Gate -->|失败| Linear{"能可靠还原执行历史？"}
@@ -63,7 +66,8 @@ flowchart TB
     Merge & Q --> Report["报告与原始证据回查"]
 ```
 
-- **来源接入。** 适配器由服务发现和注册，依据内容识别格式。新来源可复用已有消息和调用契约，或自行提供特殊来源的执行事实与证据读取方式。详见[接入新格式](trajectory-adapters.md)。
+- **一个格式，一个入口。** 每个[适配器脚本](../backend/tracelens/trajectories/adapters/)负责识别、分组、转换和能力声明。服务启动时由[注册表](../backend/tracelens/trajectories/registry.py)统一发现和校验。导入按内容选择适配器，读取按入库时的稳定 ID 分派。这样新增格式时，页面、任务路由与诊断引擎可继续使用通用契约。详见[接入新格式](trajectory-adapters.md)。
+- **共用读取与历史兼容。** 两种 AMS 共用消息和工具映射，调用的时间与父子顺序由[时序模块](../backend/tracelens/trajectories/span_layout.py)统一处理。GDEClaw 的[归档读取模块](../backend/tracelens/trajectories/gdeclaw/)供多个视图与引擎复用。旧数据库的来源字段、指纹算法及[原生报文接口](../backend/tracelens/api/trace_sources.py)保持兼容，让已经生成的报告和附件链接在服务升级后仍可回查。
 - **执行事实与诊断正文分开。** 平台按 OTel GenAI 语义组织调用和事件，保留原始时钟、父子关系、跨调用链接及证据位置。执行模型按需构建，沿用已有的持久化记录及报告步骤地址。失败诊断复用已验证的消息投影，按首次可见时间加入上下文。仅 TrajDebug-S 需要 Unified。成功评估可直接读取调用证据。详见[统一执行模型](trajectory-dsl.md)。
 - **可诊断性与业务结果分开。** 业务结果来自验收。并行分支或采集缺口可能使失败归因无法建立可靠历史。此时仍可核对独立调用、有请求的原始记录可用于调试。成功评估只使用可核验的证据。
 - **身份与版本分开。** 按采集证据去重，业务结果和算法投影独立演进。旧记录补建来源索引，保持任务及报告关联。GDEClaw 原始 ZIP 共享存储，各用途分别读取所需正文。
@@ -118,7 +122,7 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 
 概览的展示范围与引擎输入分别控制。调用异常标记来自采集到的状态、结束原因和明确的错误字段，同一次异常可被后续调用恢复。根因和过程质量取自分析报告，人工复核结果优先。界面筛选和文本折叠只影响阅读，报告引用沿用原步骤编号和原文偏移。调用列表默认聚焦模型、工具、审批与异常，全部记录和诊断步骤仍可回查。
 
-三种接入格式共用只读的对话视图。GDEClaw 从根执行事件及其消息引用回查当前页的输入和交付。DeepAgent 依据入口 Agent、父调用关系和连续的请求快照认定轮次。OTel GenAI 使用原始消息位置和所属 Agent 核对输入与输出。视图保留原始调用或事件位置，并区分 Agent 输出、模型输出和缺失的正文。模型输入投影、历史报告和业务验收各自沿用原有数据。 [对话视图](../backend/tracelens/trajectories/conversation_view.py)
+轨迹详情通过注册表选择只读的对话视图。通用适配器按用户消息和最后一条助手回复组织轮次，两种 AMS 复用消息及工具映射。GDEClaw 从根执行事件及其消息引用回查当前页的输入和交付。DeepAgent 依据入口 Agent、父调用关系和连续的请求快照认定轮次。OTel GenAI 使用原始消息位置和所属 Agent 核对输入与输出。视图保留原始调用或事件位置，并区分 Agent 输出、模型输出和缺失的正文。模型输入投影、历史报告和业务验收各自沿用原有数据。 [对话视图](../backend/tracelens/trajectories/conversation_view.py)
 
 ## 部署与数据边界
 
@@ -159,7 +163,7 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 | 目录 | 职责 |
 | --- | --- |
 | `backend/tracelens/main.py`、`api/` | 组装应用和生命周期。按轨迹、诊断、任务、Playground 和设置管理 HTTP 入口。 |
-| `backend/tracelens/trajectories/` | 维护平台轨迹、来源映射、证据读取与调用视图。`registry.py` 发现 `adapters/*_adapter.py`，向导入、查询和诊断提供同一份来源能力。 |
+| `backend/tracelens/trajectories/` | 维护轨迹模型、来源映射、证据读取与调用视图。`adapters/` 只放适配器入口，`protocols/`、`gdeclaw/` 和 `span_*.py` 供入口复用。`registry.py` 负责发现与校验。 |
 | `backend/tracelens/diagnosis/` | 公共输入、引擎编排、证据核验、综合分析、复核规则和报告。`engines/` 中每个引擎独立维护运行器、提示词接入或结果转换。 |
 | `backend/tracelens/model_runtime/` | 统一处理模型连接、执行参数、请求参数、Header 与并发控制。 |
 | `backend/tracelens/observability.py`、`log_query.py` | 统一运行日志的字段、关联标识、跨进程轮转和本机查询。 |
@@ -168,7 +172,7 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 | `frontend/src/features/` | 按轨迹、诊断、任务、改进建议、模式分析、Playground 和设置组织页面、局部组件与测试。跨功能组件放在 `components/`，全局样式放在 `styles/`。 |
 | `backend/tests/`、`backend/tracelens/evaluation/`、`scripts/` | 后端回归测试独立于业务代码。离线评估模块负责样例及评分，脚本保留启动和评估命令入口。 |
 
-新增轨迹格式从 [接入入口](../backend/tracelens/trajectories/ingest.py) 接入，将原始字段和步骤映射收敛到公共轨迹模型。新增诊断引擎在 `diagnosis/engines/` 增加独立模块，由 [诊断编排](../backend/tracelens/diagnosis/orchestrator.py) 选择并执行。诊断等级与引擎顺序由 [等级配置](../backend/tracelens/diagnosis/modes.py) 定义，运行快照负责保存引擎版本。共享的证据定位、模型请求并发与任务状态仍由各自的公共模块管理。
+新增轨迹格式按[接入契约](trajectory-adapters.md)提供一个适配器脚本，由[导入流程](../backend/tracelens/trajectories/ingest.py)调用。新增诊断引擎在 `diagnosis/engines/` 增加独立模块，由 [诊断编排](../backend/tracelens/diagnosis/orchestrator.py) 选择并执行。诊断等级与引擎顺序由 [等级配置](../backend/tracelens/diagnosis/modes.py) 定义，运行快照负责保存引擎版本。共享的证据定位、模型请求并发与任务状态仍由各自的公共模块管理。
 
 ## 算法架构
 

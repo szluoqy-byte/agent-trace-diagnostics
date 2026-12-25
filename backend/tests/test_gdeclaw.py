@@ -13,9 +13,8 @@ from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trace.evidence import build_evidence
 from tracelens.diagnosis.input import to_unified
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
+from tracelens.trajectories.adapters.gdeclaw_adapter import GDECLAW_ZIP_REQUIRED, convert_gdeclaw
 from tracelens.trajectories.execution_view import execution_view
-from tracelens.trajectories.adapters.gdeclaw_adapter import GDECLAW_ZIP_REQUIRED
 from tracelens.trajectories.ingest import parse_upload
 
 from test_chief import chief_answer

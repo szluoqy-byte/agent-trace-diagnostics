@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from test_ams import msg, node
 from tracelens.config import ROOT, Settings
 from tracelens.main import create_app
-from tracelens.trajectories.adapters.gdeclaw import convert_gdeclaw
+from tracelens.trajectories.adapters.gdeclaw_adapter import convert_gdeclaw
 from tracelens.trajectories.ingest import fingerprint, normalize, parse_upload
 from tracelens.trajectories.models import AdapterSource
 
@@ -184,3 +184,21 @@ def test_mixed_file_never_downloads_another_format(client):
     for trace_id in ids:
         content = download(client, trace_id)
         assert upload(client, content) == [trace_id]
+
+
+def test_single_otlp_capture_keeps_empty_scope_and_exact_file_bytes(client):
+    document = json.loads((TEMPLATES / "otel-genai-template.json").read_bytes())
+    document["resourceSpans"][0]["scopeSpans"].append({"scope": {"name": "no-spans"}, "spans": []})
+    raw = json.dumps(document, ensure_ascii=False, indent=4).encode()
+    trace_id, = upload(client, raw)
+    assert download(client, trace_id) == raw
+
+
+def test_older_message_only_import_does_not_require_missing_spans_for_reading(client):
+    trace, = parse_upload((TEMPLATES / "deepagent-template.json").read_bytes(), "historical.json")
+    trace_id = client.app.state.store.add_trace(trace.model_copy(update={"deepagent": None}))["id"]
+    path = f"/api/traces/{trace_id}"
+    assert client.get(path + "/execution").json()["calls"] == []
+    assert client.get(path + "/conversation").status_code == 200
+    assert client.get(f"/api/playground/traces/{trace_id}").json()["selected_span"] is None
+    assert json.loads(download(client, trace_id))["messages"] == trace.model_dump()["messages"]

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 import json
 
 from .diagnostic_content import failed_finish, obj, payload
-from .adapters.gdeclaw import blob_count
+from .body_references import blob_count
 
 
 AGENT_KINDS = {"AGENT", "INVOKE_AGENT", "AGENT_TASK"}
