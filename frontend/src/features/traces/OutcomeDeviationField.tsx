@@ -1,12 +1,14 @@
 import {useId} from 'react'
 
+const maxDeviationLength = 5000
+
 export default function OutcomeDeviationField({value,onChange,disabled,shared=false}: {
   value:string; onChange:(value:string)=>void; disabled?:boolean; shared?:boolean
 }) {
   const id = useId()
   return <label className="outcome-deviation-field">
-    业务结果偏差分析（可选）
-    <textarea rows={4} maxLength={2000} value={value} disabled={disabled} aria-describedby={id}
+    业务结果偏差分析（可选，最多 {maxDeviationLength} 个字符）
+    <textarea rows={4} maxLength={maxDeviationLength} value={value} disabled={disabled} aria-describedby={id}
       placeholder="例如：验收要求 PPT 每张图表标明来源，第 5 页缺少引用。"
       onChange={event=>onChange(event.target.value)}/>
     <small className="muted" id={id}>{shared

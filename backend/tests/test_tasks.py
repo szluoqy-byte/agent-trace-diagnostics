@@ -390,11 +390,18 @@ def test_acceptance_deviation_edits_preserve_trace_identity_and_completed_report
     endpoint = f'/api/trace-library/{trace_id}/outcome'
     value = 'PPT 第 5 页缺少来源'
     assert client.patch(endpoint, json={'outcome':'succeeded', 'outcome_deviation':value}).status_code == 422
-    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':'a'*2001}).status_code == 422
+    limit_note = '偏差' * 2500
+    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':limit_note + '字'}).status_code == 422
     assert client.patch('/api/trace-library/outcomes', json={
-        'ids':[trace_id, known[0]], 'outcome':'failed', 'outcome_deviation':'  ' + value + '  ',
+        'ids':[trace_id], 'outcome':'failed', 'outcome_deviation':limit_note + '字',
+    }).status_code == 422
+    assert client.patch('/api/trace-library/outcomes', json={
+        'ids':[trace_id, known[0]], 'outcome':'failed', 'outcome_deviation':'  ' + limit_note + '  ',
     }).json()['updated_ids'] == [trace_id]
     assert store.trace(known[0])['data'].get('outcome_deviation', '') == ''
+    assert store.trace(trace_id)['data']['outcome_deviation'] == limit_note
+    value = value.ljust(5000, '。')
+    assert client.patch(endpoint, json={'outcome':'failed', 'outcome_deviation':value}).status_code == 200
     assert store.trace(trace_id)['data']['outcome_deviation'] == value
     assert store.add_trace(unknown)['id'] == trace_id
 
@@ -413,9 +420,10 @@ def test_upload_applies_acceptance_deviation_to_newly_labeled_trajectories(tmp_p
     app, client, _ = setup(tmp_path, 0)
     files = {'files':('trace.json', json.dumps(deepagent_template), 'application/json')}
     preview = client.post('/api/import/preview', files=files).json()
-    body = {'name':'验收', 'preview_id':preview['id'], 'unknown_outcome_deviation':'交付件不符合验收要求'}
+    body = {'name':'验收', 'preview_id':preview['id'], 'unknown_outcome_deviation':'验收偏差' * 1250}
     assert client.post('/api/tasks', json={**body, 'unknown_outcome':'succeeded'}).status_code == 422
     labelled = {**body, 'unknown_outcome':'failed'}
+    assert client.post('/api/tasks', json={**labelled, 'unknown_outcome_deviation':'字' * 5001}).status_code == 422
     result = client.post('/api/tasks', json=labelled)
     assert result.status_code == 200, result.text
     trace, = app.state.store.task_inputs(result.json()['task_id'])

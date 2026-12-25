@@ -82,7 +82,9 @@ it('makes the acceptance note optional and sends it only for newly failed traces
   fireEvent.change(result,{target:{value:'failed'}})
   const save = screen.getByRole<HTMLButtonElement>('button',{name:'保存草稿'})
   expect(save.disabled).toBe(false)
-  fireEvent.change(screen.getByRole('textbox',field),{target:{value:'  第 5 页缺少图表来源  '}})
+  const note = screen.getByRole<HTMLTextAreaElement>('textbox',field)
+  expect(note.maxLength).toBe(5000)
+  fireEvent.change(note,{target:{value:'  第 5 页缺少图表来源  '}})
   fireEvent.click(save)
   await waitFor(()=>expect(post).toHaveBeenLastCalledWith('/tasks',expect.objectContaining({
     unknown_outcome:'failed', unknown_outcome_deviation:'第 5 页缺少图表来源',

@@ -7,7 +7,7 @@ from pydantic import Field, JsonValue, StringConstraints, model_validator
 from tracelens.contracts import Contract
 
 
-OutcomeDeviation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+OutcomeDeviation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
 FORMAT_ID = r"^[a-z][a-z0-9_]{0,63}$"
 FormatId = Annotated[str, StringConstraints(pattern=FORMAT_ID)]
 
