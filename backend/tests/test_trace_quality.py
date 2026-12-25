@@ -333,6 +333,7 @@ async def test_otel_pass_reports_no_recorded_exception_without_scoring_recovery(
 
     report = await diagnose_trace(trace, Settings(data_dir=tmp_path, base_url=url, model="fixture"), progress, mode="standard")
     assert len(calls) == report["usage"]["requests"] == 1
+    assert calls[0]["request"]["stream"] is False
     assert report["process_quality"]["efficiency"]["score"] == 1.0
     assert report["process_quality"]["recovery"] == {
         "status": "not_applicable", "error_calls": 0, "assessed_errors": 0, "score": None, "assessments": [],

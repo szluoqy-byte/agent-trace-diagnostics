@@ -155,6 +155,7 @@ async def test_all_online_model_paths_share_the_workspace_limit(tmp_path, provid
     assert {run["status"] for run in report["engine_runs"].values()} == {"completed"}
     assert report["synthesis"]["status"] == "completed" and improvement["usage"]["requests"] == 1 and probe["ok"]
     assert len(calls) > 4
+    assert all(call["request"]["stream"] is False for call in calls)
     assert peak == 1
 
 

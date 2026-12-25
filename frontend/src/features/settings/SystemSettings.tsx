@@ -95,7 +95,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
     setResults(old => ({...old, [id]: {ok:true, message:'正在测试连接…'}}))
     try {
       await post(modelPath(purpose, `/${id}/test`))
-      setResults(old => ({...old, [id]: {ok:true, message:'连接正常，模型已返回有效 JSON。'}}))
+      setResults(old => ({...old, [id]: {ok:true, message:'连接正常，模型已返回有效的 JSON 对象。'}}))
     } catch (error) {
       setResults(old => ({...old, [id]: {ok:false, message:(error as Error).message}}))
     } finally {
@@ -250,7 +250,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
         await post(modelPath(purpose, '/test'), {...value, headers:parseHeaders(value.headers.trim()),
           request_parameters:parseRequestParameters(value.request_parameters)})
       }
-      setResult({ok:true, message:'连接正常，模型已返回有效 JSON。'})
+      setResult({ok:true, message:'连接正常，模型已返回有效的 JSON 对象。'})
     } catch (error) {
       setResult({ok:false, message:error instanceof SyntaxError ? '自定义 Header 必须是有效的 JSON 对象。' : (error as Error).message})
     } finally {
@@ -305,7 +305,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
         <label>自定义 JSON 请求参数<textarea rows={3} value={value.request_parameters} aria-describedby="model-request-parameters-help"
           disabled={locked} spellCheck={false} placeholder={'{"temperature": 0.2, "top_p": 0.9}'}
           onChange={event=>change('request_parameters', event.target.value)}/></label>
-        <p className="ws-help" id="model-request-parameters-help">填写 JSON 对象，可设置采样参数和供应商扩展字段。留空可清空已保存的请求参数。</p>
+        <p className="ws-help" id="model-request-parameters-help">可填写采样参数和供应商扩展字段，留空清除已保存的参数。工作台固定发送 stream=false，无需填写。</p>
         <label className="ws-check"><input type="checkbox" checked={makeDefault} disabled={locked}
           onChange={event=>setMakeDefault(event.target.checked)}/>{diagnosis ? '设为默认诊断模型' : '设为默认 Playground 模型'}</label>
         <div className="ws-actions model-form-test">

@@ -80,6 +80,8 @@ flowchart LR
 
 ## 3. 引擎运行
 
+**改造 · 模型传输参数。** 四个引擎、综合分析、任务改进建议、连接测试与 Playground 在合并请求参数后[统一设置](../../backend/tracelens/model_runtime/request_parameters.py) `stream=false`。异步 SDK 请求经[公共调用入口](../../backend/tracelens/model_runtime/request_log.py)处理，[TrajDebug-S](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) 和 [AgentDebugX-S](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) 由各自的工作进程应用相同规则。重试和 JSON 模式回退沿用非流式传输。该处理不增加模型调用，不改变各阶段提示词和回复校验规则。[多路径验证](../../backend/tests/test_diagnosis_engines.py) · [重试验证](../../backend/tests/test_operational_logs.py)
+
 四个引擎共用任务的模型配置、语言选项和模型并发额度。各引擎按阶段生成自己的提示词，并使用运行器接入自定义 Header、JSON 请求参数和日志。运行日志关联任务、引擎、阶段和 HTTP 尝试，可核对请求字节数、耗时、状态码及服务端用量。 [并发控制](../../backend/tracelens/model_runtime/concurrency.py) · [请求日志](../../backend/tracelens/model_runtime/request_log.py) · [运行日志排查](../operational-logging.md)
 
 **新增 · 临时限流等待。** 四个引擎、跨引擎综合和任务改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。该等待独立于 SDK 的普通重试次数和 HTTP I/O 超时。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)

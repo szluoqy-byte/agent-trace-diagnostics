@@ -163,7 +163,13 @@ async def test_sdk_retries_share_call_id_and_hide_reflected_credentials(tmp_path
                                                        wait_on_rate_limit=False)
         async with AsyncOpenAI(base_url="https://local-fixture.invalid", api_key="private-key",
                                max_retries=1, http_client=transport) as client:
-            await complete_chat(client, model="fixture", messages=[{"role": "user", "content": "private-input"}])
+            extra = {"stream": True, "stream_options": {"include_usage": True}, "temperature": 0.2}
+            await complete_chat(client, model="fixture", messages=[{"role": "user", "content": "private-input"}],
+                                extra_body=extra)
+    assert extra["stream"] and "stream_options" in extra
+    for attempt in attempts:
+        payload = json.loads(attempt.content)
+        assert payload["stream"] is False and "stream_options" not in payload and payload["temperature"] == 0.2
     replies = [item for item in read_events(service.directory) if item["event"] == "model.request.finished"]
     assert [item["http_status"] for item in replies] == [429, 200]
     assert [item["retry_index"] for item in replies] == [0, 1]

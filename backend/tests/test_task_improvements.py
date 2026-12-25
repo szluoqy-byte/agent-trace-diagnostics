@@ -306,6 +306,7 @@ def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_ref
     [suggestion] = report['results'][group['key']]['suggestions']
     assert suggestion['evidence_ids'] == evidence_ids and suggestion['trace_count'] == 10
     sent = [call['request'] for call in requests]
+    assert all(request['stream'] is False for request in sent)
     assert sent[0]['response_format'] == {'type': 'json_object'}
     assert [call['max_tokens'] for call in sent] == ([4096, 6000] if supports_json_mode else [4096, 4096, 6000])
     assert ('response_format' in sent[-1]) is supports_json_mode

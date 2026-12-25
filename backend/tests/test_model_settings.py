@@ -4,9 +4,11 @@ import sqlite3
 import stat
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
+from tracelens.log_query import read_events
 from tracelens.model_runtime.execution import job_settings
 from tracelens.main import create_app
 from tracelens.model_runtime.concurrency import ModelSlots
@@ -143,7 +145,8 @@ def test_playground_model_parameters_can_be_cleared_and_reserved_keys_are_reject
     client = TestClient(create_app(Settings(data_dir=tmp_path)))
     body = {'name': 'Playground model', 'model': 'fixture', 'base_url': 'https://fixture.example/v1'}
     scope = {'purpose': 'playground'}
-    for parameters in (['temperature'], {'messages': []}, {'max_tokens': 2}, {'base_url': 'https://other.example'}):
+    for parameters in (['temperature'], {'messages': []}, {'max_tokens': 2}, {'base_url': 'https://other.example'},
+                       {'stream': True}, {'stream_options': {'include_usage': True}}):
         assert client.post(PATH, params=scope, json={**body, 'request_parameters': parameters}).status_code == 422
     parameters = {'temperature': 0.7, 'top_p': 0.95}
     saved = client.post(PATH, params=scope, json={**body, 'request_parameters': parameters})
@@ -187,6 +190,8 @@ def test_connection_probe_and_validation_do_not_return_secrets(tmp_path, monkeyp
     assert created.status_code == 201
     config_id = created.json()['id']
     assert client.post(f'{PATH}/{config_id}/test').json() == {'ok': True}
+    assert len(calls) == 3
+    assert all(json.loads(call.content)['stream'] is False for call in calls)
     assert app.state.store.model_connections.get(config_id)['headers'] == {'X-Tenant': 'tenant-a'}
     assert 'tenant-a' not in client.get(PATH).text
 
@@ -216,6 +221,52 @@ def test_connection_probe_and_validation_do_not_return_secrets(tmp_path, monkeyp
     missing_name = client.post(PATH, json={k: v for k, v in body.items() if k != 'name'})
     assert missing_name.status_code == 422
     assert body['api_key'] not in missing_name.text
+
+
+def probe_reply(content, finish='stop'):
+    return {'object': 'chat.completion', 'choices': [{'finish_reason': finish, 'message': {
+        'role': 'assistant', 'content': content, 'reasoning_content': 'null', 'tool_calls': [],
+    }}]}
+
+
+@pytest.mark.parametrize('response,code,hint', [
+    (httpx.Response(200, headers={'content-type': 'text/event-stream; charset=utf-8'}, text=': private-ping'),
+     'streaming_response', 'stream=false'),
+    (httpx.Response(200, text='  data: {"private-token":1}\n\n'), 'streaming_response', '流式响应'),
+    (httpx.Response(200, json={'choices': [{'delta': {'content': 'private-text'}}]}), 'streaming_response', '流式响应'),
+    (httpx.Response(200, text='  '), 'empty_response', '空响应'),
+    (httpx.Response(200, text='<html>private-gateway</html>'), 'invalid_response_json', '接口响应体'),
+    (httpx.Response(200, json={'error': {'message': 'private-failure'}}), 'provider_error', '错误信息'),
+    (httpx.Response(200, json={'choices': []}), 'invalid_response_shape', 'choices[0]'),
+    (httpx.Response(200, json={'choices': [{'message': {}}]}), 'invalid_response_shape', 'message.content'),
+    (httpx.Response(200, json=probe_reply(None, 'content_filter')), 'filtered', '内容过滤'),
+    (httpx.Response(200, json=probe_reply('{"private-partial":', 'length')), 'length', '长度上限'),
+    (httpx.Response(200, json=probe_reply('  ')), 'empty_content', '正文为空'),
+    (httpx.Response(200, json=probe_reply({'ok': True})), 'invalid_content_type', '字符串'),
+    (httpx.Response(200, json=probe_reply('无法确定')), 'invalid_content_json', '回复正文'),
+    (httpx.Response(200, json=probe_reply('[]')), 'content_not_object', 'JSON 对象'),
+])
+def test_connection_probe_distinguishes_response_errors(tmp_path, monkeypatch, response, code, hint):
+    monkeypatch.delenv('TRACELENS_LOG_DIR', raising=False)
+    calls = []
+
+    async def send(self, request):
+        calls.append(json.loads(request.content))
+        return response
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, 'handle_async_request', send)
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    result = client.post(PATH + '/test', json={
+        'name': 'Probe', 'model': 'fixture', 'base_url': 'https://fixture.invalid/v1', 'api_key': 'private-key',
+    })
+    request, = calls
+    assert request['stream'] is False and request['response_format'] == {'type': 'json_object'}
+    assert result.status_code == 502 and hint in result.json()['detail']
+    events = list(read_events(tmp_path / 'logs'))
+    rejected, = [event for event in events if event['event'] == 'model.response_rejected']
+    assert rejected['operation'] == 'model_connection_test' and rejected['error_code'] == code
+    for secret in ('private-', '无法确定'):
+        assert secret not in result.text and secret not in json.dumps(events, ensure_ascii=False)
 
 
 def test_runtime_settings_are_editable_and_persisted(tmp_path):

@@ -163,6 +163,7 @@ async def test_chief_uses_six_localized_stages_and_verified_quotes(tmp_path, pro
     report = await diagnose_chief(pipeline_trace(), settings, progress)
     assert len(requests) == 6 and report["usage"] == {"requests": 6, "prompt_tokens": 60, "completion_tokens": 30}
     assert all(call["authorization"] == ["Bearer custom-key"] for call in requests)
+    assert all(call["request"]["stream"] is False for call in requests)
     assert all(call["headers"]["x-tenant"] == "chief" and call["request"]["max_tokens"] == 2048 for call in requests)
     assert all(call["request"]["temperature"] == 0.2 and call["request"]["reasoning_effort"] == "low" for call in requests)
     assert "SECRET_GOLD" not in str(requests) and report["provenance"]["rag"] is False

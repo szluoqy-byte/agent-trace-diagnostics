@@ -16,6 +16,7 @@ from tracelens.trajectories.models import trajectory_format
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
 from tracelens.trajectories.replay import system_already_recorded
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
+from tracelens.model_runtime.request_parameters import non_streaming_chat
 from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
@@ -375,7 +376,7 @@ def effective_request(connection, parameters):
     payload = {**connection["request_parameters"], **parameters.model_dump(exclude_none=True)}
     if "max_tokens" not in payload and "max_completion_tokens" not in payload:
         payload["max_tokens"] = 2048
-    return {**payload, "model": connection["model"], "stream": False}
+    return non_streaming_chat({**payload, "model": connection["model"]})
 
 
 async def run_model(connection, effective, settings):

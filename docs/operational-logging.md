@@ -30,6 +30,17 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 各引擎、综合分析、任务改进建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
 
+连接测试只发送一次请求，指定 `stream=false` 和 `response_format={"type":"json_object"}`。若 HTTP 成功后测试失败，在同一 `request_id` 下查找 `operation=model_connection_test` 的 `model.response_rejected`。日志仅记录错误类别，不写入回复正文。
+
+| `error_code` | 排查方向 |
+| --- | --- |
+| `streaming_response` | 收到 SSE 或增量分片，检查网关是否保留非流式设置。 |
+| `empty_response`、`invalid_response_json` | 接口返回空报文或响应体解析失败，核对地址及网关转发。 |
+| `provider_error`、`invalid_response_shape` | 响应包含错误对象或缺少 Chat Completions 必要字段。 |
+| `filtered`、`length` | 模型拒答、内容过滤或输出被截断。 |
+| `empty_content`、`invalid_content_type` | 检查 `choices[0].message.content` 是否为非空字符串。 |
+| `invalid_content_json`、`content_not_object` | 回复正文无法解析为 JSON 或解析结果类型不符。检查模型及网关的 JSON 对象输出能力。 |
+
 后台遇到临时限流时，`model.rate_limited` 记录状态码和 `retry_after_seconds`。限流后的 HTTP 尝试使用同一个 `model_call_id`，通过 `rate_limit_retry` 查看为同一请求安排的重发次数。请求发出前的排队和限流等待计入 `queue_wait_ms`。限流日志仅保存运行元数据。 [公共限流策略](algorithms/shared.md#3-引擎运行)
 
 CHIEF-S 阶段编号依次对应任务分解、子任务因果关系、Agent 与步骤数据流、Agent 因果关系、候选失败步骤和关键失败归因。看到 HTTP 413 时，可结合 `stage`、`request_bytes`、`response_type` 和 `provider_request_id` 定位网关或模型服务的拒绝记录。

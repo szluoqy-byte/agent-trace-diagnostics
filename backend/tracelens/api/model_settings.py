@@ -2,6 +2,7 @@
 
 import json
 import re
+from typing import Never
 from urllib.parse import urlsplit
 
 import httpx
@@ -12,7 +13,7 @@ from pydantic import Field, JsonValue, SecretStr, field_validator
 from tracelens.model_runtime.execution import runtime_snapshot
 from tracelens.model_runtime.connections import ENVIRONMENT_ID, ModelPurpose
 from tracelens.model_runtime.headers import merge_headers
-from tracelens.model_runtime.request_parameters import validate_request_parameters
+from tracelens.model_runtime.request_parameters import non_streaming_chat, validate_request_parameters
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.contracts import Contract
 from tracelens.api.runtime_settings import RuntimeSettingsInput
@@ -91,6 +92,57 @@ class ModelConnectionWrite(ModelConnectionInput):
     runtime: RuntimeSettingsInput | None = None
 
 
+def _reject_probe(code: str, detail: str) -> Never:
+    log_event("model.response_rejected", level="WARNING", operation="model_connection_test", error_code=code)
+    raise HTTPException(502, detail) from None
+
+
+def _check_probe_response(response: httpx.Response) -> None:
+    """Validate the HTTP envelope and the assistant's JSON separately, without echoing either."""
+    media_type = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
+    body = response.content.removeprefix(b'\xef\xbb\xbf').lstrip()
+    stream_hint = '请求已指定 stream=false，接口仍返回流式响应。请检查网关和模型服务的非流式配置。'
+    if media_type == 'text/event-stream' or body.startswith((b'data:', b'event:')):
+        _reject_probe('streaming_response', stream_hint)
+    if not body:
+        _reject_probe('empty_response', '模型服务返回空响应。请检查接口地址和网关转发。')
+    try:
+        result = response.json()
+    except (ValueError, RecursionError):
+        _reject_probe('invalid_response_json', '接口响应体无法解析为 JSON。请检查 Chat Completions 地址和网关返回格式。')
+
+    if not isinstance(result, dict):
+        _reject_probe('invalid_response_shape', '接口响应缺少 Chat Completions 对象。请检查接口兼容性。')
+    if result.get('error'):
+        _reject_probe('provider_error', '接口返回了错误信息（error）。请查看模型服务日志。')
+    choices = result.get('choices')
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if result.get('object') == 'chat.completion.chunk' or (
+            isinstance(choice, dict) and 'delta' in choice and 'message' not in choice):
+        _reject_probe('streaming_response', stream_hint)
+    if not isinstance(choice, dict):
+        _reject_probe('invalid_response_shape', '接口响应缺少有效的 choices[0]。请检查 Chat Completions 返回格式。')
+    message = choice.get('message')
+    if choice.get('finish_reason') == 'content_filter' or (isinstance(message, dict) and message.get('refusal')):
+        _reject_probe('filtered', '连接测试被模型拒答或内容过滤。请检查模型服务策略。')
+    if choice.get('finish_reason') == 'length':
+        _reject_probe('length', '模型回复达到输出长度上限，无法验证完整的 JSON 对象。请检查模型的推理和输出配置。')
+    if not isinstance(message, dict) or 'content' not in message:
+        _reject_probe('invalid_response_shape', '接口响应缺少 choices[0].message.content。请检查 Chat Completions 返回格式。')
+    content = message['content']
+    if content is None or (isinstance(content, str) and not content.strip()):
+        _reject_probe('empty_content', '模型回复正文为空。请检查模型是否将最终回答写入 message.content。')
+    if not isinstance(content, str):
+        _reject_probe('invalid_content_type', 'message.content 类型异常。连接测试要求该字段为包含 JSON 对象的字符串。')
+    try:
+        value = json.loads(content)
+    except (ValueError, RecursionError):
+        _reject_probe('invalid_content_json',
+                      '模型回复正文（message.content）无法解析为 JSON。请确认接口支持 response_format 的 json_object 模式。')
+    if not isinstance(value, dict):
+        _reject_probe('content_not_object', '模型回复的 JSON 类型不符合要求。请返回 JSON 对象，例如 {"ok":true}。')
+
+
 async def test_connection(base_url, model, api_key, headers, settings, *, request_parameters=None):
     url = base_url.rstrip('/')
     if not url.endswith('/chat/completions'):
@@ -101,13 +153,14 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
                                                           wait_on_rate_limit=False)
             request_headers = merge_headers({'Authorization': 'Bearer ' + (api_key or 'EMPTY'),
                                              'Content-Type': 'application/json'}, headers)
-            response = await client.post(url, headers=request_headers, json={
+            payload = non_streaming_chat({
                 **(request_parameters or {}),
                 'model': model,
                 'messages': [{'role': 'user', 'content': 'Return only the JSON object {"ok": true}.'}],
                 'response_format': {'type': 'json_object'},
                 'max_tokens': 1024,
             })
+            response = await client.post(url, headers=request_headers, json=payload)
     except httpx.TimeoutException:
         raise HTTPException(504, '模型服务响应超时，请稍后重试') from None
     except (httpx.RequestError, httpx.InvalidURL, ValueError):
@@ -122,13 +175,7 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
             429: '模型服务已限流或额度不足，请检查账户状态后重试',
         }.get(response.status_code, f'模型服务返回 HTTP {response.status_code}，请检查服务状态与接口地址')
         raise HTTPException(502, detail)
-    try:
-        content = response.json()['choices'][0]['message']['content']
-        if not isinstance(json.loads(content), dict):
-            raise ValueError
-    except (ValueError, KeyError, IndexError, TypeError):
-        log_event("model.response_rejected", level="WARNING", operation="model_connection_test", error_code="format")
-        raise HTTPException(502, '模型未返回有效的 JSON 对象，请检查所选模型的 JSON 输出能力') from None
+    _check_probe_response(response)
     return {'ok': True}
 
 

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 
+from tracelens.model_runtime.request_parameters import non_streaming_chat
 from tracelens.observability import CURRENT, log_event, log_scope, safe_provider_id
 
 
@@ -28,7 +29,7 @@ def model_call():
 async def complete_chat(client, **parameters):
     # The OpenAI SDK can submit several HTTP attempts for one completion.
     with model_call():
-        return await client.chat.completions.create(**parameters)
+        return await client.chat.completions.create(**non_streaming_chat(parameters))
 
 
 def integer(value):

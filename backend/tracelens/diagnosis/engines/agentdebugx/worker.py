@@ -12,6 +12,7 @@ from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.model_runtime.headers import merge_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.request_log import model_attempt, model_call
+from tracelens.model_runtime.request_parameters import non_streaming_chat
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import CURRENT, log_event, log_scope, worker_logging
 from tracelens.diagnosis.engines.agentdebugx.prompts import render_diagnostic_prompt
@@ -105,7 +106,8 @@ class WorkbenchModel(OpenAICompatClient):
 
     def _post(self, url, headers, body, timeout):
         headers = merge_headers(headers, self.configured_headers)
-        return super()._post(url, headers, {**body, **self.request_parameters}, timeout)
+        request = non_streaming_chat({**body, **self.request_parameters})
+        return super()._post(url, headers, request, timeout)
 
 
 def run(payload):

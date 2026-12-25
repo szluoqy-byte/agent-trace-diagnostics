@@ -13,6 +13,7 @@ from tracelens.model_runtime.concurrency import ModelSlots, WORKSPACE_ENV
 from tracelens.diagnosis.acceptance import acceptance_context, attach_acceptance_context
 from tracelens.model_runtime.prompt_language import localize_model
 from tracelens.model_runtime.request_log import model_call
+from tracelens.model_runtime.request_parameters import non_streaming_chat
 from tracelens.observability import log_event, log_exception, worker_logging
 
 
@@ -35,6 +36,7 @@ class Usage:
         model.client = model.client.with_options(timeout=config["timeout"], max_retries=config["max_retries"])
         if parameters := config.get("request_parameters"):
             model.extra_params["extra_body"] = {**(model.extra_params.get("extra_body") or {}), **parameters}
+        model.extra_params = non_streaming_chat(model.extra_params)
         if slots := ModelSlots.from_environment():
             slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage)
         def request(_request):
