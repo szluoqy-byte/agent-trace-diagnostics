@@ -31,6 +31,8 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 ## 轨迹输入适配
 
+**改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** Detect 前，`to_agentdebugx` 将本轮请求写入 `goal`。重复采集的回复生成一个事件，`metadata.source_refs` 同时保留模型与外层位置。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
+
 **新增 · 线性历史检查。** 在 Detect 前的[公共检查](../../backend/tracelens/diagnosis/input.py)拒绝将无法还原串行历史的调用索引生成事件。该检查发生在结果缓存查询之前，无模型调用。事件保留 `agent_framework_description` 提供的框架说明，不读取 TrajDebug-S 的压缩和候选过滤策略。[引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
 **改造 · 原生事件转换。** Detect 前，[`to_agentdebugx`](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) 从可见消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成事件，不再经过 TrajDebug 的 Unified 校验。来源声明的事件类别优先，缺失时按消息角色映射。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)

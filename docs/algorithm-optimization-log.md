@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### OPT-010 区分 OTel 本轮用户请求与预加载历史（2026-12-25）
+
+- Stage A 前的 [OTel v3 投影](../backend/tracelens/trajectories/adapters/otel_genai.py)核对重复采集的问答，将可确认的误标回复映射到模型原文，保留外层引用。以快照中本轮用户请求为目标，预加载的历史回答标记为不可归因。未改动上游阶段和提示词。
+- [回归测试](../backend/tests/test_otel_projection.py)覆盖重复问答、并发分支、未确认的输出角色与历史投影刷新。离线复验一份实际导出，4 个原始 span 还原 40 条消息，本轮回答对应步骤 39。验证范围为接入、输入和证据映射，未评测模型准确率。
+- 若发生跨分支错误合并或引用错位，回退本次 OTel 适配变更及投影版本，保留原始 span 和已生成报告。重新核验受影响轨迹的来源顺序后再运行诊断。
+
 ### OPT-009 隔离压缩视图回查和关键步骤约束（2026-12-16）
 
 - [失败诊断入口](../backend/tracelens/diagnosis/input.py)在模型调用前检查串行历史是否可用，保留成功轨迹的过程评估路径。[TrajDebug-S 输入适配器](../backend/tracelens/diagnosis/engines/trajdebug/input.py)统一管理 Stage B 引文的压缩层级选择与报告、复核的关键步骤约束。保留历史消息标记，上游阶段、提示词和缓存均未修改。

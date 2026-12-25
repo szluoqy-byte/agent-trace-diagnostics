@@ -7,7 +7,7 @@ import json
 from .adapters.deepagent import (
     agent_parts, agent_text, call_scope, chat_message, task_prompt,
 )
-from .adapters.otel_genai import INPUT, OUTPUT, _structured
+from .adapters.otel_genai import INPUT, OUTPUT, _structured, projected_reply
 from .diagnostic_content import decoded, failed_finish, model_choice, obj, payload
 from .execution_model import execution_trace, execution_view
 from .span_quality import branch_delivery
@@ -288,7 +288,7 @@ def otel_turns(data):
             messages = packet_cache[span_id]
             position = source.get("message_index")
             if isinstance(messages, list) and type(position) is int and 0 <= position < len(messages):
-                current["output"] = output_excerpt(messages[position], "model", span_id=span_id, step=step,
+                current["output"] = output_excerpt(projected_reply(messages[position]), "model", span_id=span_id, step=step,
                                                     finish=obj(messages[position]).get("finish_reason") or call["finish_reason"],
                                                     failed=call["status_code"] == 2)
     for owner, root in index.items():

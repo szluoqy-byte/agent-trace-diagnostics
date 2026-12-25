@@ -42,7 +42,7 @@ def parsed(envelope):
 def test_structured_anyvalue_history_sources_and_official_contract(envelope):
     trace = parsed(envelope)
     assert trace.dataset == "otel_genai" and trace.outcome == "unknown"
-    assert not trace.linear_error and trace.otel.adapter_version == "otel-evidence-v2"
+    assert not trace.linear_error and trace.otel.adapter_version == "otel-evidence-v3"
     assert [m.role for m in trace.messages] == ["user", "assistant", "tool", "assistant"]
     assert [m.step for m in trace.messages] == [0, 1, 2, 3]
     assert len(trace.messages[0].source_refs) == 2
@@ -222,7 +222,7 @@ def test_valid_observations_preserve_spans_without_inventing_a_linear_history(en
     ("media", "暂不支持消息部分"), ("id", "traceId"), ("time", "结束时间"),
     ("parent", "parentSpanId"), ("cycle", "循环"), ("conflict", "冲突"),
     ("malformed", "AnyValue"), ("role", "role"), ("bad_json", "有效的 JSON"),
-    ("wrong_output_role", "必须是 assistant"), ("operation", "operation.name"), ("non_genai", "GenAI trace"),
+    ("wrong_output_type", "role"), ("operation", "operation.name"), ("non_genai", "GenAI trace"),
     ("span_name", "span.name"), ("kind", "span.kind"), ("status", "span.status"),
 ])
 def test_malformed_telemetry_is_rejected_even_if_the_calls_are_concurrent(envelope, problem, match):
@@ -250,8 +250,8 @@ def test_malformed_telemetry_is_rejected_even_if_the_calls_are_concurrent(envelo
         set_attribute(first, "gen_ai.input.messages", [{"role": "invalid", "content": "x"}])
     elif problem == "bad_json":
         attribute(first, "gen_ai.input.messages")["value"] = {"stringValue": "not-json"}
-    elif problem == "wrong_output_role":
-        set_attribute(last, "gen_ai.output.messages", [{"role": "user", "content": "not an answer"}])
+    elif problem == "wrong_output_type":
+        set_attribute(last, "gen_ai.output.messages", [{"role": 5, "content": "not an answer"}])
     elif problem == "operation":
         attribute(first, "gen_ai.operation.name")["value"] = {"intValue": "3"}
     elif problem == "non_genai":
@@ -347,7 +347,7 @@ def test_otel_finish_is_separate_from_snapshot_and_unchanged_schemas_are_linked(
     trace.messages[1].content = "old"
     updated, snapshot = prepare_failure_trace(trace)
     assert trace.messages[1].content == "old" and updated.messages[1].content != "old"
-    assert snapshot["version"] == "otel-evidence-v2" and "length" in snapshot["messages"][1]["content"]
+    assert snapshot["version"] == "otel-evidence-v3" and "length" in snapshot["messages"][1]["content"]
     set_attribute(last, "gen_ai.tool.definitions", [{"name": "changed"}])
     assert "changed" in parsed(envelope).runtime_inputs[-1].content
 

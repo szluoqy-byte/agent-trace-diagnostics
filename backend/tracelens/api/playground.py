@@ -12,7 +12,6 @@ from pydantic import Field, ValidationError
 from tracelens.trajectories.adapters.deepagent import content_text
 from tracelens.trajectories.diagnostic_content import decoded, model_choice, payload as safe_payload
 from tracelens.trajectories.execution_model import execution_trace, execution_view
-from tracelens.trajectories.span_execution import replayable_otel
 from tracelens.trajectories.models import trajectory_format
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
 from tracelens.trajectories.replay import system_already_recorded
@@ -317,7 +316,7 @@ def trace_request(trace, span_id):
     for number, call in enumerate(facts.as_view()["calls"], 1):
         if is_otel:
             raw = otel_attrs[call["span_id"]]
-            if not replayable_otel(raw):
+            if not call["has_request"]:
                 continue
         elif call["kind"] == "LLM":
             raw = decoded(call["input"])

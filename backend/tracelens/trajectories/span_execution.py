@@ -1,7 +1,7 @@
 """Native spans and observations from OTLP and DeepAgent captures."""
 
 from .adapters.deepagent import error_signal, span_error
-from .adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish
+from .adapters.otel_genai import INPUT, OUTPUT, SYSTEM, _attributes, response_finish, wrapper_ids
 from .agent_identity import is_subagent
 from .deepagent_observations import observed_tools
 from .diagnostic_content import decoded, obj
@@ -104,8 +104,6 @@ def otel_execution(data, hydrate=False):
             "output": attrs.get("gen_ai.tool.call.result") if tool else attrs.get(OUTPUT),
             "raw": raw,
         })
-        if data.get("linear_error"):
-            calls[-1]["has_request"] = replayable_otel(attrs)
         key, record = span["span_id"], span["record"]
         positions[key] = {row["key"]: i for i, row in enumerate(raw.get("attributes", []))}
         normalized.append(Span(
@@ -142,6 +140,9 @@ def otel_execution(data, hydrate=False):
             path = f"/attributes/{position}/value" if position is not None else ""
             edges.append(StepSource(message["step"], key, field, ref is primary,
                                     SourceRef(key, path), ref.get("message_index")))
+    wrappers = wrapper_ids(edges)
+    for call, span in zip(calls, normalized):
+        call["has_request"] = span.span_id not in wrappers and replayable_otel(span.attributes)
     origin_ns = min((span["start_time"] for span in spans), default=0)
     view = {"calls": calls, "time_origin_unix_us": origin_ns // 1000 if spans else None}
     return execution(data, data["otel"]["trace_id"], view, normalized, events, edges=edges)

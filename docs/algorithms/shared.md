@@ -55,7 +55,9 @@ flowchart LR
 | AMS_TroubleshootingAgent | 按会话关联同一工作流内的节点快照，从 `inputs.message` 补回缺失的用户消息。问答恢复沿用原工具结果，避免重复计算用户轮次。 |
 | DeepAgent v3 | 按已完成的相邻请求比较有序前缀，保留策略切换和上下文改写。本轮选用工具的参数约束随请求提供。空的普通基础设施记录缩短为带身份和关系的摘要。 |
 | GDEClaw v7 | 按工具生命周期关联步骤，仅复用同一 trace 内、同 ID、同名且完整呈现的相同入参。模型响应保留嵌套拒答、结束标志及不同结果。 |
-| [OTel v2](../../backend/tracelens/trajectories/adapters/otel_genai.py) | 先验证串行快照，再标记异常结束。工具定义连续相同时指回之前的决策步骤。按首次可见位置核对普通消息和 parts 中的工具反馈。 |
+| [OTel v3](../../backend/tracelens/trajectories/adapters/otel_genai.py) | 以首个含用户请求的快照中最后一条用户消息为目标，之前的对话保留为上下文。先验证串行快照，再标记异常结束。工具定义连续相同时指回之前的决策步骤。按首次可见位置核对普通消息和 parts 中的工具反馈。 |
+
+**新增 · OTel 重复采集核验，适用四个引擎。** 在协议校验后、串行历史判定前，[接入层](../../backend/tracelens/trajectories/adapters/otel_genai.py)核对调用范围、请求后缀和唯一回复。满足[核验条件](../otel-genai.md#重复采集与输出角色)时，模型输出与外层记录映射到同一步，误标的回复仅在读取时修正角色。三路失败诊断复用该消息，TRACE-S 按主来源核对交付。没有可靠依据的冲突仍走受限路径。此步骤不调用模型。[导入与四引擎回归](../../backend/tests/test_otel_projection.py)
 
 [历史输入刷新](../../backend/tracelens/diagnosis/orchestrator.py)在重新运行时核对 DeepAgent 与 OTel 的步骤来源序列。TRACE-S 从原始调用单独提取证据。详见[离线对照与验证边界](../diagnostic-content-review.md)。
 

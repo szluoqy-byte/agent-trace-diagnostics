@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 
 from .adapters.deepagent import call_scope
-from .adapters.otel_genai import INPUT, OUTPUT
+from .adapters.otel_genai import INPUT, OUTPUT, projected_reply, wrapper_ids
 from .diagnostic_content import decoded, model_choice, obj
 from .execution_model import execution_trace
 from .quality_delivery import AGENT_KINDS, Delivery, candidate, end_time, model_kind, tool_kind
@@ -108,6 +108,7 @@ class OTelQuality(QualitySource):
     def __init__(self, trace, facts):
         super().__init__(trace, facts.as_view())
         self.attrs = {span.span_id: span.attributes for span in facts.spans}
+        self.wrappers = wrapper_ids(facts.step_sources)
         self.last_user = next((message for message in reversed(trace.messages) if message.role == "user"), None)
         if trace.linear_error:
             # Two unrelated branches can share an Agent or lack Agent spans entirely.
@@ -127,6 +128,8 @@ class OTelQuality(QualitySource):
 
     def root(self):
         root = super().root()
+        if root and self.wrappers and self._unscoped_reply(root):
+            return None
         if root and self.last_user:
             origins = [self.by_span[ref.span_id.lower()] for ref in self.last_user.source_refs if ref.attribute == INPUT
                        and ref.span_id.lower() in self.by_span]
@@ -134,12 +137,24 @@ class OTelQuality(QualitySource):
                 return None
         return root
 
+    def _unscoped_reply(self, root):
+        # A parentless, empty Agent marker must not hide the sole independently
+        # confirmed model reply. Do not move tools or models between scopes.
+        if (root["input"] or root["output"] or root["parent_id"]
+                or candidate(root, None, "agent_output", explicit=True).reason != "empty"
+                or sum(str(c["kind"]).upper() in AGENT_KINDS for c in self.calls) != 1):
+            return False
+        models = [call for call in self.calls if self.is_model(call)]
+        return (len(models) == 1 and not models[0]["parent_id"]
+                and root["start_offset_us"] <= models[0]["start_offset_us"]
+                and end_time(models[0]) <= end_time(root))
+
     def root_output(self, root):
         output = decoded(root["output"])
         return next(iter(reversed(output)), None) if isinstance(output, list) else output
 
     def is_model(self, call):
-        if tool_kind(call) or str(call["kind"]).upper() in AGENT_KINDS:
+        if call["span_id"] in self.wrappers or tool_kind(call) or str(call["kind"]).upper() in AGENT_KINDS:
             return False
         attrs = self.attributes(call)
         return INPUT in attrs or OUTPUT in attrs
@@ -158,4 +173,4 @@ class OTelQuality(QualitySource):
             return Delivery(reason, model, step=step if refs else None)
         output = decoded(model["output"])
         message = output[index] if isinstance(output, list) and index is not None and 0 <= index < len(output) else None
-        return candidate(model, message, "model_output", step=step if refs else None)
+        return candidate(model, projected_reply(message), "model_output", step=step if refs else None)

@@ -22,7 +22,8 @@ def refresh(trace):
         # Never substitute a display-only span index for an older message snapshot.
         raise ValueError(updated.linear_error)
     return refresh_projection(trace, updated, otel_genai.PROJECTION_VERSION,
-                              otel=updated.otel, runtime_inputs=updated.runtime_inputs)
+                              otel=updated.otel, runtime_inputs=updated.runtime_inputs,
+                              task_description=updated.task_description)
 
 
 def otel_diagnosis_sources(trace: Trajectory) -> dict[int, DiagnosisSource]:
@@ -55,5 +56,5 @@ ADAPTER = TrajectoryAdapter(
     id="otel_genai", label="OTel GenAI", matches=otel_genai.is_otlp, convert_batch=otel_genai.convert_envelopes,
     prepare_failure=refresh, diagnosis_sources=otel_diagnosis_sources,
     normalize=otel_execution, conversation=lambda data, offset: turn_page(data, otel_turns(data), offset),
-    quality=otel_quality, quality_profile="span-tool-evidence-v3",
+    quality=otel_quality, quality_profile="otel-tool-evidence-v4",
 )

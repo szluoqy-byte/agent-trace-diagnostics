@@ -115,6 +115,7 @@ def test_otel_serial_tool_call_and_new_user_remain_separate():
     spans(envelope).append(new_call)
     trace, = parse_upload(encode(envelope), "fixture.json")
     latest, first = conversation_view(trace.model_dump())["turns"]
+    assert trace.task_description == first["input"]["text"]
     assert first["output"]["origin"] == "model"
     assert first["output"]["source"]["step"] == 3
     assert latest["input"]["text"] == "follow-up"

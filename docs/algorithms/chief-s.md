@@ -29,6 +29,8 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 ## 轨迹输入适配
 
+**改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** 子任务划分前，`to_chief` 将本轮请求写入 `question`。`history` 保留预加载对话及其 `judgable` 提示，回复只占一个步骤。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
+
 **新增 · 线性历史检查。** 在子任务划分前的[公共检查](../../backend/tracelens/diagnosis/input.py)拒绝把存在歧义的并发调用强行编成执行历史。该检查发生在结果缓存查询之前，无模型调用。`history` 保留已有的 `judgable` 提示，CHIEF-S 不据此硬性过滤候选，也不使用 TrajDebug-S 的压缩标记。[引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
 **改造 · 执行历史转换。** 子任务划分前，[`to_chief`](../../backend/tracelens/diagnosis/engines/chief/runner.py) 从可见任务、消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成执行历史，不再经过 TrajDebug 的 Unified 校验。优先使用来源标明的 Agent，无归属时按角色及观测类型区分 Agent 动作、工具与其他观测。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)

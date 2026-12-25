@@ -32,6 +32,8 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 ## 轨迹输入适配
 
+**改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** Stage A 前，`to_unified` 将本轮请求写入 `task_description`。预加载的历史助手消息保留原文并标记 `judgable=false`，避免把先前轮次当成本轮失败步骤。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
+
 **新增 · 线性历史检查。** 进入失败分支后，[公共入口](../../backend/tracelens/diagnosis/input.py)在准备证据和查询缓存前检查能否还原串行历史。若来源只提供调用索引，直接说明限制，不把索引当作模型对话。检查不调用模型。
 
 **改造 · 原生输入转换。** Stage A 前由 [TrajDebug-S 输入适配器](../../backend/tracelens/diagnosis/engines/trajdebug/input.py) 调用 `to_unified`，将可见任务和消息转为上游 Unified，按白名单保留步骤、角色、正文、名称及判定和压缩标记。仅本引擎构造 `reward` 与空 `annotation`，校验接入轨迹的原生格式。旧评测脚本可继续使用原导入路径。转换不调用模型。[隔离与兼容性验证](../../backend/tests/test_engine_inputs.py)

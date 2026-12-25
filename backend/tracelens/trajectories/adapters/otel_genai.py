@@ -16,16 +16,18 @@ from tracelens.trajectories.models import Message, OTelProvenance, OTelSource, R
 INPUT = "gen_ai.input.messages"
 OUTPUT = "gen_ai.output.messages"
 SYSTEM = "gen_ai.system_instructions"
-PROJECTION_VERSION = "otel-evidence-v2"
+PROJECTION_VERSION = "otel-evidence-v3"
 OBSERVED_VERSION = "otel-observed-v1"
 OPERATION = "gen_ai.operation.name"
+MODEL_OPS = {"chat", "text_completion", "generate_content"}
 TOOLS = "gen_ai.tool.definitions"
 FRAMEWORK = (
     f"{PROJECTION_VERSION}. Finish reasons qualify a response, not a subsequent user instruction. "
     "A serial agent trajectory reconstructed from captured OpenTelemetry GenAI messages. "
     "Assistant messages are model decisions and tool-call requests; tool messages are "
     "results visible in a subsequent model input. Repeated input history is represented "
-    "once. Span status is transport telemetry, not the task outcome."
+    "once. Earlier turns preloaded before the initial request are context only. "
+    "Span status is transport telemetry, not the task outcome."
 )
 
 
@@ -116,7 +118,7 @@ def _messages(items, field):
     result = []
     for raw in items:
         _object(raw, field + " message")
-        role = raw.get("role")
+        role = raw.get("role", "assistant" if field == OUTPUT else None)
         if not isinstance(role, str) or role not in {"user", "system", "assistant", "tool"}:
             raise ValueError(f"OTel 消息 role 不合法：{role!r}")
         if "parts" in raw:
@@ -280,8 +282,6 @@ def _capture(span):
     raw_outputs = _array(_structured(attrs.get(OUTPUT, []), OUTPUT), OUTPUT)
     inputs = _messages(raw_inputs, INPUT)
     outputs = _messages(raw_outputs, OUTPUT)
-    if any(message["role"] != "assistant" for message in outputs):
-        raise ValueError("OTel GenAI 输出消息必须是 assistant")
     instructions = []
     if SYSTEM in attrs:
         instructions.append({"role": "system", "name": "", "content": _parts(_structured(attrs[SYSTEM], SYSTEM))})
@@ -316,19 +316,107 @@ def _leaves(spans, candidates):
     return sorted((s for s in candidates if s.id not in ancestors), key=lambda s: (s.start, s.id))
 
 
-def _serial_projection(spans, captures):
+def _confirmed_wrapper(outer, inner, captures):
+    """Require independent content and timing evidence. Never infer a parent edge."""
+    if (outer.attrs.get(OPERATION) not in {None, "invoke_agent", "invoke_workflow"}
+            or inner.attrs.get(OPERATION) not in MODEL_OPS
+            or not (outer.start < inner.start <= inner.end < outer.end)
+            or outer.scope != inner.scope or outer.resource != inner.resource
+            or outer.raw.get("links") or inner.raw.get("links")
+            or str(outer.raw.get("status", {}).get("code")).lower() in {"2", "error", "failed", "status_code_error"}):
+        return False
+    finish = response_finish(outer.attrs)
+    if finish and finish.lower() not in {"stop", "end_turn"} and finish != response_finish(inner.attrs):
+        return False
+    for key in ("gen_ai.agent.id", "gen_ai.agent.name", "gen_ai.conversation.id", "gen_ai.request.model",
+                "gen_ai.response.id", "gen_ai.response.model", "gen_ai.provider.name", SYSTEM, TOOLS):
+        if key in outer.attrs and outer.attrs[key] != inner.attrs.get(key):
+            return False
+    short, full = captures[outer.id], captures[inner.id]
+    if (not 0 < len(short.inputs) < len(full.inputs) or short.inputs[-1]["role"] != "user"
+            or not short.inputs[-1]["content"].strip()
+            or short.raw_inputs != full.raw_inputs[-len(short.inputs):]
+            or len(short.outputs) != 1 or len(full.outputs) != 1):
+        return False
+    reply = full.outputs[0]["content"].strip()
+    # Repeated questions can legitimately get the same answer as an earlier turn.
+    if not reply or any(item["role"] != "assistant" and reply == item["content"].strip() for item in full.inputs):
+        return False
+    # A role mismatch can be resolved only for a plain reply, never an action,
+    # tool result, refusal or echoed user prompt.
+    for capture in (short, full):
+        raw = capture.raw_outputs[0]
+        if (capture.outputs[0]["role"] not in {"assistant", "user"}
+                or raw.keys() - {"role", "name", "content", "parts", "finish_reason", "finished_reason"}
+                or any(part["type"] != "text" for part in raw.get("parts", []))):
+            return False
+    return {**short.raw_outputs[0], "role": "assistant"} == {**full.raw_outputs[0], "role": "assistant"}
+
+
+def _serial_calls(spans, captures):
     candidates = [s for s in spans.values() if INPUT in s.attrs or OUTPUT in s.attrs
-                  or s.attrs.get(OPERATION) in {"chat", "text_completion", "generate_content"}]
-    calls = _leaves(spans, candidates)
-    if not calls or not any(INPUT in call.attrs or OUTPUT in call.attrs for call in calls):
+                  or s.attrs.get(OPERATION) in MODEL_OPS]
+    leaves = _leaves(spans, candidates)
+    if not leaves or not any(INPUT in call.attrs or OUTPUT in call.attrs for call in leaves):
         raise _NotLinear("未采集消息内容")
     if any(len(item.outputs) > 1 for item in captures.values()):
         raise _NotLinear("存在多个输出候选，无法确认实际采用的分支")
-    for previous, current in zip(calls, calls[1:]):
-        if current.start < previous.end or current.start == previous.start:
-            raise _NotLinear("存在并发 GenAI 分支，无法确认单一消息顺序")
+    calls, wrappers = [], {}
+    i = 0
+    while i < len(leaves):
+        call = leaves[i]
+        i += 1
+        if i < len(leaves) and (leaves[i].start < call.end or leaves[i].start == call.start):
+            inner = leaves[i]
+            # Only an isolated pair without recorded parents can be an implicit
+            # duplicate. Check the full outer interval, including its tail.
+            if (call.parent_id or inner.parent_id or OPERATION in call.attrs
+                    or (i + 1 < len(leaves) and leaves[i + 1].start < call.end)
+                    or not _confirmed_wrapper(call, inner, captures)):
+                raise _NotLinear("存在并发 GenAI 分支，无法确认单一消息顺序")
+            wrappers[inner.id] = call
+            call = inner
+            i += 1
+        calls.append(call)
+    # The same exporter may include real parent edges, possibly through
+    # intermediate instrumentation spans. A sole leaf has no competing branch.
+    if len(leaves) == 1:
+        inner = leaves[0]
+        parent = spans.get(inner.parent_id)
+        while parent:
+            if OUTPUT in parent.attrs and _confirmed_wrapper(parent, inner, captures):
+                wrappers[inner.id] = parent
+                break
+            parent = spans.get(parent.parent_id)
+    return calls, wrappers, len(leaves) < len(candidates)
+
+
+def wrapper_ids(edges):
+    """Only a corroborating wrapper has a secondary OUTPUT, never a history snapshot."""
+    return {edge.span_id for edge in edges if edge.field == OUTPUT and not edge.primary}
+
+
+def projected_reply(raw):
+    """Read a verified assistant OUTPUT edge without rewriting the captured packet."""
+    if isinstance(raw, dict) and raw.get("role") in (None, "user"):
+        return {**raw, "role": "assistant"}
+    return raw
+
+
+def _assistant_output(call, output, raw, wrapper):
+    if output["role"] != "assistant" and not (wrapper and output["role"] == "user"):
+        raise _NotLinear(f"span {call.id} 输出角色为 {output['role']}，缺少可确认 assistant 回复的证据")
+    if "role" not in raw and (call.attrs.get(OPERATION) not in MODEL_OPS or raw.get("tool_call_id")
+                              or any(p["type"] == "tool_call_response" for p in raw.get("parts", []))):
+        raise _NotLinear(f"span {call.id} 输出缺少角色，无法确认模型回复")
+    return {**projected_reply(output), "name": output["name"] or str(call.attrs.get("gen_ai.agent.name") or "")}
+
+
+def _serial_projection(spans, captures):
+    calls, wrappers, has_ancestors = _serial_calls(spans, captures)
     messages = []
     warnings = []
+    task = None
     runtime_inputs = []
     finish_notes = {}
     last_schema = None
@@ -352,10 +440,18 @@ def _serial_projection(spans, captures):
         if not any(item["content"].strip() for item in capture.inputs):
             raise _NotLinear(f"span {call.id} 输入消息为空，无法还原任务上下文")
         raw_inputs, inputs, instructions = capture.raw_inputs, capture.inputs, capture.instructions
+        wrapper = wrappers.get(call.id)
+        if wrapper:
+            warnings.append(f"外层 span {wrapper.id} 与模型 span {call.id} 的请求末尾及回复一致，已按一次模型调用还原。")
         duplicate_system = bool(instructions and inputs[0]["role"] == "system" and inputs[0]["content"] == instructions[0]["content"])
         snapshot = ([] if duplicate_system else instructions) + inputs
         refs = ([] if duplicate_system else [(SYSTEM, None)] * len(instructions)) + [(INPUT, i) for i in range(len(inputs))]
         incoming = [_identity(m) for m in snapshot]
+        current = None
+        if task is None:
+            current = next((i for i in reversed(range(len(snapshot))) if snapshot[i]["role"] == "user"), None)
+            if current is not None:
+                task = snapshot[current]["content"]
         # Accept full growing snapshots. A truncated/changed history would falsely
         # expose discarded context to the detector, so stop linear projection.
         if history and incoming[:len(history)] != history:
@@ -365,12 +461,18 @@ def _serial_projection(spans, captures):
             messages[i].source_refs.append(call.ref(*refs[i]))
         for i in range(len(history), len(snapshot)):
             append(snapshot[i], call, *refs[i])
+            if current is not None and i < current:
+                messages[i].judgable = False
             field, index = refs[i]
             if field == INPUT and snapshot[i]["role"] == "tool":
                 for key, result in _tool_results(raw_inputs[index]):
                     observations[key].append((i, call.start, _json(result)))
         if duplicate_system:
             messages[0].source_refs.append(call.ref(SYSTEM))
+        if wrapper:
+            count = len(captures[wrapper.id].inputs)
+            for index, message in enumerate(messages[-count:]):
+                message.source_refs.append(wrapper.ref(INPUT, index))
         raw_outputs, outputs = capture.raw_outputs, capture.outputs
         if outputs and TOOLS in call.attrs:
             schema = _json(capture.definitions)
@@ -386,12 +488,18 @@ def _serial_projection(spans, captures):
         else:
             last_schema = None
         for i, output in enumerate(outputs):
-            output["name"] = output["name"] or str(call.attrs.get("gen_ai.agent.name") or "")
             raw = raw_outputs[i]
+            if wrapper:
+                corrected = [s.id for s in (call, wrapper) if captures[s.id].outputs[0]["role"] == "user"]
+                if corrected:
+                    warnings.append(f"span {'、'.join(corrected)} 的输出标为 user，经交叉核对按 assistant 解析，原始报文保留。")
+            output = _assistant_output(call, output, raw, wrapper)
             finish = raw.get("finish_reason") or raw.get("finished_reason") or response_finish(call.attrs)
             if isinstance(finish, str) and finish.strip() and finish.lower() not in {"stop", "end_turn", "tool_calls"}:
                 finish_notes[len(messages)] = finish
             append(output, call, OUTPUT, i)
+            if wrapper:
+                messages[-1].source_refs.append(wrapper.ref(OUTPUT, i))
         if not outputs:
             warnings.append(f"span {call.id} 未采集输出，仅保留已记录的输入；未合成错误回答。")
 
@@ -429,9 +537,9 @@ def _serial_projection(spans, captures):
             messages[step].source_refs.extend(refs)
         else:
             warnings.append(f"消息 #{step} 匹配多个工具 span，未选择推测来源；以模型输入快照为准。")
-    if len(calls) < len(candidates):
+    if has_ancestors:
         warnings.append("外层 Agent span 与内层调用重复记录消息，已采用最内层调用；外层 span 保留供查阅。")
-    return messages, runtime_inputs, warnings
+    return messages, runtime_inputs, warnings, task or ""
 
 
 def _inspection_index(spans, captures):
@@ -469,12 +577,27 @@ def _observed_task(spans, captures, entries):
     return next(iter(requests)) if len(requests) == 1 else ""
 
 
+def _capture_warnings(spans, captures):
+    if len(spans) > 1 and not any(span.parent_id for span in spans.values()):
+        yield "未采集 parentSpanId，调用按原始时间展示，未推断父子关系。"
+    missing_operation = sum(1 for s in spans.values() if OPERATION not in s.attrs and
+                            (INPUT in s.attrs or OUTPUT in s.attrs))
+    missing_provider = sum(1 for s in spans.values() if s.attrs.get(OPERATION) in MODEL_OPS
+                           and not s.attrs.get("gen_ai.provider.name"))
+    if missing_operation:
+        yield f"{missing_operation} 个消息 span 缺少 gen_ai.operation.name。"
+    if missing_provider:
+        yield f"{missing_provider} 个模型 span 缺少 gen_ai.provider.name。"
+    if any("role" not in raw for item in captures.values() for raw in item.raw_outputs):
+        yield "部分输出缺少 role，仅对可确认的模型回复按 assistant 解析。"
+
+
 def _convert_trace(spans, filename):
     entries = _entry_agents(spans)
     captures = {s.id: _capture(s) for s in spans.values() if any(k.startswith("gen_ai.") for k in s.attrs)}
     trace_id = next(iter(spans.values())).trace_id
     try:
-        messages, runtime_inputs, warnings = _serial_projection(spans, captures)
+        messages, runtime_inputs, warnings, task = _serial_projection(spans, captures)
     except _NotLinear as exc:
         error = f"OTel GenAI {exc}。保留原始调用，无法建立失败归因所需的串行历史。"
         messages = _inspection_index(spans, captures)
@@ -482,8 +605,8 @@ def _convert_trace(spans, filename):
         runtime_inputs, warnings = [], [error]
         framework, version = "", OBSERVED_VERSION
     else:
-        task = next((m.content for m in messages if m.role == "user"), "")
         error, framework, version = "", FRAMEWORK, PROJECTION_VERSION
+    warnings.extend(_capture_warnings(spans, captures))
     provenance = OTelProvenance(trace_id=trace_id, adapter_version=version, warnings=warnings, spans=[
         {"span": s.raw, "resource": s.resource, "scope": s.scope, "location": s.location}
         for s in sorted(spans.values(), key=lambda s: (s.start, s.id))])

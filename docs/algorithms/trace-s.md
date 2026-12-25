@@ -30,6 +30,8 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 ## 轨迹输入适配
 
+**改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** 组批前，[OTel 交付读取](../../backend/tracelens/trajectories/span_quality.py)排除重复的外层副本。若唯一的无父级 Agent 仅标记时间且状态允许，可从其时间范围内唯一、经双重记录核实的独立模型调用读取交付。仍校验失败状态、异常结束和后续工具动作。该来源取证版本为 `otel-tool-evidence-v4`。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
+
 **新增 · 证据读取边界。** 在成功轨迹分流后、评估组批前，`open_quality_source` 按来源注册的 `quality` 打开本次证据上下文。来源提供工具索引、Agent 作用域、原始调用与步骤映射、交付及工具正文读取方式。引擎保留采样预算、异常恢复候选、评估组批、引用核验和计分。来源读取不调用模型，档案在证据库生成后关闭。 [过程证据接口](../../backend/tracelens/trajectories/quality_evidence.py) · [交付核验](../../backend/tracelens/trajectories/quality_delivery.py) · [评估候选](../../backend/tracelens/diagnosis/engines/trace/evidence.py)
 
 | 证据来源 | 读取与核验 |
