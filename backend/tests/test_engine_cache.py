@@ -65,7 +65,7 @@ def test_cache_key_isolates_configuration_and_original_span_sources(tmp_path):
     settings = Settings(data_dir=tmp_path, base_url="http://localhost/v1", model="fixture", prompt_language="en")
     original = cache_path("trace", trace, settings)
     for overrides in ({"base_url": "http://other/v1"}, {"model": "other"}, {"prompt_language": "zh"},
-                      {"headers": {"x-tenant": "other"}}, {"api_key": "other"},
+                      {"headers": {"x-tenant": "other"}}, {"api_key": "other"}, {"stream": True},
                       {"request_parameters": {"temperature": 0.25}}, {"max_tokens": 1024}):
         assert cache_path("trace", trace, replace(settings, **overrides)) != original
     trace.otel.spans[0]["span"]["spanId"] = "0011223344556677"

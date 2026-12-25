@@ -33,6 +33,7 @@ interface ModelConfiguration {
   model: string
   has_key: boolean
   has_headers: boolean
+  stream?: boolean
   request_parameters?: Record<string, unknown>
   is_default: boolean
   runtime?: RuntimeSettings
@@ -90,6 +91,15 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
   const diagnosis = purpose === 'diagnosis'
   const close = () => setEditing(null)
 
+  function edit(item:ModelConfiguration) {
+    setEditing(item)
+    if (results[item.id]) setResults(old => {
+      const next = {...old}
+      delete next[item.id]
+      return next
+    })
+  }
+
   async function test(id: string) {
     setTesting(id)
     setResults(old => ({...old, [id]: {ok:true, message:'正在测试连接…'}}))
@@ -123,6 +133,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
               <dl>
                 <dt>模型标识</dt><dd>{item.model}</dd>
                 <dt>接口地址</dt><dd>{item.base_url}</dd>
+                <dt>响应方式</dt><dd>{item.stream ? '流式' : '非流式'}</dd>
                 <dt>API 密钥</dt><dd>{item.has_key ? '已配置' : '未配置'}</dd>
                 <dt>自定义 Header</dt><dd>{item.has_headers ? '已配置' : '未配置'}</dd>
                 <dt>自定义请求参数</dt><dd>{Object.keys(item.request_parameters ?? {}).length || '未配置'}</dd>
@@ -141,7 +152,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
               </button>
               {!item.is_default ? <button className="secondary small" disabled={busy || !!testing}
                 onClick={()=>void action(() => post(modelPath(purpose, `/${item.id}/default`)), '已更新默认模型')}>设为默认</button> : null}
-              <button className="secondary small" disabled={busy || !!testing} onClick={()=>setEditing(item)}>
+              <button className="secondary small" disabled={busy || !!testing} onClick={()=>edit(item)}>
                 {environment ? '编辑运行参数' : '编辑'}
               </button>
               {!environment ? <button className="text-button" disabled={busy || !!testing}
@@ -153,7 +164,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
       </ul> : !error ? <p className="model-settings-empty" role="status">{data ? '暂无模型配置。' : '正在加载模型配置…'}</p> : null}
     </section>
     {editing && editing !== 'new' && editing.id === 'environment' && editing.runtime ? (
-      <EnvironmentRuntimeForm runtime={editing.runtime} onClose={close}/>
+      <EnvironmentRuntimeForm runtime={editing.runtime} initialStream={editing.stream ?? false} onClose={close}/>
     ) : editing ? <ModelConfigurationForm purpose={purpose} defaults={data?.runtime_defaults}
       configuration={editing === 'new' ? undefined : editing} onClose={close} first={!data?.items.length}/> : null}
   </>
@@ -178,18 +189,33 @@ function RuntimeFields({value, defaults, onChange, disabled, required = false}: 
   </fieldset>
 }
 
-function EnvironmentRuntimeForm({runtime, onClose}: {runtime:RuntimeSettings; onClose:()=>void}) {
+function StreamMode({stream, onChange, disabled}: {stream:boolean; onChange:(stream:boolean)=>void; disabled:boolean}) {
+  return <fieldset className="ws-choice-group model-stream-mode" disabled={disabled}>
+    <legend>响应方式</legend>
+    <label className="ws-radio"><input type="radio" name="stream" value="false" checked={!stream}
+      onChange={()=>onChange(false)}/>非流式</label>
+    <label className="ws-radio"><input type="radio" name="stream" value="true" checked={stream}
+      aria-describedby="model-stream-help" onChange={()=>onChange(true)}/>流式</label>
+    <p id="model-stream-help" className="ws-help">流式接口通过 SSE 分段返回，工作台收齐后展示完整结果。</p>
+  </fieldset>
+}
+
+function EnvironmentRuntimeForm({runtime, initialStream, onClose}: {
+  runtime:RuntimeSettings; initialStream:boolean; onClose:()=>void
+}) {
   const {busy, action} = useWorkspace()
   const [value, setValue] = useState(()=>runtimeDraft(runtime))
+  const [stream, setStream] = useState(initialStream)
   const [error, setError] = useState('')
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const saved = await action(()=>put('/runtime-settings?scope=environment', runtimePayload(value)), '已更新环境配置运行参数', setError)
+    const saved = await action(()=>put('/runtime-settings?scope=environment', {...runtimePayload(value), stream}), '已更新环境配置运行参数', setError)
     if (saved) onClose()
   }
   return <Dialog title="编辑环境配置运行参数" onClose={onClose} busy={busy}>
     <form onSubmit={save}>
       <div className="modal-body model-configuration-form">
+        <StreamMode stream={stream} onChange={setStream} disabled={busy}/>
         <RuntimeFields value={value} onChange={setValue} disabled={busy} required/>
         {error ? <p role="alert" className="error-inline">{error}</p> : null}
       </div>
@@ -223,7 +249,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
   const {busy, action} = useWorkspace()
   const diagnosis = purpose === 'diagnosis'
   const [value, setValue] = useState({name:configuration?.name ?? '', base_url:configuration?.base_url ?? '',
-    model:configuration?.model ?? '', api_key:'', headers:'',
+    model:configuration?.model ?? '', api_key:'', headers:'', stream:configuration?.stream ?? false,
     request_parameters:Object.keys(configuration?.request_parameters ?? {}).length
       ? JSON.stringify(configuration?.request_parameters, null, 2) : ''})
   const [runtime, setRuntime] = useState(()=>runtimeDraft(configuration?.runtime, defaults))
@@ -233,8 +259,8 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
   const [saveError, setSaveError] = useState('')
   const locked = busy || testing
 
-  function change(field: keyof typeof value, text: string) {
-    setValue(old => ({...old, [field]:text}))
+  function change<K extends keyof typeof value>(field: K, next: typeof value[K]) {
+    setValue(old => ({...old, [field]:next}))
     setResult(null)
     setSaveError('')
   }
@@ -245,7 +271,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
     setResult(null)
     try {
       if (configuration) {
-        await post(modelPath(purpose, `/${configuration.id}/test`))
+        await post(modelPath(purpose, `/${configuration.id}/test`), {stream:value.stream})
       } else {
         await post(modelPath(purpose, '/test'), {...value, headers:parseHeaders(value.headers.trim()),
           request_parameters:parseRequestParameters(value.request_parameters)})
@@ -296,6 +322,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
         <p className="ws-help" id="model-base-help">填写兼容 OpenAI Chat Completions 的接口地址，保留服务要求的路径。</p>
         <label>模型标识<input required maxLength={200} value={value.model} disabled={locked}
           onChange={event=>change('model', event.target.value)}/></label>
+        <StreamMode stream={value.stream} onChange={stream=>change('stream', stream)} disabled={locked}/>
         <label>API 密钥<input type="password" autoComplete="new-password" maxLength={4096}
           placeholder={configuration ? '留空保持原密钥' : '无需鉴权时留空'}
           value={value.api_key} disabled={locked} onChange={event=>change('api_key', event.target.value)}/></label>
@@ -305,13 +332,13 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
         <label>自定义 JSON 请求参数<textarea rows={3} value={value.request_parameters} aria-describedby="model-request-parameters-help"
           disabled={locked} spellCheck={false} placeholder={'{"temperature": 0.2, "top_p": 0.9}'}
           onChange={event=>change('request_parameters', event.target.value)}/></label>
-        <p className="ws-help" id="model-request-parameters-help">可填写采样参数和供应商扩展字段，留空清除已保存的参数。工作台固定发送 stream=false，无需填写。</p>
+        <p className="ws-help" id="model-request-parameters-help">可填写采样参数和供应商扩展字段，留空清除已保存的参数。stream 和 stream_options 由「响应方式」管理。</p>
         <label className="ws-check"><input type="checkbox" checked={makeDefault} disabled={locked}
           onChange={event=>setMakeDefault(event.target.checked)}/>{diagnosis ? '设为默认诊断模型' : '设为默认 Playground 模型'}</label>
         <div className="ws-actions model-form-test">
           <button type="button" className="secondary small" disabled={locked}
             onClick={event=>void test(event.currentTarget.form)}>
-            {testing ? '正在测试…' : configuration ? '测试已保存配置' : '测试连接'}
+            {testing ? '正在测试…' : configuration ? '用所选响应方式测试已保存连接' : '测试连接'}
           </button>
         </div>
         {result ? <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'muted' : 'error-inline'}>{result.message}</p> : null}

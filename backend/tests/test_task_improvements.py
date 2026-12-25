@@ -251,10 +251,11 @@ def test_task_suggestions_use_verified_multi_engine_evidence_and_retry_per_agent
 
 
 @pytest.mark.parametrize('supports_json_mode', [True, False])
-def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp_path, provider, supports_json_mode):
+@pytest.mark.parametrize('stream', [False, True])
+def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_refs(tmp_path, provider, supports_json_mode, stream):
     endpoint, requests, state = provider
     app = create_app(Settings(data_dir=tmp_path, base_url=endpoint, api_key='fixture-key',
-                              model='fixture-model', max_tokens=6000, max_retries=0))
+                              model='fixture-model', max_tokens=6000, max_retries=0, stream=stream))
     store = app.state.store
     traces = []
     for sequence in range(10):
@@ -306,7 +307,7 @@ def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_ref
     [suggestion] = report['results'][group['key']]['suggestions']
     assert suggestion['evidence_ids'] == evidence_ids and suggestion['trace_count'] == 10
     sent = [call['request'] for call in requests]
-    assert all(request['stream'] is False for request in sent)
+    assert all(request['stream'] is stream for request in sent)
     assert sent[0]['response_format'] == {'type': 'json_object'}
     assert [call['max_tokens'] for call in sent] == ([4096, 6000] if supports_json_mode else [4096, 4096, 6000])
     assert ('response_format' in sent[-1]) is supports_json_mode

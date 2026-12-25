@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
 from tracelens.model_runtime.execution import active_execution, runtime_snapshot
@@ -20,23 +20,32 @@ class RuntimeSettingsInput(Contract):
     cluster_json_mode: bool | None = None
 
 
+class RuntimeSettingsUpdate(RuntimeSettingsInput):
+    stream: bool | None = Field(default=None, strict=True)
+
+
 def attach_runtime_settings_routes(app, store, settings, queue):
     router = APIRouter(prefix=RUNTIME_SETTINGS_PATH)
 
     @router.get('')
     def get_runtime_settings(scope: Literal['active', 'environment'] = 'active'):
-        execution = settings if scope == 'environment' else active_execution(store, settings)[0]
-        return runtime_snapshot(execution)
+        if scope == 'environment':
+            return {**runtime_snapshot(settings), 'stream': settings.stream}
+        return runtime_snapshot(active_execution(store, settings)[0])
 
     @router.put('')
-    async def update_runtime_settings(body: RuntimeSettingsInput, scope: Literal['active', 'environment'] = 'active'):
+    async def update_runtime_settings(body: RuntimeSettingsUpdate, scope: Literal['active', 'environment'] = 'active'):
+        if body.stream is not None and scope != 'environment':
+            raise HTTPException(422, '请在对应的模型连接中设置响应方式')
         changes = body.model_dump(exclude_none=True)
         updated = store.model_connections.update_default_runtime(changes) if scope == 'active' else None
         if updated is not None:
             values = {**runtime_snapshot(settings), **updated}
         else:
             values = {**runtime_snapshot(settings), **changes}
-            store.save_runtime_settings(values)
+            if scope == 'environment':
+                values.setdefault('stream', settings.stream)
+            store.save_runtime_settings({'stream': settings.stream, **values})
             for key, value in values.items():
                 setattr(settings, key, value)
         await queue.apply_settings()

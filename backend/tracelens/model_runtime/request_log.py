@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 
-from tracelens.model_runtime.request_parameters import non_streaming_chat
+from tracelens.model_runtime.request_parameters import sdk_parameters
 from tracelens.observability import CURRENT, log_event, log_scope, safe_provider_id
 
 
@@ -26,10 +26,10 @@ def model_call():
         yield
 
 
-async def complete_chat(client, **parameters):
+async def complete_chat(client, *, stream=False, **parameters):
     # The OpenAI SDK can submit several HTTP attempts for one completion.
     with model_call():
-        return await client.chat.completions.create(**non_streaming_chat(parameters))
+        return await client.chat.completions.create(**sdk_parameters(parameters, stream=stream))
 
 
 def integer(value):
@@ -47,7 +47,7 @@ def response_metrics(response):
         content = response.content
     except httpx.ResponseNotRead:
         return {"response_bytes": integer(response.headers.get("content-length"))}
-    result = {"response_bytes": len(content)}
+    result = {"response_bytes": response.extensions.get("sse_bytes", len(content))}
     if not response.is_success:
         return result
     try:
@@ -95,6 +95,8 @@ def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=N
             provider_id = next((value for name in PROVIDER_ID_HEADERS
                                 if (value := safe_provider_id(response.headers.get(name), excluded))), None)
             content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if "sse_bytes" in response.extensions:
+                content_type = "text/event-stream"
             log_event("model.request.finished", level="WARNING" if response.status_code >= 400 else "INFO",
                       http_status=response.status_code, provider_request_id=provider_id,
                       response_type=CONTENT_TYPES.get(content_type, "other") if content_type else None,

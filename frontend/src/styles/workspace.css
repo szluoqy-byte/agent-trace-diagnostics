@@ -136,9 +136,9 @@
 .runtime-json-mode{align-items:start;padding-top:25px}
 .runtime-json-mode span{display:grid;gap:4px}
 .model-configuration-form{display:grid;gap:10px}
-.model-configuration-form label:not(.ws-check){display:grid;gap:5px}
+.model-configuration-form label:not(.ws-check,.ws-radio){display:grid;gap:5px}
 .model-configuration-form p{margin:0}
-.model-configuration-form :is(input:not([type=checkbox]),textarea){
+.model-configuration-form :is(input:not([type=checkbox],[type=radio]),textarea){
   min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:5px;
   background:#fff;color:var(--text);font:inherit
 }
@@ -146,6 +146,10 @@
 .ws-dialog:has(.model-configuration-form)>form{display:flex;flex-direction:column;min-height:0}
 .ws-dialog:has(.model-configuration-form) :is(header,footer){flex-shrink:0}
 .model-configuration-form{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.model-configuration-form .model-stream-mode{margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.model-configuration-form .model-stream-mode legend{margin:0 0 5px;padding:0;color:inherit;font:inherit}
+.model-stream-mode .ws-help{grid-column:1/-1}
+.model-configuration-form .ws-radio{padding:7px 12px}
 @media(max-width:640px){.model-connection{flex-direction:column;gap:12px}}
 @media(max-width:520px){.runtime-settings-grid{grid-template-columns:1fr}.runtime-json-mode{padding-top:0}}
 

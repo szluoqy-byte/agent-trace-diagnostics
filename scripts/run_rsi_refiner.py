@@ -5,11 +5,9 @@ import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import replace
 from pathlib import Path
 
-from tracelens.config import Settings
-from tracelens.model_runtime.connections import ModelConnections
+from tracelens.evaluation.model import configure_evaluation_model, evaluation_settings
 from tracelens._vendor.trajdebug.detector.utils.model import APIModel
 
 PROMPT = """You are a critical-step verifier for an agent trajectory diagnosis system.
@@ -33,9 +31,12 @@ _tls = threading.local()
 def model_for(settings, cache_dir):
     model = getattr(_tls, 'model', None)
     if model is None:
+        if settings.stream:
+            cache_dir = cache_dir / "stream"
         cache_dir.mkdir(parents=True, exist_ok=True)
         model = APIModel(str(cache_dir / f'{threading.get_ident()}.pkl'), settings.base_url,
                          settings.model, settings.api_key or 'EMPTY')
+        configure_evaluation_model(model, settings)
         _tls.model = model
     return model
 
@@ -100,9 +101,9 @@ def one(path, trace_path, settings, cache_dir):
     return prediction
 
 
-def trace_path(report):
+def trace_path(report, data_dir):
     run_id = report['provenance']['run_id']
-    return Path('data/validation/rsi-round-1/trajdebug/runs') / run_id / 'input.json'
+    return data_dir / 'trajdebug' / 'runs' / run_id / 'input.json'
 
 
 def main():
@@ -113,10 +114,7 @@ def main():
     parser.add_argument('--only-missing', action='store_true', help='仅复核当前没有关键步骤的报告')
     parser.add_argument('--data-dir', type=Path, default=Path('data/validation/rsi-round-1'))
     args = parser.parse_args()
-    settings = Settings()
-    connection = ModelConnections(settings.data_dir).default()
-    if connection:
-        settings = replace(settings, **{k: connection[k] for k in ('model', 'base_url', 'api_key')})
+    settings = evaluation_settings()
     reports = sorted((args.data_dir / 'reports' / args.split).glob('*.json'))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     predictions = []
@@ -127,7 +125,7 @@ def main():
             report = json.loads(path.read_text(encoding='utf-8'))
             if args.only_missing and (report.get('attribution') or {}).get('critical_step') is not None:
                 continue
-            futures[pool.submit(one, path, trace_path(report), settings,
+            futures[pool.submit(one, path, trace_path(report, args.data_dir), settings,
                                 args.output.parent / 'cache')] = path
         for future in as_completed(futures):
             path = futures[future]

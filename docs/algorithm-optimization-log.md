@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### 按连接选择模型响应方式（2026-12-25）
+
+- [工作进程](../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在五个阶段共用[模型传输适配器](../backend/tracelens/diagnosis/engines/trajdebug/transport.py)。默认非流式，流式分片合并后交给上游 SDK 解析，沿用原提示词、阶段与报告投影。离线评测也读取默认连接的响应方式。
+- [五阶段模拟服务回归](../backend/tests/test_trajdebug.py)在两种模式下均完成 7 次请求，输入用量均为 70 Token。[跨引擎限流测试](../backend/tests/test_model_rate_limit.py)验证限流后按同一响应方式重发。验证范围为请求、用量和缓存，未重测诊断准确率。
+- 若网关无法提供完整分片，将对应连接切回「非流式」并启动新一轮分析。已有任务重试沿用启动快照，原非流式缓存仍可用。
+
 ### OPT-010 区分 OTel 本轮用户请求与预加载历史（2026-12-25）
 
 - Stage A 前的 [OTel v3 投影](../backend/tracelens/trajectories/adapters/otel_genai.py)核对重复采集的问答，将可确认的误标回复映射到模型原文，保留外层引用。以快照中本轮用户请求为目标，预加载的历史回答标记为不可归因。未改动上游阶段和提示词。

@@ -156,7 +156,8 @@ async def diagnose_agentdebugx(trace, settings, progress):
         "trajectory": request, "outcome": trace.outcome,
         "outcome_deviation": trace.outcome_deviation,
         "settings": {key: getattr(settings, key) for key in
-                     ("model", "base_url", "prompt_language", "timeout", "max_retries", "max_tokens", "request_parameters")},
+                     ("model", "base_url", "prompt_language", "timeout", "max_retries", "max_tokens",
+                      "request_parameters", "stream")},
     }
     env = {**os.environ, **model_slot_environment(settings), **worker_log_environment(),
            "OPENAI_API_KEY": settings.api_key or "EMPTY",

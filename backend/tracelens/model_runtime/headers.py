@@ -11,10 +11,12 @@ def parse_headers(value):
     return parsed if isinstance(parsed, dict) else {}
 
 
-def merge_headers(defaults, overrides):
+def merge_headers(defaults, overrides, *, stream=False):
     """Apply overrides case-insensitively while preserving default spelling."""
     result = dict(defaults)
     names = {name.lower(): name for name in result}
+    if stream:
+        result[names.setdefault("accept", "Accept")] = "text/event-stream"
     for name, value in (overrides or {}).items():
         result[names.setdefault(name.lower(), name)] = value
     return result

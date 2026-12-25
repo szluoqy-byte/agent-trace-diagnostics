@@ -10,11 +10,11 @@ from pathlib import Path
 
 from filelock import FileLock
 
-from tracelens.config import ROOT, Settings
+from tracelens.config import ROOT
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose
 from tracelens.evaluation.metrics import model_input_digest
 from tracelens.model_runtime.errors import ModelError
-from tracelens.model_runtime.connections import ModelConnections
+from tracelens.evaluation.model import evaluation_settings
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.diagnosis.engines.trajdebug.report import UPSTREAM_COMMIT, verify_upstream
 from tracelens.diagnosis.input import to_unified
@@ -57,10 +57,7 @@ def inputs(dataset):
 async def run(dataset, output, concurrency=None):
     cases = inputs(dataset)
     verify_upstream()
-    settings = Settings()
-    connection = ModelConnections(settings.data_dir).default()
-    if connection:
-        settings = replace(settings, **{k: connection[k] for k in ('model', 'base_url', 'api_key')})
+    settings = evaluation_settings()
     settings = replace(settings, data_dir=output, concurrency=concurrency or settings.concurrency)
     stamp = {
         'commit': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], encoding='utf-8').strip(),
@@ -68,6 +65,8 @@ async def run(dataset, output, concurrency=None):
         'settings': {k: getattr(settings, k) for k in ('model', 'base_url', 'concurrency', 'max_retries', 'llm_concurrency', 'max_tokens', 'timeout', 'cluster_json_mode')},
         'counts': dict(Counter(r['split'] for r, _ in cases)),
     }
+    if settings.stream:
+        stamp['settings']['stream'] = True
     stamp_file = output / 'baseline.json'
     if stamp_file.exists() and json.loads(stamp_file.read_text(encoding='utf-8')) != stamp:
         raise ValueError('Baseline configuration changed')

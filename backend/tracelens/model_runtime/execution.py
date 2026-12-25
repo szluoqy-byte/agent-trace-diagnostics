@@ -9,15 +9,16 @@ from tracelens.model_runtime.connections import ENVIRONMENT_ID
 from tracelens.diagnosis.engines.trajdebug.report import ENGINE_VERSION, UPSTREAM_COMMIT
 
 FIELDS = ('base_url', 'model', 'prompt_language', 'max_retries', 'timeout', 'llm_concurrency', 'max_tokens',
-          'cluster_json_mode', 'request_parameters')
+          'cluster_json_mode', 'request_parameters', 'stream')
 RUNTIME_FIELDS = ('concurrency', 'max_retries', 'timeout', 'llm_concurrency', 'max_tokens', 'cluster_json_mode')
+ENVIRONMENT_FIELDS = (*RUNTIME_FIELDS, 'stream')
 
 
 def connection_settings(settings, connection):
     runtime = {key: connection['runtime'][key] for key in RUNTIME_FIELDS if key in connection['runtime']}
     return replace(settings, base_url=connection['base_url'], model=connection['model'],
                    api_key=connection['api_key'], headers=connection.get('headers', {}),
-                   request_parameters=connection.get('request_parameters', {}), **runtime)
+                   request_parameters=connection.get('request_parameters', {}), stream=connection.get('stream', False), **runtime)
 
 
 def active_execution(store, settings):
@@ -41,7 +42,7 @@ def selected_execution(store, settings, connection_id):
 
 
 def load_runtime_settings(store, settings):
-    values = store.runtime_settings(settings, RUNTIME_FIELDS)
+    values = store.runtime_settings(settings, ENVIRONMENT_FIELDS)
     return replace(settings, **values)
 
 
@@ -81,6 +82,8 @@ def run_settings(store, settings, config):
         return settings
     # Snapshots keep request parameters. Both shared limits follow the active diagnosis model.
     frozen = {k: config[k] for k in FIELDS if k in config and k != 'llm_concurrency'}
+    # Runs created before the transport selector always used a buffered completion.
+    frozen.setdefault('stream', False)
     active, _ = active_execution(store, settings)
     frozen.update(concurrency=active.concurrency, llm_concurrency=active.llm_concurrency)
     connection_id = config.get('model_connection_id')

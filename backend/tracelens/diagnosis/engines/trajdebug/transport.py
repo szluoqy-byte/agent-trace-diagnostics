@@ -1,0 +1,14 @@
+"""Configure the upstream SDK client used by stages and offline evaluations."""
+
+from tracelens.model_runtime.headers import apply_headers, merge_headers
+from tracelens.model_runtime.request_parameters import sdk_parameters
+from tracelens.model_runtime.streaming import attach_streaming
+
+
+def configure_model(model, *, stream, headers=None, request_parameters=None):
+    apply_headers(model, merge_headers({}, headers, stream=stream))
+    if request_parameters:
+        model.extra_params["extra_body"] = {**(model.extra_params.get("extra_body") or {}), **request_parameters}
+    model.extra_params = sdk_parameters(model.extra_params, stream=stream)
+    if stream:
+        attach_streaming(model.http_client)

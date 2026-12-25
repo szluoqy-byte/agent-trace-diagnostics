@@ -86,6 +86,7 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
   const hasSeed=!!source?.parameters.messages.length
   const allowOriginal=view==='request'?hasSeed:!!original
   const changed=!!run&&(run.input!==input||run.connectionId!==model?.id||run.model!==model?.model
+    ||!!run.effective_parameters.stream!==!!model?.stream
     ||run.defaults!==JSON.stringify(model?.request_parameters??{}))
   const reply=run?.message.content
   const canContinue=run&&!changed&&!run.message.tool_calls&&!run.message.function_call&&!run.message.refusal
@@ -100,9 +101,10 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
     setDiffMode('')
   }
   function showRunPacket(item:Run,request:boolean){
+    const stream=!request&&item.effective_parameters.stream===true
     openPacket({title:request?'实际发送参数':'本次响应报文',filename:'playground-'+item.id+(request?'-request':'-response'),
-      is_json:true,body:request?display(item.effective_parameters):item.raw_response,
-      description:runName(item)+(request?' · 已合并模型配置，隐藏敏感字段。':' · 模型服务返回的完整响应正文。')})
+      is_json:!stream,body:request?display(item.effective_parameters):item.raw_response,
+      description:runName(item)+(request?' · 已合并模型配置，隐藏敏感字段。':stream?' · 模型服务返回的流式报文（SSE）。':' · 模型服务返回的完整响应正文。')})
   }
   function output(item?:Run) {
     if(!item&&!original)return null

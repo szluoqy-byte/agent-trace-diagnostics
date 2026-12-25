@@ -1,6 +1,7 @@
 import json
 from time import monotonic, sleep
 
+import pytest
 from fastapi.testclient import TestClient
 
 from test_task_improvements import delegated_trace, otel_trace
@@ -38,12 +39,14 @@ def finished(client, path):
     raise AssertionError('queue stalled')
 
 
-def test_independent_task_cross_task_freeze_and_retry(tmp_path, provider):
+@pytest.mark.parametrize('stream', [False, True])
+def test_independent_task_cross_task_freeze_and_retry(tmp_path, provider, stream):
     url, requests, state = provider
     app = create_app(Settings(data_dir=tmp_path, base_url=url, model='default', max_retries=0))
     client, store = TestClient(app), app.state.store
     model = store.model_connections.add(name='selected', base_url=url, api_key='protected', model='selected',
-                                        headers={'X-Project': 'test'}, request_parameters={'temperature': 0.4})
+                                        headers={'X-Project': 'test', 'accept': '*/*'}, stream=stream,
+                                        request_parameters={'temperature': 0.4})
     first, job, origin = diagnosed(client, store, delegated_trace(), '订单诊断')
     second, second_job, _ = diagnosed(client, store, otel_trace(), '退款诊断')
     other = store.add_trace(otel_trace('f' * 32).model_copy(update={'outcome': 'succeeded'}))['id']
@@ -84,11 +87,13 @@ def test_independent_task_cross_task_freeze_and_retry(tmp_path, provider):
         assert report['snapshot']['records'][0]['source'] == 'modified'
         assert len(requests)==3
         allow = True
+        store.model_connections.update(model, name='selected', base_url=url, model='selected', stream=not stream)
         assert client.post(path+'/retry').status_code == 200
         retried = finished(client, path)
         assert retried['status']=='completed' and report['snapshot']==retried['snapshot']
         assert len(requests)==4 and all(r['request']['model']=='selected' and r['request']['temperature']==0.4 and
                                         r['headers']['x-project']=='test' for r in requests)
+        assert all(r['request']['stream'] is stream and r['headers']['accept'] == '*/*' for r in requests)
         assert client.post(path+'/retry').status_code == 409
         assert client.get('/api/tasks?kind=improvement').json()[0]['suggestions']==2
         assert client.delete('/api/tasks/'+origin['source_task_id']).status_code==200

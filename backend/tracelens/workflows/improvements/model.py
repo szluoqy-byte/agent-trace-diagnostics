@@ -1,18 +1,15 @@
 """One rate-limited model connection and usage ledger per Agent, across all stages."""
 
 import json
-import os
 import re
 from contextlib import asynccontextmanager
 
 import httpx
-from openai import APIError, APIStatusError, AsyncOpenAI
+from openai import APIError, APIStatusError
 
-from tracelens.model_runtime.request_log import complete_chat
+from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
-from tracelens.model_runtime.concurrency import ModelSlots
-from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
 OUTPUT_ISSUES = {
@@ -52,32 +49,24 @@ async def improvement_model(settings):
     async def count_request(_request):
         usage['requests'] += 1
 
-    base = settings.base_url.strip().rstrip('/').removesuffix('/chat/completions').rstrip('/')
-    headers = merge_headers({'Authorization': f'Bearer {settings.api_key or "EMPTY"}'}, settings.headers)
-    trust_env = os.getenv('DETECTOR_HTTP_TRUST_ENV', '').strip().lower() in {'1', 'true', 'yes', 'on'}
-    transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
-                                  event_hooks={'request': [count_request]})
-    ModelSlots.for_settings(settings).attach_async(transport, operation="improvement_generation", model=settings.model)
-    async with AsyncOpenAI(base_url=base, api_key=settings.api_key or 'EMPTY', default_headers=headers,
-                           timeout=settings.timeout, max_retries=settings.max_retries, http_client=transport) as client:
-        yield ImprovementModel(settings, client, usage)
+    async with chat_completions(settings, "improvement_generation", count_request) as complete:
+        yield ImprovementModel(settings, complete, usage)
 
 
 class ImprovementModel:
-    def __init__(self, settings, client, usage):
+    def __init__(self, settings, complete, usage):
         self.settings = settings
-        self.client = client
+        self.complete = complete
         self.usage = usage
         self.language = normalize_prompt_language(settings.prompt_language)
         self.format_option = {'response_format': {'type': 'json_object'}}
         self.blocked = None
 
     async def _complete(self, system, user, budget):
-        request = {'model': self.settings.model, 'max_tokens': budget,
-                   'extra_body': self.settings.request_parameters or None,
+        request = {'max_tokens': budget,
                    'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}
         try:
-            response = await complete_chat(self.client, **request, **self.format_option)
+            response = await self.complete(**request, **self.format_option)
         except APIStatusError as exc:
             if not (self.format_option and exc.status_code in {400, 422}
                     and any(term in str(exc.body).lower() for term in ('response_format', 'json mode'))):
@@ -85,7 +74,7 @@ class ImprovementModel:
             self.format_option = {}
             log_event('model.response_format_fallback', level='WARNING', operation='improvement_generation',
                       http_status=exc.status_code, error_code='unsupported_json_mode')
-            response = await complete_chat(self.client, **request)
+            response = await self.complete(**request)
         if response.usage:
             for field in ('prompt_tokens', 'completion_tokens'):
                 self.usage[field] += getattr(response.usage, field, 0) or 0

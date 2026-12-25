@@ -12,15 +12,20 @@ RESERVED_PARAMETERS = frozenset({
 })
 
 
-def non_streaming_chat(parameters: dict) -> dict:
-    """Set the wire flag for both direct HTTP requests and OpenAI SDK calls."""
-    request = {**parameters, "stream": False}
+def chat_parameters(parameters: dict, *, stream: bool) -> dict:
+    """Only the selected connection controls streaming, including during replay."""
+    request = {**parameters, "stream": stream}
     request.pop("stream_options", None)
-    # The SDK merges extra_body last. Keep saved overrides from changing the
-    # transport mode, without modifying the connection or the captured request.
-    extra = request.get("extra_body")
-    if isinstance(extra, dict) and ("stream" in extra or "stream_options" in extra):
-        request["extra_body"] = {k: v for k, v in extra.items() if k not in {"stream", "stream_options"}}
+    if stream:
+        request["stream_options"] = {"include_usage": True}
+    return request
+
+
+def sdk_parameters(parameters: dict, *, stream: bool) -> dict:
+    # The HTTP adapter consumes SSE. Set the wire flag in extra_body so the
+    # SDK still parses the assembled reply as a ChatCompletion, not an iterator.
+    request = {k: v for k, v in parameters.items() if k not in {"stream", "stream_options"}}
+    request["extra_body"] = chat_parameters(request.get("extra_body") or {}, stream=stream)
     return request
 
 

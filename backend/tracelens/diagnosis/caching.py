@@ -47,6 +47,8 @@ def cache_path(engine, trace, settings):
     adapter = adapter_for(trace) if engine == "trace" else None
     evidence = [trace.format_id, evidence_digest(trace), adapter.quality_profile if adapter else None]
     model = {key: getattr(settings, key) for key in MODEL_FIELDS}
+    if settings.stream:  # Keep existing non-streaming cache keys valid.
+        model["stream"] = True
     # Connection settings contribute only to the hash. Cache files store reports.
     key = json.dumps([CACHE_VERSION, engine, version, profile(settings.prompt_language), evidence, model],
                      ensure_ascii=False, sort_keys=True, separators=(",", ":"))

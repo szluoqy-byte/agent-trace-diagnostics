@@ -3,19 +3,16 @@
 from collections import Counter
 from dataclasses import dataclass, field
 import json
-import os
 import re
 from typing import Literal
 
 import httpx
-from openai import APIError, APIStatusError, AsyncOpenAI
+from openai import APIError, APIStatusError
 from pydantic import Field, StrictStr, ValidationError
 
 from tracelens.contracts import Contract
-from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
-from tracelens.model_runtime.headers import merge_headers
-from tracelens.model_runtime.request_log import complete_chat
+from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event, log_scope
 
 from .evidence import MAX_EVIDENCE_BYTES, assessment_input, evidence_bytes, evidence_json, preview_row
@@ -198,20 +195,13 @@ async def assess(evidence, references, settings, language, usage):
     async def count_request(_request):
         usage["requests"] += 1
 
-    headers = merge_headers({"Authorization": f"Bearer {settings.api_key or 'EMPTY'}"}, settings.headers)
-    base_url = settings.base_url.strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
-    trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
-    transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
-                                  event_hooks={"request": [count_request]})
-    ModelSlots.for_settings(settings).attach_async(transport, operation="trace_assessment", model=settings.model)
     combined = Assessment()
     error = "TRACE-S 未获得格式及证据引用有效的评估结果，请重试。"
     try:
-        async with AsyncOpenAI(base_url=base_url, api_key=settings.api_key or "EMPTY", default_headers=headers,
-                               timeout=settings.timeout, max_retries=settings.max_retries, http_client=transport) as client:
+        async with chat_completions(settings, "trace_assessment", count_request) as complete:
             for number, batch in enumerate(assessment_batches(evidence), 1):
                 with log_scope(operation="trace_assessment", stage=f"trace_batch_{number}"):
-                    await assess_batch(client, batch, references, settings, language, usage, combined)
+                    await assess_batch(complete, batch, references, settings, language, usage, combined)
     except ModelError as exc:
         error = str(exc)
     except APIStatusError as exc:
@@ -224,8 +214,8 @@ async def assess(evidence, references, settings, language, usage):
     return combined
 
 
-async def assess_batch(client, batch, references, settings, language, usage, combined):
-    result, issues = await request_batch(client, batch, references, settings, language, usage)
+async def assess_batch(complete, batch, references, settings, language, usage, combined):
+    result, issues = await request_batch(complete, batch, references, settings, language, usage)
     combined.merge(result)
     pending = [(key, None) for key in batch["efficiency_candidates"] if key not in result.assessed_calls]
     pending.extend((key, refs) for key, refs in batch["recovery_candidates"].items() if key not in result.recovery)
@@ -240,21 +230,20 @@ async def assess_batch(client, batch, references, settings, language, usage, com
     for part, subjects in enumerate(repairs, 1):
         repair_batch = batch if replay_full_batch else subject_batch(batch, subjects)
         with log_scope(repair_part=part):
-            result, issues = await request_batch(client, repair_batch, references, settings, language, usage, repair=True)
+            result, issues = await request_batch(complete, repair_batch, references, settings, language, usage, repair=True)
         if "invalid_json" in issues:
             result.invalid_json.update(efficiency=len(repair_batch["efficiency_candidates"]),
                                        recovery=len(repair_batch["recovery_candidates"]))
         combined.merge(result)
 
 
-async def request_batch(client, batch, references, settings, language, usage, *, repair=False):
+async def request_batch(complete, batch, references, settings, language, usage, *, repair=False):
     user_message = evidence_json(batch)
     expected = len(batch["efficiency_candidates"]) + len(batch["recovery_candidates"])
     log_event("engine.assessment_batch", request_bytes=len(user_message.encode("utf-8")),
               expected_count=expected, retry_index=int(repair))
-    reply = await complete_chat(
-        client, model=settings.model, max_tokens=min(settings.max_tokens, 4096),
-        extra_body=settings.request_parameters or None, response_format={"type": "json_object"},
+    reply = await complete(
+        max_tokens=min(settings.max_tokens, 4096), response_format={"type": "json_object"},
         messages=[{"role": "system", "content": system_prompt(language, repair=repair)},
                   {"role": "user", "content": user_message}],
     )

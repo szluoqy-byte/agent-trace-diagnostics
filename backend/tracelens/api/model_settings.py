@@ -13,7 +13,8 @@ from pydantic import Field, JsonValue, SecretStr, field_validator
 from tracelens.model_runtime.execution import runtime_snapshot
 from tracelens.model_runtime.connections import ENVIRONMENT_ID, ModelPurpose
 from tracelens.model_runtime.headers import merge_headers
-from tracelens.model_runtime.request_parameters import non_streaming_chat, validate_request_parameters
+from tracelens.model_runtime.request_parameters import chat_parameters, validate_request_parameters
+from tracelens.model_runtime.streaming import StreamError, attach_async_streaming
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.contracts import Contract
 from tracelens.api.runtime_settings import RuntimeSettingsInput
@@ -28,6 +29,7 @@ class ModelConnectionInput(Contract):
     api_key: SecretStr = Field(default=SecretStr(''), max_length=4096)
     headers: dict[str, str] | None = Field(default=None, max_length=40)
     request_parameters: dict[str, JsonValue] | None = None
+    stream: bool = Field(default=False, strict=True)
 
     @field_validator('name', 'model', mode='before')
     @classmethod
@@ -92,6 +94,11 @@ class ModelConnectionWrite(ModelConnectionInput):
     runtime: RuntimeSettingsInput | None = None
 
 
+class SavedConnectionProbe(Contract):
+    # Test another mode without sending saved credentials to a different endpoint.
+    stream: bool | None = Field(default=None, strict=True)
+
+
 def _reject_probe(code: str, detail: str) -> Never:
     log_event("model.response_rejected", level="WARNING", operation="model_connection_test", error_code=code)
     raise HTTPException(502, detail) from None
@@ -101,7 +108,7 @@ def _check_probe_response(response: httpx.Response) -> None:
     """Validate the HTTP envelope and the assistant's JSON separately, without echoing either."""
     media_type = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
     body = response.content.removeprefix(b'\xef\xbb\xbf').lstrip()
-    stream_hint = '请求已指定 stream=false，接口仍返回流式响应。请检查网关和模型服务的非流式配置。'
+    stream_hint = '请求已指定 stream=false，接口仍返回流式响应。请选择「流式」或检查网关配置。'
     if media_type == 'text/event-stream' or body.startswith((b'data:', b'event:')):
         _reject_probe('streaming_response', stream_hint)
     if not body:
@@ -143,24 +150,28 @@ def _check_probe_response(response: httpx.Response) -> None:
         _reject_probe('content_not_object', '模型回复的 JSON 类型不符合要求。请返回 JSON 对象，例如 {"ok":true}。')
 
 
-async def test_connection(base_url, model, api_key, headers, settings, *, request_parameters=None):
+async def test_connection(base_url, model, api_key, headers, settings, *, request_parameters=None, stream=False):
     url = base_url.rstrip('/')
     if not url.endswith('/chat/completions'):
         url += '/chat/completions'
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
+            if stream:
+                attach_async_streaming(client)
             ModelSlots.for_settings(settings).attach_async(client, operation="model_connection_test", model=model,
                                                           wait_on_rate_limit=False)
             request_headers = merge_headers({'Authorization': 'Bearer ' + (api_key or 'EMPTY'),
-                                             'Content-Type': 'application/json'}, headers)
-            payload = non_streaming_chat({
+                                             'Content-Type': 'application/json'}, headers, stream=stream)
+            payload = chat_parameters({
                 **(request_parameters or {}),
                 'model': model,
                 'messages': [{'role': 'user', 'content': 'Return only the JSON object {"ok": true}.'}],
                 'response_format': {'type': 'json_object'},
                 'max_tokens': 1024,
-            })
+            }, stream=stream)
             response = await client.post(url, headers=request_headers, json=payload)
+    except StreamError as exc:
+        _reject_probe(exc.code, str(exc))
     except httpx.TimeoutException:
         raise HTTPException(504, '模型服务响应超时，请稍后重试') from None
     except (httpx.RequestError, httpx.InvalidURL, ValueError):
@@ -206,7 +217,7 @@ def attach_model_settings_routes(app, connections, settings, queue):
         if purpose == 'diagnosis' and settings.ready:
             items.insert(0, {'id': ENVIRONMENT_ID, 'name': '环境配置', 'base_url': settings.base_url,
                              'model': settings.model, 'has_key': bool(settings.api_key),
-                             'has_headers': bool(settings.headers),
+                             'has_headers': bool(settings.headers), 'stream': settings.stream,
                              'request_parameters': settings.request_parameters,
                              'is_default': default_id is None, 'runtime': runtime_snapshot(settings)})
         return ({'items': items, 'runtime_defaults': runtime_snapshot(settings)}
@@ -219,7 +230,7 @@ def attach_model_settings_routes(app, connections, settings, queue):
         connection_id = connections.add(name=body.name, base_url=body.base_url, model=body.model,
                                         api_key=body.api_key.get_secret_value(), headers=body.headers,
                                         make_default=body.make_default, purpose=purpose, runtime=runtime,
-                                        request_parameters=body.request_parameters)
+                                        request_parameters=body.request_parameters, stream=body.stream)
         if purpose == 'diagnosis':
             await queue.apply_settings()
         log_event("model.connection_created", connection_id=connection_id, operation=purpose)
@@ -230,7 +241,7 @@ def attach_model_settings_routes(app, connections, settings, queue):
         connection = connections.get(connection_id, purpose)
         if connection is None:
             raise HTTPException(404, '模型配置不存在')
-        fields = {key: connection[key] for key in ('id', 'name', 'base_url', 'model', 'runtime', 'request_parameters')}
+        fields = {key: connection[key] for key in ('id', 'name', 'base_url', 'model', 'runtime', 'request_parameters', 'stream')}
         return with_runtime({**fields, 'has_key': bool(connection['api_key']), 'has_headers': bool(connection['headers']),
                              'is_default': bool(connection['is_default'])}, purpose)
 
@@ -239,7 +250,8 @@ def attach_model_settings_routes(app, connections, settings, queue):
         if not connections.update(connection_id, name=body.name, base_url=body.base_url, model=body.model,
                                   api_key=body.api_key.get_secret_value(), headers=body.headers,
                                   make_default=body.make_default, purpose=purpose, runtime=runtime_patch(body, purpose),
-                                  request_parameters=body.request_parameters):
+                                  request_parameters=body.request_parameters,
+                                  stream=body.stream if 'stream' in body.model_fields_set else None):
             raise HTTPException(404, '模型配置不存在')
         if purpose == 'diagnosis':
             await queue.apply_settings()
@@ -256,19 +268,23 @@ def attach_model_settings_routes(app, connections, settings, queue):
     @router.post('/test')
     async def test_new_configuration(body: ModelConnectionInput):
         return await test_connection(body.base_url, body.model, body.api_key.get_secret_value(), body.headers, settings,
-                                     request_parameters=body.request_parameters)
+                                     request_parameters=body.request_parameters, stream=body.stream)
 
     @router.post('/{connection_id}/test')
-    async def test_saved_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis'):
+    async def test_saved_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis',
+                                       body: SavedConnectionProbe | None = None):
         with log_scope(connection_id=connection_id):
+            stream = body.stream if body else None
             if connection_id == ENVIRONMENT_ID and purpose == 'diagnosis' and settings.ready:
                 return await test_connection(settings.base_url, settings.model, settings.api_key, settings.headers, settings,
-                                             request_parameters=settings.request_parameters)
+                                             request_parameters=settings.request_parameters,
+                                             stream=settings.stream if stream is None else stream)
             connection = connections.get(connection_id, purpose)
             if connection is None:
                 raise HTTPException(404, '模型配置不存在')
             return await test_connection(connection['base_url'], connection['model'], connection['api_key'], connection['headers'], settings,
-                                         request_parameters=connection['request_parameters'])
+                                         request_parameters=connection['request_parameters'],
+                                         stream=connection['stream'] if stream is None else stream)
 
     @router.post('/{connection_id}/default')
     async def set_default_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis'):

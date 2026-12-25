@@ -12,7 +12,7 @@ export function display(value:unknown) {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
 }
 
-export interface PlaygroundModel {id:string; name:string; model:string; is_default:boolean; request_parameters?:Record<string,unknown>}
+export interface PlaygroundModel {id:string; name:string; model:string; is_default:boolean; stream?:boolean; request_parameters?:Record<string,unknown>}
 export interface TraceInput {
   title:string
   calls:{id:string; label:string}[]

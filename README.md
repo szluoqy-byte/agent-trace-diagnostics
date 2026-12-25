@@ -21,6 +21,8 @@ bash scripts/start.sh
 
 访问 http://127.0.0.1:8017 。在「系统设置 → 诊断分析模型配置」添加并测试 OpenAI 兼容模型，可在单个模型配置中设置运行参数并设为默认。环境变量中的连接会显示为「环境配置」。Playground 模型连接独立管理。可从轨迹带入一次模型请求，编辑消息、预览参数并对比多次返回，详见 [Playground 调试](docs/user-journey.md#playground-调试)。
 
+诊断模型和 Playground 模型可分别选择「非流式」（默认）或「流式」。流式连接使用 Chat Completions 的 SSE 接口，工作台收齐分片后展示结果。详见[系统设置](docs/user-journey.md#系统设置)。
+
 开发模式使用 `bash scripts/dev.sh`，Vite 地址为 http://127.0.0.1:5173 。
 
 从其他设备访问时，使用以下命令监听所有网卡，再通过服务器的实际 IP 或域名打开工作台。
@@ -117,6 +119,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 | OPENAI_BASE_URL | 环境配置的 OpenAI 兼容接口 | 空，可在系统设置添加模型 |
 | OPENAI_API_KEY | 云端密钥；无鉴权本地服务可留空 | 空 |
 | DIAG_MODEL | 环境配置的模型标识 | 空，可在系统设置添加模型 |
+| DIAG_STREAM | 环境配置是否使用流式响应，工作台保存的环境设置优先 | false |
 | DIAG_CONCURRENCY | 同时诊断的轨迹数 | 2 |
 | DIAG_LLM_CONCURRENCY | 工作台共享的模型请求并发 | 8 |
 | DIAG_MAX_TOKENS | 模型输出上限 | 32768 |

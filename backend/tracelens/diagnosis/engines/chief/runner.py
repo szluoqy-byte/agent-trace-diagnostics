@@ -1,19 +1,16 @@
 """Run CHIEF on canonical messages and project its attribution into the workbench."""
 
 import hashlib
-import os
 from time import monotonic
 
 import httpx
-from openai import APIError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import APIError, APIStatusError, APITimeoutError
 
 from tracelens._vendor.chief import pipeline
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.trajectories.registry import diagnosis_sources
-from tracelens.model_runtime.request_log import complete_chat
+from tracelens.model_runtime.chat import chat_completions
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
-from tracelens.model_runtime.concurrency import ModelSlots
-from tracelens.model_runtime.headers import merge_headers
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event, log_scope
 from tracelens.diagnosis.acceptance import acceptance_context
@@ -157,28 +154,19 @@ async def diagnose_chief(trace, settings, progress):
         usage.update(prompt_tokens=0, completion_tokens=0)
         output = {"final": {"mistake_step": None, "mistake_agent": None, "reason": message, "quote": ""}}
     else:
-        base = settings.base_url.strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
         acceptance = acceptance_context(trace.outcome_deviation, language)
-        headers = merge_headers({"Authorization": f"Bearer {settings.api_key or 'EMPTY'}"}, settings.headers)
-        trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
 
         async def count_request(_request):
             usage["requests"] += 1
 
-        transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
-                                      event_hooks={"request": [count_request]})
-        ModelSlots.for_settings(settings).attach_async(transport, operation="chief", model=settings.model)
         try:
-            async with AsyncOpenAI(base_url=base, api_key=settings.api_key or "EMPTY", default_headers=headers,
-                                   timeout=settings.timeout, max_retries=settings.max_retries,
-                                   http_client=transport) as client:
+            async with chat_completions(settings, "chief", count_request) as complete:
                 async def call_model(number, prompt):
                     stage, percent = STAGES[number - 1]
                     await progress(f"CHIEF · {stage}", percent, {"algorithm": "CHIEF", "usage": dict(usage)})
                     with log_scope(stage=f"stage_{number}"):
-                        response = await complete_chat(
-                            client, model=settings.model, max_tokens=settings.max_tokens, temperature=0.0,
-                            extra_body=settings.request_parameters or None,
+                        response = await complete(
+                            max_tokens=settings.max_tokens, temperature=0.0,
                             messages=[{"role": "system", "content": chief_prompts.SYSTEM_PROMPTS[language]},
                                       {"role": "user", "content": prompt + acceptance}],
                         )

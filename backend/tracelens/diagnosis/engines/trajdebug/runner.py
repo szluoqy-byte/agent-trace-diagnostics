@@ -37,6 +37,8 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
     if trace.outcome_deviation:
         config["outcome_deviation"] = trace.outcome_deviation
     cache_config = {key: value for key, value in config.items() if key != "cluster_json_mode"}
+    if not settings.stream:
+        cache_config.pop("stream")
     cache_config["headers"] = headers
     cache_key = [unified, cache_config, UPSTREAM_COMMIT]
     if fresh_cache:

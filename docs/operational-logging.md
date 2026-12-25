@@ -30,11 +30,13 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 各引擎、综合分析、任务改进建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
 
-连接测试只发送一次请求，指定 `stream=false` 和 `response_format={"type":"json_object"}`。若 HTTP 成功后测试失败，在同一 `request_id` 下查找 `operation=model_connection_test` 的 `model.response_rejected`。日志仅记录错误类别，不写入回复正文。
+连接测试只发送一次请求，按所选响应方式设置 `stream`，并指定 `response_format={"type":"json_object"}`。流式成功时 `response_type=stream`，耗时覆盖分片接收过程，用量取自接口返回的 `usage`。若测试失败，在同一 `request_id` 下查找 `operation=model_connection_test` 的 `model.response_rejected`。日志仅记录错误类别，不写入回复正文。
 
 | `error_code` | 排查方向 |
 | --- | --- |
 | `streaming_response` | 收到 SSE 或增量分片，检查网关是否保留非流式设置。 |
+| `non_streaming_response` | 请求流式却收到普通 JSON，检查网关是否转发流式参数，或改选非流式。 |
+| `invalid_stream`、`incomplete_stream` | 检查 SSE 事件格式及连接中断情况，确认收到 `[DONE]` 或候选项结束原因。 |
 | `empty_response`、`invalid_response_json` | 接口返回空报文或响应体解析失败，核对地址及网关转发。 |
 | `provider_error`、`invalid_response_shape` | 响应包含错误对象或缺少 Chat Completions 必要字段。 |
 | `filtered`、`length` | 模型拒答、内容过滤或输出被截断。 |

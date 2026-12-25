@@ -25,6 +25,7 @@ class Settings:
     cluster_json_mode: bool = os.getenv("DIAG_CLUSTER_JSON_MODE", "false").lower() == "true"
     enable_validation_data: bool = os.getenv("TRACELENS_ENABLE_VALIDATION_DATA", "false").lower() == "true"
     gdeclaw_import_max_bytes: int = GDECLAW_IMPORT_MAX_BYTES
+    stream: bool = os.getenv("DIAG_STREAM", "false").lower() == "true"
 
     @property
     def ready(self):

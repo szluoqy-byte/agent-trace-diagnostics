@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
 from tracelens.log_query import read_events
-from tracelens.model_runtime.execution import job_settings
+from tracelens.model_runtime.execution import job_settings, run_settings
 from tracelens.main import create_app
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.trajectories.ingest import normalize
@@ -102,7 +102,7 @@ def test_task_can_select_a_diagnosis_model_and_keep_it_in_a_draft(tmp_path):
     alternate = store.model_connections.add(name='Alternate', model='alternate-model',
                                             base_url='https://alternate.example/v1', api_key='alternate-secret',
                                             headers={'X-Tenant': 'alternate'}, runtime={'timeout': 42, 'max_tokens': 6000},
-                                            request_parameters={'temperature': 0.2})
+                                            request_parameters={'temperature': 0.2}, stream=True)
     playground = store.model_connections.add(name='Playground', model='playground-model',
                                              base_url='https://playground.example/v1', api_key='', purpose='playground')
     trace_id = store.add_trace(normalize({'outcome': 'failed', 'messages': [{'role': 'assistant', 'content': 'done'}]}))['id']
@@ -125,12 +125,14 @@ def test_task_can_select_a_diagnosis_model_and_keep_it_in_a_draft(tmp_path):
         assert actual.headers == {'X-Tenant': 'alternate'}
         assert actual.timeout == 42 and actual.max_tokens == 6000
         assert actual.request_parameters == {'temperature': 0.2}
+        assert actual.stream is True
         assert (actual.concurrency, actual.llm_concurrency) == (3, 4)
         assert store.job_config(job_id)['model_connection_id'] == alternate
 
     store.model_connections.update(alternate, name='Alternate', model='alternate-model',
-                                   base_url='https://alternate.example/v1', request_parameters={'temperature': 0.8})
+                                   base_url='https://alternate.example/v1', request_parameters={'temperature': 0.8}, stream=False)
     assert job_settings(store, settings, job_id).request_parameters == {'temperature': 0.2}
+    assert job_settings(store, settings, job_id).stream is True
     store.update(job_id, status='completed')
     rerun = client.post(task_path + '/runs', json={'model_connection_id': 'environment'})
     assert rerun.status_code == 200, rerun.text
@@ -360,6 +362,7 @@ def test_legacy_connections_inherit_saved_runtime_on_upgrade(tmp_path):
     client = TestClient(app)
     [saved] = client.get(PATH).json()['items']
     assert saved['id'] == 'original' and saved['is_default'] and saved['has_key']
+    assert saved['stream'] is False
     assert saved['runtime']['timeout'] == 75 and saved['runtime']['concurrency'] == 4
     assert ModelSlots.for_settings(settings).limit() == 3
     assert client.get(PATH, params={'purpose': 'playground'}).json() == {'items': []}
@@ -367,6 +370,26 @@ def test_legacy_connections_inherit_saved_runtime_on_upgrade(tmp_path):
     restored = TestClient(create_app(Settings(data_dir=tmp_path, base_url='', model='')))
     assert restored.get('/api/config').json()['timeout'] == 75
     assert restored.get('/api/runtime-settings?scope=environment').json()['timeout'] == 25
+
+
+def test_environment_stream_is_independent_of_saved_connections_and_legacy_runs(tmp_path):
+    def app():
+        return create_app(Settings(data_dir=tmp_path, base_url='https://environment.example/v1', model='env'))
+
+    client = TestClient(app())
+    assert client.get('/api/config').json()['stream'] is False
+    assert client.put('/api/runtime-settings?scope=environment', json={'stream': True}).status_code == 200
+    restored = app()
+    client = TestClient(restored)
+    assert client.get('/api/config').json()['stream'] is True
+    legacy = {'base_url': 'https://environment.example/v1', 'model': 'env'}
+    assert run_settings(restored.state.store, restored.state.settings, legacy).stream is False
+    body = {'name': 'New', 'model': 'fixture', 'base_url': 'https://fixture.invalid/v1', 'make_default': True}
+    assert client.post(PATH, json={**body, 'stream': 'false'}).status_code == 422
+    assert client.post(PATH, json=body).status_code == 201
+    environment, saved = client.get(PATH).json()['items']
+    assert environment['stream'] is True and saved['stream'] is False
+    assert client.get('/api/config').json()['stream'] is False
 
 
 async def test_lowering_diagnosis_workers_waits_for_running_work(tmp_path, monkeypatch):

@@ -209,9 +209,22 @@ def provider():
                 response = {"id": "fixture", "object": "chat.completion", "created": 0, "model": "fixture", "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
                 if override := state.get("override_response"):
                     override(response)
-            body = json.dumps(response).encode()
+            streaming = status == 200 and request.get("stream")
+            if streaming:
+                choice = response["choices"][0]
+                text = choice["message"]["content"]
+                chunks = [
+                    {"choices": [{"index": 0, "delta": {"role": "assistant"}}]},
+                    {"choices": [{"index": 0, "delta": {"content": text[:4]}}]},
+                    {"choices": [{"index": 0, "delta": {"content": text[4:]}}]},
+                    {"choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]},
+                    {"choices": [], "usage": response["usage"]},
+                ]
+                body = ("".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode()
+            else:
+                body = json.dumps(response).encode()
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -231,10 +244,12 @@ def pipeline_trace():
                           Message(step=3, role="assistant", content="A" * 500 + " refund complete")])
 
 
-async def test_real_official_five_stages_transport_artifacts_and_cache(tmp_path, provider, monkeypatch):
+@pytest.mark.parametrize("stream", [False, True])
+async def test_real_official_five_stages_transport_artifacts_and_cache(tmp_path, provider, monkeypatch, stream):
     monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
     url, calls, _ = provider
-    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture", api_key="test", headers={"X-Tenant": "fixture"}, max_retries=0, timeout=5)
+    settings = Settings(data_dir=tmp_path, base_url=url, model="fixture", api_key="test",
+                        headers={"X-Tenant": "fixture"}, max_retries=0, timeout=5, stream=stream)
     trace = pipeline_trace()
     trace.messages[0].content += "\n退款规则😊"
     events = []
@@ -245,6 +260,7 @@ async def test_real_official_five_stages_transport_artifacts_and_cache(tmp_path,
     assert {c["stage"] for c in calls} == {"compression", "detection", "clustering", "state", "attribution"}
     assert all(c["headers"].get("x-tenant") == "fixture" for c in calls)
     assert len(calls) == 7
+    assert all(c["request"]["stream"] is stream for c in calls)
     assert next(c['request'] for c in calls if c['stage'] == 'clustering').get('response_format') is None
     assert report["usage"]["requests"] == 7
     assert report["usage"]["prompt_tokens"] == 70

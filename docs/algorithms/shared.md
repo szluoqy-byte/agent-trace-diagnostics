@@ -80,7 +80,9 @@ flowchart LR
 
 ## 3. 引擎运行
 
-**改造 · 模型传输参数。** 四个引擎、综合分析、任务改进建议、连接测试与 Playground 在合并请求参数后[统一设置](../../backend/tracelens/model_runtime/request_parameters.py) `stream=false`。异步 SDK 请求经[公共调用入口](../../backend/tracelens/model_runtime/request_log.py)处理，[TrajDebug-S](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) 和 [AgentDebugX-S](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) 由各自的工作进程应用相同规则。重试和 JSON 模式回退沿用非流式传输。该处理不增加模型调用，不改变各阶段提示词和回复校验规则。[多路径验证](../../backend/tests/test_diagnosis_engines.py) · [重试验证](../../backend/tests/test_operational_logs.py)
+**改造 · 模型传输参数。** CHIEF-S、TRACE-S、综合分析和改进建议使用[异步模型客户端](../../backend/tracelens/model_runtime/chat.py)。[TrajDebug-S](../../backend/tracelens/diagnosis/engines/trajdebug/transport.py) 和 [AgentDebugX-S](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) 在独立进程中接入同一规则。连接测试、Playground 和以上调用方在合并参数后[按连接设置响应方式](../../backend/tracelens/model_runtime/request_parameters.py)。任务启动时固定该选择，限流重发、输出纠正和 JSON 模式回退沿用原值。旧配置、旧快照默认非流式，原缓存键保留。流式使用独立缓存。
+
+仅在选择流式时，[SSE 适配器](../../backend/tracelens/model_runtime/streaming.py)在 HTTP 请求发出后、各阶段解析回复前逐块读取数据，按候选项及工具调用序号合并正文和函数参数，保留拒答、结束原因及服务端用量。收到 `[DONE]` 或所有候选项均有结束原因且连接正常结束时提交完整回复。错误事件、无效分片或提前中断按失败处理。适配本身不增加调用，不改变提示词和算法投影。[连接与回放验证](../../backend/tests/test_model_streaming.py) · [四引擎与综合分析限流验证](../../backend/tests/test_model_rate_limit.py) · [改进建议回退验证](../../backend/tests/test_task_improvements.py)
 
 四个引擎共用任务的模型配置、语言选项和模型并发额度。各引擎按阶段生成自己的提示词，并使用运行器接入自定义 Header、JSON 请求参数和日志。运行日志关联任务、引擎、阶段和 HTTP 尝试，可核对请求字节数、耗时、状态码及服务端用量。 [并发控制](../../backend/tracelens/model_runtime/concurrency.py) · [请求日志](../../backend/tracelens/model_runtime/request_log.py) · [运行日志排查](../operational-logging.md)
 

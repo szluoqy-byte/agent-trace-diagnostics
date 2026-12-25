@@ -9,11 +9,9 @@ import asyncio
 import json
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 
-from tracelens.config import Settings
-from tracelens.model_runtime.connections import ModelConnections
+from tracelens.evaluation.model import configure_evaluation_model, evaluation_settings
 from tracelens.diagnosis.engines.trajdebug.report import present_report, verify_upstream
 
 
@@ -76,21 +74,26 @@ async def replay_one(report_path, audit, settings, run_root, output_root, classe
     augmented_stage_b.write_text(json.dumps(augment_stage_b(stage_b, audit.get(report_path.stem, [])),
                                             ensure_ascii=False, indent=2), encoding='utf-8')
     cache_dir = output_root / "cache" / report_path.stem
+    if settings.stream:
+        cache_dir = cache_dir / "stream"
     cache_dir.mkdir(parents=True, exist_ok=True)
     phase1 = classes[0](stage_config(settings, cache_dir, "phase1"))
     try:
+        configure_evaluation_model(phase1.model, settings)
         phase1_payload = await phase1.process_file(str(augmented_stage_b), str(augmented_dir))
     finally:
         phase1.close()
     phase1_file = augmented_dir / "input_stage_c_phase1.json"
     phase2 = classes[1](stage_config(settings, cache_dir, "phase2"))
     try:
+        configure_evaluation_model(phase2.model, settings)
         phase2_payload = await phase2.process_file(str(phase1_file), str(trace_file), str(augmented_dir))
     finally:
         phase2.close()
     phase2_file = augmented_dir / "input_stage_c_phase2.json"
     phase3 = classes[2](stage_config(settings, cache_dir, "phase3"))
     try:
+        configure_evaluation_model(phase3.model, settings)
         final_payload = await phase3.assemble_file(str(phase2_file), str(augmented_dir), trajectory_file=str(trace_file))
     finally:
         phase3.close()
@@ -107,10 +110,7 @@ async def replay_one(report_path, audit, settings, run_root, output_root, classe
 
 async def main_async(args):
     verify_upstream()
-    settings = Settings()
-    connection = ModelConnections(settings.data_dir).default()
-    if connection:
-        settings = replace(settings, **{key: connection[key] for key in ("model", "base_url", "api_key")})
+    settings = evaluation_settings()
     output_root = args.output
     output_root.mkdir(parents=True, exist_ok=True)
     audit = load_audit(args.audit)

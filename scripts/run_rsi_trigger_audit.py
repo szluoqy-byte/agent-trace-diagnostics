@@ -4,11 +4,9 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import replace
 from pathlib import Path
 
-from tracelens.config import Settings
-from tracelens.model_runtime.connections import ModelConnections
+from tracelens.evaluation.model import configure_evaluation_model, evaluation_settings
 from tracelens._vendor.trajdebug.detector.utils.model import APIModel
 
 TAGS = ('plan.BadDecomposition, plan.WrongOrder, plan.UnrealisticPlan, plan.GoalDrift, '
@@ -38,8 +36,11 @@ _tls=threading.local()
 def model_for(settings, cache_dir):
     model=getattr(_tls,'model',None)
     if model is None:
+        if settings.stream:
+            cache_dir = cache_dir / "stream"
         cache_dir.mkdir(parents=True,exist_ok=True)
         model=APIModel(str(cache_dir/f'{threading.get_ident()}.pkl'),settings.base_url,settings.model,settings.api_key or 'EMPTY')
+        configure_evaluation_model(model, settings)
         _tls.model=model
     return model
 
@@ -74,8 +75,7 @@ def one(path,settings,root,cache_dir):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--split',required=True,choices=('train','dev','heldout','external_eval'));parser.add_argument('--output',type=Path,required=True);parser.add_argument('--data-dir',type=Path,default=Path('data/validation/rsi-round-1'));parser.add_argument('--workers',type=int,default=4);args=parser.parse_args()
-    settings=Settings();connection=ModelConnections(settings.data_dir).default()
-    if connection:settings=replace(settings,**{k:connection[k] for k in ('model','base_url','api_key')})
+    settings = evaluation_settings()
     reports=sorted((args.data_dir/'reports'/args.split).glob('*.json'));results=[];errors=[]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures=[pool.submit(one,path,settings,args.data_dir,args.output.parent/'trigger-audit-cache') for path in reports]

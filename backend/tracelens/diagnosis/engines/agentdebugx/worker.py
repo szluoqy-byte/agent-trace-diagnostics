@@ -12,9 +12,10 @@ from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.model_runtime.headers import merge_headers, parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.request_log import model_attempt, model_call
-from tracelens.model_runtime.request_parameters import non_streaming_chat
+from tracelens.model_runtime.request_parameters import chat_parameters
+from tracelens.model_runtime.streaming import attach_streaming
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
-from tracelens.observability import CURRENT, log_event, log_scope, worker_logging
+from tracelens.observability import log_event, log_scope, worker_logging
 from tracelens.diagnosis.engines.agentdebugx.prompts import render_diagnostic_prompt
 from tracelens.diagnosis.engines.agentdebugx.source import load_vendored_agentdebugx
 
@@ -39,6 +40,8 @@ class InstrumentedHTTPX:
 
     def post(self, url, *, headers, json, timeout):
         with httpx.Client(timeout=timeout) as client:
+            if json.get("stream"):
+                attach_streaming(client)
             if self.slots:
                 self.slots.attach(client, operation="agentdebugx", model=json.get("model"))
                 return client.post(url, headers=headers, json=json)
@@ -61,6 +64,7 @@ class WorkbenchModel(OpenAICompatClient):
         )
         self.configured_headers = parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS"))
         self.request_parameters = settings.get("request_parameters", {})
+        self.stream = settings.get("stream", False)
         self.language = normalize_prompt_language(settings["prompt_language"])
         self.acceptance = acceptance_context(outcome_deviation, self.language)
         self.max_tokens = settings["max_tokens"]
@@ -105,8 +109,8 @@ class WorkbenchModel(OpenAICompatClient):
         return prompt + self.acceptance if key == "refine.prior_signals" else prompt
 
     def _post(self, url, headers, body, timeout):
-        headers = merge_headers(headers, self.configured_headers)
-        request = non_streaming_chat({**body, **self.request_parameters})
+        headers = merge_headers(headers, self.configured_headers, stream=self.stream)
+        request = chat_parameters({**body, **self.request_parameters}, stream=self.stream)
         return super()._post(url, headers, request, timeout)
 
 
@@ -148,9 +152,7 @@ def run(payload):
 
 if __name__ == "__main__":
     with worker_logging(), log_scope(engine="agentdebugx"):
-        slots = ModelSlots.from_environment()
-        if slots or CURRENT.get() is not None:
-            upstream_llm.httpx = InstrumentedHTTPX(slots)
+        upstream_llm.httpx = InstrumentedHTTPX(ModelSlots.from_environment())
         with contextlib.redirect_stdout(sys.stderr):
             result = run(json.load(sys.stdin))
         print(json.dumps(result, ensure_ascii=False))

@@ -8,12 +8,12 @@ import sys
 import threading
 import time
 from tracelens.diagnosis.engines.trajdebug.report import STAGES, VENDOR, verify_upstream
-from tracelens.model_runtime.headers import apply_headers, parse_headers
+from tracelens.diagnosis.engines.trajdebug.transport import configure_model
+from tracelens.model_runtime.headers import parse_headers
 from tracelens.model_runtime.concurrency import ModelSlots, WORKSPACE_ENV
 from tracelens.diagnosis.acceptance import acceptance_context, attach_acceptance_context
 from tracelens.model_runtime.prompt_language import localize_model
 from tracelens.model_runtime.request_log import model_call
-from tracelens.model_runtime.request_parameters import non_streaming_chat
 from tracelens.observability import log_event, log_exception, worker_logging
 
 
@@ -34,25 +34,32 @@ class Usage:
 
     def attach(self, model, config, *, operation="trajdebug", stage=None):
         model.client = model.client.with_options(timeout=config["timeout"], max_retries=config["max_retries"])
-        if parameters := config.get("request_parameters"):
-            model.extra_params["extra_body"] = {**(model.extra_params.get("extra_body") or {}), **parameters}
-        model.extra_params = non_streaming_chat(model.extra_params)
-        if slots := ModelSlots.from_environment():
-            slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage)
-        def request(_request):
+        configure_model(model, stream=config.get("stream", False), request_parameters=config.get("request_parameters"),
+                        headers=parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS")))
+        # Response hooks fire before httpx reads the body. Count usage after SSE assembly.
+        send = model.http_client.send
+
+        def count_attempt(request, **kwargs):
             self.add(requests=1)
-        def response(reply):
+            try:
+                reply = send(request, **kwargs)
+            except Exception:
+                self.add(failed_requests=1)
+                raise
             if reply.status_code >= 400:
                 self.add(failed_requests=1)
-                return
-            reply.read()
+                return reply
             try:
                 usage = reply.json().get("usage") or {}
                 self.add(prompt_tokens=int(usage.get("prompt_tokens") or 0), completion_tokens=int(usage.get("completion_tokens") or 0),
                          reasoning_tokens=int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or usage.get("reasoning_tokens") or 0))
             except (ValueError, TypeError, AttributeError):
                 pass
-        model.http_client.event_hooks = {"request": [request], "response": [response]}
+            return reply
+
+        model.http_client.send = count_attempt
+        if slots := ModelSlots.from_environment():
+            slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage)
         original = model.cache.check_prompt
         def cache(key):
             value = original(key)
@@ -119,7 +126,6 @@ async def run(directory):
             with contextlib.redirect_stdout(sys.stderr):
                 stage = cls(stage_config)
                 model = getattr(stage, "compress_model", None) or stage.model
-                apply_headers(model, parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS")))
                 localize_model(model, config.get("prompt_language", "en"))
                 if acceptance and key in {"stage_b", "final"}:
                     attach_acceptance_context(model, acceptance)

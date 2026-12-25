@@ -58,6 +58,8 @@ curl -fL "https://api.github.com/repos/THU-KEG/TrajDebug/git/trees/$commit?recur
 
 从项目根目录运行以下命令。基线使用工作台当前默认模型，按现有并发参数执行，报告和模型缓存保存在独立实验目录。同一配置下重启命令会跳过已有报告。完整运行会调用模型，离线比较复用这些报告。
 
+基线、关键步骤复核、触发审计和后续阶段回放均使用默认诊断连接的响应方式及认证头。流式和非流式分别缓存。切换响应方式后请为新基线指定单独的输出目录。复核和回放通过 `--data-dir` 指向对应的基线目录。
+
 ```bash
 round_dir=data/validation/rsi-round-1
 mkdir -p "$round_dir"

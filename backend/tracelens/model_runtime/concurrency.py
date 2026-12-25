@@ -9,7 +9,7 @@ import time
 
 from filelock import FileLock, Timeout
 
-from tracelens.model_runtime.connections import DATABASE_NAME
+from tracelens.model_runtime.connections import DATABASE_NAME, environment_runtime
 from tracelens.model_runtime.rate_limit import rate_limit_delay, request_cooldown
 from tracelens.model_runtime.request_log import model_attempt
 from tracelens.observability import log_event, log_scope
@@ -65,15 +65,9 @@ class ModelSlots:
                 # Offline runners can open a workspace before the app upgrades its connection schema.
                 if not str(exc).startswith(("no such column:", "no such table:")):
                     raise
-        database = self.workspace / "tracelens.sqlite3"
-        if database.is_file():
-            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-                row = db.execute("""
-                    SELECT json_extract(value, '$.llm_concurrency')
-                    FROM workspace_meta WHERE key='runtime_settings_v1'
-                """).fetchone()
-            if row and type(row[0]) is int:
-                return max(1, min(MAX_MODEL_CONCURRENCY, row[0]))
+        limit = environment_runtime(self.workspace).get("llm_concurrency")
+        if type(limit) is int:
+            return max(1, min(MAX_MODEL_CONCURRENCY, limit))
         return max(1, min(MAX_MODEL_CONCURRENCY, self.default_limit))
 
     def try_acquire(self):

@@ -16,7 +16,8 @@ from tracelens.trajectories.models import trajectory_format
 from tracelens.trajectories.gdeclaw_replay import chat_message, gdeclaw_replay, stream_response
 from tracelens.trajectories.replay import system_already_recorded
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
-from tracelens.model_runtime.request_parameters import non_streaming_chat
+from tracelens.model_runtime.request_parameters import chat_parameters
+from tracelens.model_runtime.streaming import StreamError, attach_async_streaming
 from tracelens.observability import log_event, log_scope
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.headers import merge_headers
@@ -78,13 +79,13 @@ def validation_detail(errors):
         if isinstance(field, int):
             path += f"[{field}]"
         elif field in {*PlaygroundParameters.model_fields, *PlaygroundMessage.model_fields, "model_connection_id",
-                       "model", "stream", "headers", "api_key", "base_url"}:
+                       "model", "stream", "stream_options", "headers", "api_key", "base_url"}:
             path += ("." if path else "") + field
         else:
             break
     if path == "model_connection_id":
         return "请选择 Playground 模型。"
-    if path in {"model", "stream", "headers", "api_key", "base_url"}:
+    if path in {"model", "stream", "stream_options", "headers", "api_key", "base_url"}:
         return f"{path} 由所选模型连接和工作台管理，请从请求中移除。"
     if error["type"] == "extra_forbidden":
         return f"{path or '请求'} 中包含不支持的字段，请检查 JSON。"
@@ -376,18 +377,24 @@ def effective_request(connection, parameters):
     payload = {**connection["request_parameters"], **parameters.model_dump(exclude_none=True)}
     if "max_tokens" not in payload and "max_completion_tokens" not in payload:
         payload["max_tokens"] = 2048
-    return non_streaming_chat({**payload, "model": connection["model"]})
+    return chat_parameters({**payload, "model": connection["model"]}, stream=connection["stream"])
 
 
 async def run_model(connection, effective, settings):
-    headers = merge_headers({"Authorization": "Bearer " + (connection["api_key"] or "EMPTY")}, connection["headers"])
+    headers = merge_headers({"Authorization": "Bearer " + (connection["api_key"] or "EMPTY")}, connection["headers"],
+                            stream=effective["stream"])
     url = connection["base_url"].rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
     started = monotonic()
     try:
         async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
+            if effective["stream"]:
+                attach_async_streaming(client, keep_raw=True)
             ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"],
                                                           wait_on_rate_limit=False)
             response = await client.post(url, headers=headers, json=effective)
+    except StreamError as exc:
+        log_event("model.response_rejected", level="WARNING", operation="playground", error_code=exc.code)
+        raise HTTPException(502, str(exc)) from None
     except httpx.TimeoutException:
         raise HTTPException(504, "模型服务响应超时，请稍后重试。") from None
     except (httpx.RequestError, httpx.InvalidURL, ValueError):
@@ -415,7 +422,7 @@ async def run_model(connection, effective, settings):
     if "prompt_tokens" in counts and "completion_tokens" in counts:
         counts.setdefault("total_tokens", counts["prompt_tokens"] + counts["completion_tokens"])
     return {"model": connection["model"], "duration_seconds": round(monotonic() - started, 2),
-            "finish_reason": finish, "message": output, "raw_response": response.text,
+            "finish_reason": finish, "message": output, "raw_response": response.extensions.get("sse_text") or response.text,
             "effective_parameters": safe_payload(effective),
             "usage": counts}
 

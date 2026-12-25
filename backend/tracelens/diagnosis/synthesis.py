@@ -1,17 +1,14 @@
 """Assess the participating engines using verified source evidence."""
 
 import json
-import os
 from typing import Literal
 
 import httpx
-from openai import APIError, APIStatusError, AsyncOpenAI
+from openai import APIError, APIStatusError
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
 
-from tracelens.model_runtime.request_log import complete_chat
+from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
-from tracelens.model_runtime.headers import merge_headers
-from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .review_policy import AGREEMENT_STATES
 from .evidence import evidence_field
@@ -366,9 +363,6 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
     if not aligned:
         rules.append(ASSESSMENT_RULES[language])
     system_prompt = "\n".join([*rules, output_format])
-    base_url = settings.base_url.strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
-    headers = merge_headers({"Authorization": f"Bearer {settings.api_key or 'EMPTY'}"}, settings.headers)
-    trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
     payload = {
         "goal": trace.task_description[:1500], "outcome": trace.outcome, "comparison": comparison["state"], "conclusions": candidates,
         "evidence": {key: {field: ref[field] for field in ("engine", "step", "quote", "role")}
@@ -387,22 +381,14 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                 "calls": calls, **tokens, **details}
 
     try:
-        transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
-                                      event_hooks={"request": [count_request]})
-        ModelSlots.for_settings(settings).attach_async(transport, operation="synthesis", model=settings.model)
-        async with AsyncOpenAI(
-            base_url=base_url, api_key=settings.api_key or "EMPTY", default_headers=headers,
-            timeout=settings.timeout, max_retries=settings.max_retries,
-            http_client=transport,
-        ) as client:
+        async with chat_completions(settings, "synthesis", count_request) as complete:
             prompt = system_prompt
             budget = min(settings.max_tokens, 4096)
             user_message = json.dumps(payload, ensure_ascii=False)
             for _ in range(2):
                 calls += 1
-                response = await complete_chat(
-                    client, model=settings.model, max_tokens=budget,
-                    extra_body=settings.request_parameters or None,
+                response = await complete(
+                    max_tokens=budget,
                     response_format={"type": "json_object"},
                     messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_message}],
                 )

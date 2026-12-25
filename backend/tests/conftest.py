@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 # dotenv does not override existing variables, including deliberately empty ones.
-for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "DIAG_MODEL"):
+for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "DIAG_MODEL", "DIAG_STREAM"):
     os.environ[name] = ""
 _test_data = TemporaryDirectory(prefix="tracelens-tests-")
 os.environ["TRACELENS_DATA_DIR"] = _test_data.name

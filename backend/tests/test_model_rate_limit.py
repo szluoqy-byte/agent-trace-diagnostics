@@ -144,7 +144,8 @@ async def test_async_rate_limit_wait_is_cancellable_and_quota_returns_immediatel
         assert responses == 2
 
 
-async def test_four_engines_and_synthesis_resume_the_throttled_stage(tmp_path, provider):
+@pytest.mark.parametrize("stream", [False, True])
+async def test_four_engines_and_synthesis_resume_the_throttled_stage(tmp_path, provider, stream):
     endpoint, calls, state = provider
     prefixes = {
         "trajdebug": "You are an expert at identifying critical failure points",
@@ -176,7 +177,7 @@ async def test_four_engines_and_synthesis_resume_the_throttled_stage(tmp_path, p
 
     state.update(http_override=override, extra_request_reply=answer, critical_step=1)
     settings = Settings(data_dir=tmp_path, base_url=endpoint, model="fixture",
-                        max_retries=0, timeout=1, llm_concurrency=2, prompt_language="en")
+                        max_retries=0, timeout=1, llm_concurrency=2, prompt_language="en", stream=stream)
     service = ServiceLog(tmp_path / "logs", "INFO", 200_000, 2, False)
 
     async def progress(*_):
@@ -193,4 +194,11 @@ async def test_four_engines_and_synthesis_resume_the_throttled_stage(tmp_path, p
     assert failed_report["synthesis"]["status"] == "completed"
     assert quality_report["algorithm"] == "TRACE-S"
     assert set(throttled) == set(prefixes)
+    assert all(call["request"]["stream"] is stream for call in calls)
+    if stream:
+        assert all(call["headers"]["accept"] == "text/event-stream" for call in calls)
+        events = [event for event in read_events(service.directory)
+                  if event["event"] == "model.request.finished" and event["http_status"] == 200]
+        assert {event["operation"] for event in events} >= {"trajdebug", "agentdebugx", "chief", "trace_assessment", "synthesis"}
+        assert all(event["response_type"] == "stream" and event["total_tokens"] == 15 for event in events)
     assert all(request in [call["request"] for call in calls] for request in throttled.values())
