@@ -84,6 +84,7 @@ def test_new_format_import_task_views_and_engine_inputs(installed, tmp_path):
     public = client.get(path).json()["data"]
     assert public["adapter_source"] == {"version": "v1", "has_calls": True}
     assert "PRIVATE_SOURCE_ONLY" not in str(public)
+    assert client.get(path + "/original").json() == RECORD
     view = client.get(path + "/execution").json()
     assert view["calls"][2]["has_request"] and view["calls"][1]["depth"] == 1
     assert client.get(path + "/execution?summary=true").json()["calls"][2]["has_request"]
@@ -135,7 +136,7 @@ def test_rejects_changed_references_and_malformed_calls(installed, monkeypatch):
         registry.prepare_failure_trace(trace)
 
 
-def test_single_file_with_only_messages_and_no_custom_source(installed):
+def test_single_file_with_only_messages_and_no_custom_source(installed, tmp_path):
     (installed / "other_adapter.py").write_text("""
 from tracelens.trajectories.registry import TrajectoryAdapter
 from tracelens.trajectories.models import Message, Trajectory
@@ -150,6 +151,9 @@ def convert(row, filename):
 ADAPTER = TrajectoryAdapter(id="chat", label="Chat", matches=lambda row: "ask" in row, convert=convert)
 """, encoding="utf8")
     trace, = parse_upload(b'{"ask":"q","reply":"a"}', "chat.json", workbench=True)
+    app = create_app(Settings(data_dir=tmp_path))
+    trace_id = app.state.store.add_trace(trace)["id"]
+    assert TestClient(app).get(f"/api/traces/{trace_id}/original").content == b'{"ask":"q","reply":"a"}'
     assert trace.input_format == "chat" and trace.adapter_source.calls == []
     assert registry.diagnosis_sources(trace) == {}
     assert to_chief(trace)["history"][0]["content"] == "q"
@@ -188,6 +192,7 @@ ADAPTER = TrajectoryAdapter(id="order_bundle", label="Order Bundle", extensions=
         archive.writestr("order.json", json.dumps(RECORD))
     trace, = parse_upload(content.getvalue(), "data.zip", workbench=True)
     assert trace.input_format == "order_bundle"
+    assert trace.original_file.extension == "zip" and trace.original_file.content == content.getvalue()
     with pytest.raises(ValueError, match="oversize"):
         parse_upload(content.getvalue(), "data.zip", workbench=True, expanded_archive_limit=10)
 

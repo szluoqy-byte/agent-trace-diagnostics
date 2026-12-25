@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, StringConstraints, model_validator
+from pydantic import ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from tracelens.contracts import Contract
 
@@ -109,6 +109,14 @@ class AdapterSource(Contract):
     time_origin_unix_us: int | None = Field(default=None, ge=0)
 
 
+class OriginalFile(Contract):
+    """Import-only bytes. Only the server-side upload preview serializes them."""
+    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+
+    extension: Literal["json", "jsonl", "zip", "bin"]
+    content: bytes = Field(repr=False)
+
+
 class Trajectory(Contract):
     title: str
     task_id: str
@@ -131,6 +139,13 @@ class Trajectory(Contract):
     gdeclaw: GDEClawProvenance | None = None
     agent_identity: AgentIdentity | None = None
     adapter_source: AdapterSource | None = Field(default=None, exclude_if=lambda v: v is None)
+    original_file: OriginalFile | None = Field(default=None, exclude=True, repr=False)
+
+    def preview_data(self):
+        data = self.model_dump()
+        if self.original_file is not None:
+            data["original_file"] = self.original_file.model_dump(mode="json")
+        return data
 
     @property
     def format_id(self) -> str:

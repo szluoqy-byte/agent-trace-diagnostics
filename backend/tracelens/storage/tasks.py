@@ -431,6 +431,16 @@ class TaskStore:
 
     @staticmethod
     def _insert_trace(db, trace, *, conflicts=None):
+        trace_id = TaskStore._store_trace(db, trace, conflicts=conflicts)
+        if original := trace.original_file:
+            # A later import with the same capture can have a different wrapper or verdict.
+            db.execute("""INSERT INTO trace_originals VALUES (?,?,?)
+                       ON CONFLICT(trace_id) DO NOTHING""",
+                       (trace_id, original.extension, original.content))
+        return trace_id
+
+    @staticmethod
+    def _store_trace(db, trace, *, conflicts=None):
         from tracelens.storage.sqlite import now
         digest = fingerprint(trace)
         captured = has_source(trace)

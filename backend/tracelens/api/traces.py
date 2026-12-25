@@ -22,6 +22,7 @@ from tracelens.trajectories.gdeclaw_view import archived_event_packet, performan
 from tracelens.trajectories.gdeclaw_reader import read_gdeclaw
 from tracelens.trajectories.gdeclaw_preview import call_preview
 from tracelens.trajectories.ingest import expanded_bytes, parse_upload
+from tracelens.trajectories.originals import stored_original
 from tracelens.trajectories.registry import registered_adapters
 from tracelens.trajectories.adapters import ImportExpansionLimit
 from tracelens.trajectories.adapters.gdeclaw_blobs import open_archive
@@ -141,6 +142,22 @@ def attach_trace_routes(app, store, settings):
         log_event("trace.batch_outcome_set", outcome=body.outcome, trace_count=len(body.ids))
         return result
 
+    @app.get("/api/traces/{trace_id}/original")
+    def original_trace(trace_id: str):
+        original = store.original_file(trace_id)
+        if original is None:
+            data = require_trace(store, trace_id)["data"]
+            if source := data.get("gdeclaw"):
+                # Historical ZIPs are embedded in the row. Older loose events remain JSONL.
+                return gdeclaw_download(trace_id, source, bool(source.get("archive")))
+            original = stored_original(data)
+        media = {"json": "application/json", "jsonl": "application/x-ndjson",
+                 "zip": "application/zip", "bin": "application/octet-stream"}
+        filename = f"trace-{quote(trace_id, safe='')}.{original.extension}"
+        return Response(original.content, media_type=media[original.extension],
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                                 "Cache-Control": "no-store"})
+
     @app.get("/api/traces/{trace_id}/otel")
     def otel_source(trace_id: str):
         data = require_trace(store, trace_id)["data"]
@@ -164,18 +181,21 @@ def attach_trace_routes(app, store, settings):
         data = require_trace(store, trace_id, with_archive=True)["data"]
         if not (source := data.get("gdeclaw")):
             raise HTTPException(404, "该轨迹没有 GDEClaw 原始记录")
+        return gdeclaw_download(trace_id, source, archive)
+
+    def gdeclaw_download(trace_id, source, archive):
+        filename = f"gdeclaw-source-{quote(trace_id, safe='')}.{'zip' if archive else 'jsonl'}"
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"}
         if archive:
             packaged = source.get("archive")
             if not packaged or not packaged.get("content_base64"):
                 raise HTTPException(404, "该轨迹没有原始 GDEClaw ZIP")
-            return Response(b64decode(packaged["content_base64"]), media_type="application/zip",
-                            headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.zip"'})
+            return Response(b64decode(packaged["content_base64"]), media_type="application/zip", headers=headers)
         def events():
             with read_gdeclaw(source) as reader:
                 for number in range(1, len(reader.records) + 1):
                     yield json.dumps(reader.raw(number), ensure_ascii=False) + "\n"
-        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8",
-                                 headers={"Content-Disposition": f'attachment; filename="gdeclaw-source-{trace_id}.jsonl"'})
+        return StreamingResponse(events(), media_type="application/x-ndjson; charset=utf-8", headers=headers)
 
     @app.get("/api/traces/{trace_id}/gdeclaw/blob")
     def gdeclaw_blob(trace_id: str, member: str = Query(min_length=1, max_length=4096)):

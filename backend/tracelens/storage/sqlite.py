@@ -7,7 +7,7 @@ from pathlib import Path
 from base64 import b64encode
 from tracelens.trajectories.agent_identity import AgentOwnership
 from tracelens.diagnosis.review_policy import active_reviews
-from tracelens.trajectories.models import Trajectory
+from tracelens.trajectories.models import OriginalFile, Trajectory
 from tracelens.storage.deletion import DeletionStore
 from tracelens.storage.trace_identity import SCHEMA as SOURCE_SCHEMA, backfill_sources
 from tracelens.storage.business_results import job_input_sql, outdated_business_sql
@@ -34,6 +34,9 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
                 id TEXT PRIMARY KEY, hash TEXT UNIQUE, title TEXT, data TEXT, created_at TEXT);
             CREATE TABLE IF NOT EXISTS trace_import_aliases (
                 hash TEXT PRIMARY KEY, trace_id TEXT NOT NULL REFERENCES traces(id) ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS trace_originals (
+                trace_id TEXT PRIMARY KEY REFERENCES traces(id) ON DELETE CASCADE,
+                extension TEXT NOT NULL, content BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS gdeclaw_archives (
                 sha256 TEXT PRIMARY KEY, content BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS gdeclaw_trace_archives (
@@ -164,6 +167,15 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
     def traces(self):
         with self.connect() as db:
             return [self.row(r) for r in db.execute("SELECT * FROM traces ORDER BY created_at DESC")]
+
+    def original_file(self, trace_id):
+        """Read only the attachment, without loading the projection or base64-encoding a ZIP."""
+        with self.connect() as db:
+            row = db.execute("""SELECT extension,content FROM trace_originals WHERE trace_id=?
+                UNION ALL SELECT 'zip',a.content FROM gdeclaw_trace_archives x
+                JOIN gdeclaw_archives a ON a.sha256=x.sha256 WHERE x.trace_id=?""",
+                             (trace_id, trace_id)).fetchone()
+            return OriginalFile(**row) if row else None
 
     def trace(self, trace_id, *, with_archive=False):
         with self.connect() as db:

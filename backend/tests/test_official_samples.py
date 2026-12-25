@@ -50,6 +50,9 @@ def test_api_validates_entire_corpus_before_import_and_is_idempotent(tmp_path):
         (sources/'1.json').write_bytes(original)
         first=client.post('/api/samples');assert first.status_code==200
         second=client.post('/api/samples');assert second.json()==first.json()
+        trace_id = first.json()["trace_ids"][1]
+        (sources/'1.json').unlink()
+        assert client.get(f"/api/traces/{trace_id}/original").content == original
         assert len(client.get('/api/traces').json())==before+2
         assert client.get('/api/jobs').json()==[]
 

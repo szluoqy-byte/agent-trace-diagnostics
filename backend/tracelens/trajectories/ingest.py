@@ -2,7 +2,8 @@ import json
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from tracelens.config import GDECLAW_IMPORT_MAX_BYTES
 from .identity import fingerprint as fingerprint
-from .models import Message, Trajectory
+from .models import Message, OriginalFile, Trajectory
+from .originals import retain_json
 from .registry import registered_adapters, workbench_format_error
 
 
@@ -79,7 +80,11 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
     files = [a for a in adapters if a.matches_file and a.matches_file(content, filename)]
     binary = unique_adapter([a for a in files if not a.file_fallback] or files)
     if binary:
-        return binary.bind(binary.parse_file(content, filename, expanded_archive_limit))
+        traces = binary.bind(binary.parse_file(content, filename, expanded_archive_limit))
+        if workbench and len(traces) == 1 and not traces[0].gdeclaw:
+            extension = "zip" if ".zip" in binary.extensions and content.startswith(b"PK") else "bin"
+            traces[0].original_file = OriginalFile(extension=extension, content=content)
+        return traces
     encoding = "utf-16" if content.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
     try:
         text = content.decode(encoding)
@@ -87,7 +92,9 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
         raise ValueError("轨迹文件请保存为 UTF-8 或带 BOM 的 UTF-16 编码") from exc
     try:
         data = json.loads(text)
+        jsonl = filename.lower().endswith(".jsonl") and not isinstance(data, list) and "\n" not in text.strip()
     except json.JSONDecodeError:
+        jsonl = True
         try:
             data = [json.loads(line) for line in text.split("\n") if line.strip()]
         except json.JSONDecodeError as e:
@@ -106,11 +113,17 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
     traces = []
     for format_id, batch in batches.items():
         adapter = registered_adapters()[format_id]
-        traces.extend(adapter.bind(adapter.convert_batch(batch, filename)))
+        converted = adapter.bind(adapter.convert_batch(batch, filename))
+        if workbench:
+            retain_json(converted, batch, content if len(batch) == len(records) else None, jsonl)
+        traces.extend(converted)
     for index, (adapter, record) in enumerate(singles, 1):
         name = filename if len(records) == 1 else f"{filename}:{index}"
         if adapter:
-            traces.extend(adapter.bind(adapter.convert(record, name)))
+            converted = adapter.bind(adapter.convert(record, name))
+            if workbench:
+                retain_json(converted, [record], content if len(records) == 1 else None, jsonl)
+            traces.extend(converted)
         elif workbench:
             raise ValueError(workbench_format_error())
         else:

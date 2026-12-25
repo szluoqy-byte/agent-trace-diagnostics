@@ -1,6 +1,7 @@
 import {executionMainline,type MainlineRow} from './executionMainline'
 import RequestContext from './RequestContext'
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {Download} from 'lucide-react'
 import type {Evidence, QualityEvidence, Trace} from '../../types'
 import {playgroundLink} from '../playground/replayRequest'
 import {useResource} from '../../workspace'
@@ -134,7 +135,7 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
 }) {
   const {deepagent, otel, gdeclaw, messages} = trace.data
   const path = `/traces/${trace.id}`
-  const {format,download,hasCalls} = traceSource(trace)
+  const {format,download,mapping,hasCalls} = traceSource(trace)
   const tabsId = useId()
   const [tab, setTab] = useState<string>()
   const [focusedSpan, setFocusedSpan] = useState<string | null>(null)
@@ -301,11 +302,16 @@ export default function ExecutionTrace({trace, criticalStep, selection, delivery
   return <section className="panel trace-panel execution-panel" aria-label="执行轨迹">
     <div className="panel-heading">
       <h2>执行轨迹 <span className="count">{calls.length ? `${calls.length} ${gdeclaw ? '条记录' : '个调用'} · ` : ''}{messages.length} {trace.data.linear_error ? '条索引' : '步'}</span></h2>
-      {download ? <a className="text-button" href={`/api${download}`} download>
-        {gdeclaw?.archive ? '下载原始 ZIP' : gdeclaw ? '下载原始 JSONL' : '下载原始 span 和步骤映射'}
-      </a> : null}
+      <div className="trace-source-actions">
+        {mapping ? <a className="text-button" href={`/api${mapping}`} download>下载 span 和步骤映射</a> : null}
+        <a className="text-button" href={`/api${download}`} download
+          title={gdeclaw?.archive ? '下载完整 ZIP，包含归档中的所有会话和附件' : '下载当前轨迹的原始记录'}>
+          <Download size={14} aria-hidden="true"/>下载原始轨迹{gdeclaw ? (gdeclaw.archive ? '（ZIP）' : '（JSONL）') : ''}
+        </a>
+      </div>
     </div>
-    {format === 'deepagent' && !deepagent ? <p className="execution-notice">重新上传原文件后可查看调用时序。</p> : null}
+    {format === 'deepagent' && !deepagent ? <p className="execution-notice">当前只能下载已保存的消息和上下文。重新上传原文件后可查看调用时序。</p>
+      : format === 'messages' ? <p className="execution-notice">历史轨迹未保留原文件时，下载内容为已保存的消息和上下文。</p> : null}
     {warnings.length ? <details className="execution-notice"><summary>导入提示（{warnings.length}）</summary>
       <ul>{warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
     </details> : null}

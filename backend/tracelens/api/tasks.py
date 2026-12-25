@@ -184,7 +184,7 @@ def attach_task_routes(app, store, settings, job_view):
             count += len(parsed)
             if count>500:
                 raise HTTPException(413, '每个任务最多 500 条轨迹')
-            values = [t.model_dump() for t in parsed]
+            values = [t.preview_data() for t in parsed]
             results.append({'id': str(index), 'name': file.filename or 'trajectory.json', 'errors': errors,
                             'count': len(parsed), 'formats': sorted({trajectory_format(value) for value in values}),
                             'traces': values})
@@ -201,7 +201,7 @@ def attach_task_routes(app, store, settings, job_view):
             traces = load_official_samples(settings.data_dir/'sources')
         except (ValueError, OSError, KeyError) as exc:
             raise HTTPException(409, '请先运行 scripts/fetch_samples.py 下载官方测试集') from exc
-        return stage_preview([{'id':'official','name':'公开评测数据','errors':[], 'count':len(traces), 'formats':['messages'], 'traces':[t.model_dump() for t in traces]}])
+        return stage_preview([{'id':'official','name':'公开评测数据','errors':[], 'count':len(traces), 'formats':['messages'], 'traces':[t.preview_data() for t in traces]}])
 
     @router.get('/tasks')
     def tasks(kind: Literal['diagnosis', 'failure_patterns', 'improvement', 'all']='diagnosis'):

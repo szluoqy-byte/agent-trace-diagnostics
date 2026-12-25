@@ -26,11 +26,19 @@ const source = {
   message_sources:[{step:0, span_id:'llm', field:'span', primary:true}],
 }
 
+function expectOriginalDownload(){
+  const link=screen.getByRole('link',{name:/下载原始轨迹/})
+  expect(link.getAttribute('href')).toBe('/api/traces/trace/original')
+  expect(link.hasAttribute('download')).toBe(true)
+  return link
+}
+
 it('opens the grouped calls first, then follows a diagnosis quote back to its source', async () => {
   vi.mocked(api).mockResolvedValue(source)
   const {rerender} = render(<ExecutionTrace trace={trace} criticalStep={0} selection={null}/>)
   expect((await screen.findByRole('tab', {name:'调用列表'})).getAttribute('aria-selected')).toBe('true')
-  expect(screen.getByRole('link',{name:/下载原始/}).getAttribute('href')).toBe('/api/traces/trace/deepagent?download=true')
+  expectOriginalDownload()
+  expect(screen.getByRole('link',{name:/下载 span/}).getAttribute('href')).toBe('/api/traces/trace/deepagent?download=true')
 
   rerender(<ExecutionTrace trace={trace} criticalStep={0} selection={{step:0, quote:'Blocked request'}}/>)
   const steps = screen.getByRole('tabpanel', {name:'诊断步骤'})
@@ -83,9 +91,10 @@ it.each(['deepagent', 'otel_genai','extension'])('uses the same timeline and cal
   fireEvent.click(await screen.findByRole('tab',{name:'调用时序'}))
   const timeline = await screen.findByRole('tabpanel', {name:'调用时序'})
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/traces/trace/execution')
-  const download = screen.queryByRole('link',{name:/下载原始/})
-  if (format==='extension') expect(download).toBeNull()
-  if (format==='otel_genai') expect(download?.getAttribute('href')).toBe('/api/traces/trace/otel')
+  expectOriginalDownload()
+  const mapping = screen.queryByRole('link',{name:/下载 span/})
+  if (format==='extension') expect(mapping).toBeNull()
+  if (format==='otel_genai') expect(mapping?.getAttribute('href')).toBe('/api/traces/trace/otel')
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['调用列表', '调用时序', '诊断步骤'])
   expect(within(timeline).getByRole('button', {name:/#1 Model call.*关键调用/})).toBeTruthy()
   for (const label of ['开始时间','结束时间','耗时']) expect(within(timeline).getByText(label)).toBeTruthy()
@@ -118,6 +127,8 @@ it('shows the call list when timestamps are unavailable, and only steps for lega
   expect(screen.getByRole('heading', {name:'诊断步骤'})).toBeTruthy()
   expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
   expect(screen.queryByRole('tablist')).toBeNull()
+  expectOriginalDownload()
+  expect(screen.getByText(/下载内容为已保存的消息和上下文/)).toBeTruthy()
   expect(api).not.toHaveBeenCalled()
 })
 
@@ -147,15 +158,23 @@ it.each(['extension','ams_noc_cowork','ams_troubleshooting'])('respects %s reque
   expect(within(record).getByLabelText('原始记录 llm')).toBeTruthy()
   expect(within(record).getByText('调用 ID')).toBeTruthy()
   expect(within(record).queryByRole('link',{name:/Playground/})).toBeNull()
-  expect(screen.queryByRole('link',{name:/下载原始/})).toBeNull()
+  expectOriginalDownload()
+  expect(screen.queryByRole('link',{name:/下载 span/})).toBeNull()
 })
 
-it('opens step details without a call request or raw download for a message-only adapter',()=>{
+it('allows a message-only adapter download without fetching calls',()=>{
   const data={...trace.data, deepagent:undefined, input_format:'extension', adapter_source:{version:'v1',has_calls:false}}
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={0} selection={null}/>)
   expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText('Blocked request')).toBeTruthy()
-  expect(screen.queryByRole('link',{name:/下载原始/})).toBeNull()
+  expectOriginalDownload()
   expect(api).not.toHaveBeenCalled()
+})
+
+it('keeps the original download available when the call view fails',async()=>{
+  vi.mocked(api).mockRejectedValue(new Error('读取失败'))
+  render(<ExecutionTrace trace={trace} criticalStep={null} selection={null}/>)
+  expect((await screen.findByRole('alert')).textContent).toContain('读取失败')
+  expectOriginalDownload()
 })
 
 it('keeps the recorded start and duration when the end timestamp is missing', async () => {
@@ -181,6 +200,7 @@ it('shows inlined GDEClaw content in diagnosis steps and complete call packets',
     record_count:2,warnings:[],archive:{event_path:'events.jsonl',file_count:2,blob_count:1,referenced_files:1,
       resolved_refs:1,unresolved_refs:0,template_refs:0,events_inlined:true}}}
   render(<ExecutionTrace trace={{...trace,data}} criticalStep={null} selection={null}/>)
+  expect(expectOriginalDownload().textContent).toContain('ZIP')
   await screen.findByRole('tab',{name:'调用时序'})
   fireEvent.click(screen.getByRole('tab',{name:'诊断步骤'}))
   expect(within(screen.getByRole('article',{name:'步骤详情'})).getByText(content)).toBeTruthy()
@@ -201,6 +221,7 @@ it('filters by observed exceptions and maps the selected call to its original ev
   const adapted:Trace = {...trace,data:{...trace.data,deepagent:undefined,input_format:'gdeclaw',
     gdeclaw:{session_id:'session',record_count:1,warnings:[]}}}
   render(<ExecutionTrace trace={adapted} criticalStep={null} selection={null} callFilter={{category:'issue'}}/>)
+  expect(expectOriginalDownload().textContent).toContain('JSONL')
   expect(await screen.findByRole('heading',{name:'调用 #2 · Safety check'})).toBeTruthy()
   expect(screen.queryByRole('button',{name:/#1 Model call/})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:/工具报错 · 退出码 1.*诊断步骤 #0/}))

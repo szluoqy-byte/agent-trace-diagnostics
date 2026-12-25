@@ -52,6 +52,8 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 从左侧导航的「轨迹库」可跨任务筛选已有轨迹、查看原文和历史诊断，也可跨页勾选轨迹新建分析任务。保存任务时写入的轨迹会直接出现在库中。
 
+在轨迹库或分析任务中打开单条轨迹，进入「执行记录 → 下载原始轨迹」。批量 JSON / JSONL 按当前轨迹导出，GDEClaw 下载含附件的完整 ZIP。历史记录的可下载内容取决于导入时保留的原文，详见[下载说明](docs/trajectory-adapters.md#原始轨迹下载)。
+
 在轨迹库跨任务勾选轨迹，或在「分析任务」新建独立的改进建议任务。系统按 Agent 对所有纳入的诊断结论分批归组，再选取代表证据生成改进和回归验证建议。报告可以从每个问题跳转至关联轨迹，另列建议实际引用的原文。轨迹库与任务轨迹列表支持按自动识别的入口 Agent 搜索。历史失败模式分析仍可查看和导出。
 
 1. 点击「新建分析任务」，上传 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL 或 GDEClaw ZIP。也可从轨迹库选择已有轨迹。
