@@ -111,8 +111,8 @@ def test_playground_loads_model_inputs_from_deepagent_and_otel(tmp_path):
 def test_playground_does_not_repeat_an_otel_system_instruction(tmp_path):
     export = json.loads((TEMPLATES / "otel-genai-template.json").read_bytes())
     spans = export["resourceSpans"][0]["scopeSpans"][0]["spans"]
-    del spans[1:]
-    span = spans[0]
+    del spans[2:]
+    span = spans[1]
     messages = [
         {"role": "system", "content": "Use the order tool."},
         {"role": "system", "content": "Check approval before refunding."},

@@ -19,7 +19,32 @@
           "spans": [
             {
               "traceId": "1234567890abcdef1234567890abcdef",
+              "spanId": "1000000000000000",
+              "name": "invoke_agent refund-assistant",
+              "startTimeUnixNano": "1800000000000000000",
+              "endTimeUnixNano": "1800000000000000700",
+              "attributes": [
+                {
+                  "key": "gen_ai.operation.name",
+                  "value": {
+                    "stringValue": "invoke_agent"
+                  }
+                },
+                {
+                  "key": "gen_ai.agent.name",
+                  "value": {
+                    "stringValue": "refund-assistant"
+                  }
+                }
+              ],
+              "status": {
+                "code": 1
+              }
+            },
+            {
+              "traceId": "1234567890abcdef1234567890abcdef",
               "spanId": "0000000000000001",
+              "parentSpanId": "1000000000000000",
               "name": "chat",
               "startTimeUnixNano": "1800000000000000100",
               "endTimeUnixNano": "1800000000000000200",
@@ -28,6 +53,12 @@
                   "key": "gen_ai.operation.name",
                   "value": {
                     "stringValue": "chat"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "openai"
                   }
                 },
                 {
@@ -161,6 +192,7 @@
             {
               "traceId": "1234567890abcdef1234567890abcdef",
               "spanId": "0000000000000002",
+              "parentSpanId": "1000000000000000",
               "name": "execute_tool",
               "startTimeUnixNano": "1800000000000000210",
               "endTimeUnixNano": "1800000000000000250",
@@ -221,6 +253,7 @@
             {
               "traceId": "1234567890abcdef1234567890abcdef",
               "spanId": "0000000000000003",
+              "parentSpanId": "1000000000000000",
               "name": "chat",
               "startTimeUnixNano": "1800000000000000300",
               "endTimeUnixNano": "1800000000000000400",
@@ -229,6 +262,12 @@
                   "key": "gen_ai.operation.name",
                   "value": {
                     "stringValue": "chat"
+                  }
+                },
+                {
+                  "key": "gen_ai.provider.name",
+                  "value": {
+                    "stringValue": "openai"
                   }
                 },
                 {

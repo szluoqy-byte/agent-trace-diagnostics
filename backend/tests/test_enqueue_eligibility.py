@@ -11,7 +11,7 @@ from tracelens.trajectories.ingest import parse_upload
 
 def test_queue_checks_frozen_business_input_before_all_failure_runs(tmp_path):
     envelope = json.loads((ROOT / "frontend/public/templates/otel-genai-template.json").read_bytes())
-    first, _, last = envelope["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    _, first, _, last = envelope["resourceSpans"][0]["scopeSpans"][0]["spans"]
     last["startTimeUnixNano"] = first["startTimeUnixNano"]
     trace, = parse_upload(json.dumps(envelope).encode(), "branches.json", workbench=True)
     assert "并发" in trace.linear_error

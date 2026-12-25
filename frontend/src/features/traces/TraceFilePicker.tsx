@@ -5,7 +5,6 @@ import {useTrajectoryFormats} from '../../workspace'
 const uploadTemplates = [
   {format:'deepagent', file:'deepagent-template.json', suffix:' JSON'},
   {format:'otel_genai', file:'otel-genai-template.json'},
-  {format:'otel_genai', file:'otel-genai-batch-template.json', suffix:' 批量'},
   {format:'gdeclaw', file:'gdeclaw-template.zip', suffix:' ZIP'},
   {format:'ams_noc_cowork', file:'ams-noc-cowork-template.json', suffix:' JSON'},
   {format:'ams_troubleshooting', file:'ams-troubleshooting-template.json', suffix:' JSON'},

@@ -9,7 +9,7 @@
 3. 在调用列表和调用时序中核对各 span 的输入、输出、父子关系、起止时间及重叠区间。导出原始跨度包可查看原始 span、resource、scope 及其在源文件中的位置。
 4. 对已采集模型请求的调用，可在 Playground 选择对应调用调试。系统只带入该调用实际记录的请求，不会把其他分支的消息拼进来。多个输出候选全部保留用于核对。没有请求正文时不会用调用索引补写提示词。
 
-[OTLP GenAI 示例](../examples/otel-genai.json) 含两次模型调用与一次工具调用，串行还原后为四条消息。导入本身不会调用模型。
+[工作台下载模板](../frontend/public/templates/otel-genai-template.json) 中，根调用 `invoke_agent` 省略 `parentSpanId`。两次模型调用和一次工具调用的 `parentSpanId` 都指向该根调用的 `spanId`。导入后可查看四个 span，串行还原为四条消息。导入本身不会调用模型。
 
 ## 采集内容与可用能力
 

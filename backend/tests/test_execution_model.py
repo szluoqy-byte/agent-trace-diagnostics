@@ -40,10 +40,12 @@ def test_execution_contract_does_not_change_persistence_or_make_verdict_part_of_
 
 def test_otel_preserves_nanoseconds_operation_and_many_to_many_evidence():
     trace = sample("otel-genai-template.json")
-    raw = trace.otel.spans[0]["span"]
+    raw = trace.otel.spans[1]["span"]
     raw["kind"] = 3
     facts = execution_trace(trace)
-    first, tool, last = facts.spans
+    agent, first, tool, last = facts.spans
+    assert agent.operation == "invoke_agent" and agent.parent_span_id is None
+    assert all(span.parent_span_id == agent.span_id for span in (first, tool, last))
     assert first.kind == 3 and first.operation == "chat"
     assert first.start_time_unix_nano == int(raw["startTimeUnixNano"])
     assert first.end_time_unix_nano == int(raw["endTimeUnixNano"])
