@@ -101,7 +101,9 @@ it('opens dual synthesis first and keeps engine-specific inspection tabs', () =>
   render(<Inspector job={{...job,result:dual}} report={dual} onJump={jump} onReview={vi.fn()}/>)
   expect(screen.getByRole('heading',{name:'综合分析'})).toBeTruthy()
   expect(screen.queryByRole('tab',{name:'历史改进建议'})).toBeNull()
-  expect(screen.getByText('两路对授权步骤存在分歧')).toBeTruthy()
+  const verdict = within(screen.getByRole('region',{name:'综合结论正文'}))
+  expect(verdict.getByText('AgentDebugX 归因')).toBeTruthy()
+  expect(verdict.getByText('两路对授权步骤存在分歧').closest('details')?.open).toBe(false)
   expect(screen.getByRole('heading',{name:'TrajDebug-S'})).toBeTruthy()
   expect(screen.getByRole('heading',{name:'AgentDebugX-S'})).toBeTruthy()
   const agentCard = screen.getByRole('heading',{name:'AgentDebugX-S'}).closest('section')!
@@ -138,6 +140,43 @@ it('shows only the AgentDebugX and CHIEF views for a Standard run', () => {
   expect(screen.queryByRole('tab',{name:'TrajDebug-S'})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'CHIEF-S'}))
   expect(screen.getByText('CHIEF 归因')).toBeTruthy()
+})
+
+it('shows the grounded cause and clickable chain apart from the engine comparison', () => {
+  const evidence = {step:7,quote:'issue_refund()',original_matched:true,start:15,end:29}
+  const diagnosis = {root_cause:'助手未等用户确认就调用了退款接口。', symptom:'仅要求查询，实际已退款。',
+    issue_type:'缺少用户确认',module:'issue_refund',
+    causal_chain:[{evidence:{step:0,quote:'先查一下',original_matched:true},event:'用户只要求查询'},
+      {evidence,event:'提交退款'}]}
+  const combined:Report = {...report,comparison:{state:'different',primary:'trajdebug'},
+    engine_runs:{trajdebug:{status:'completed'},chief:{status:'completed'}},
+    synthesis:{status:'completed',summary:diagnosis.root_cause,diagnosis,preferred_engine:'trajdebug',critical_step:7,
+      evidence:[],model:'fixture',calls:1,tie_break:'model',model_recommendation:{step:7,reason:'直接执行。'},
+      assessments:{trajdebug:{support:'high',reason:'调用原文'}}}}
+  const props = {report:combined,onJump:vi.fn(),onReview:vi.fn()}
+  const {rerender} = render(<Inspector job={{...job,result:combined}} {...props}/>)
+  const summary = within(screen.getByRole('region',{name:'综合结论正文'}))
+  expect(summary.getAllByRole('definition').map(el=>el.textContent)).toEqual([
+    diagnosis.root_cause,diagnosis.symptom,diagnosis.issue_type,diagnosis.module,
+  ])
+  expect(summary.queryByText(/候选同分|置信度/)).toBeNull()
+  const engines = within(screen.getByRole('region',{name:'引擎结论'}))
+  expect(engines.getByText(/候选同分/)).toBeTruthy()
+  expect(engines.getByText('候选置信度')).toBeTruthy()
+  fireEvent.click(summary.getByRole('button',{name:'#7 提交退款'}))
+  expect(props.onJump).toHaveBeenLastCalledWith(evidence)
+  const confirmed = {id:'c',created_at:'',data:{decision:'confirmed',summary:diagnosis.root_cause,critical_step:7,category:'',notes:''}}
+  rerender(<Inspector job={{...job,result:combined,reviews:[confirmed]}} {...props}/>)
+  expect(summary.getByRole('button',{name:'#7 提交退款'})).toBeTruthy()
+  expect(summary.queryByText('查看原综合结论')).toBeNull()
+  const review = {id:'r',created_at:'',data:{decision:'modified',summary:'人工确认是其他原因',critical_step:5,category:'',notes:''}}
+  rerender(<Inspector job={{...job,result:combined,reviews:[review]}} {...props}/>)
+  expect(summary.getByText(review.data.summary)).toBeTruthy()
+  const original = summary.getByText('查看原综合结论')
+  expect(original.closest('details')?.open).toBe(false)
+  fireEvent.click(original)
+  expect(original.closest('details')?.open).toBe(true)
+  expect(summary.getByRole('button',{name:'#7 提交退款'})).toBeTruthy()
 })
 
 it('shows the waiver and keeps manual review available for aligned results', () => {

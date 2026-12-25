@@ -105,6 +105,14 @@ flowchart LR
 
 **新增 · 跨引擎综合。** 失败诊断至少有两路引擎完成时，工作台将这些引擎的结论和证据交给综合模型。规则在有有效候选时负责选步，一致时采用共同步骤，分歧时按证据支持排序。完全并列时可采用同一次综合请求中通过原文校验的模型推荐。综合未完成时仍可使用已完成引擎的有效候选。各引擎原生报告独立保留。 [综合编排](../../backend/tracelens/diagnosis/orchestrator.py) · [综合规则](../../backend/tracelens/diagnosis/synthesis.py)
 
+**改造 · 面向用户的根因与因果链，覆盖 AgentDebugX-S、CHIEF-S 和 TrajDebug-S 的多路组合。** 在各路完成后、报告保存前复用上述综合请求。中英文提示词都要求简述问题现象，按不同候选步骤分别给出根因、问题类型、涉及模块和最多四个关键事件。无依据的候选可留空。引擎支持等级和同分理由单独用于选步与对照。沿用格式错误时最多重试一次的规则。
+
+- [证据与解释核验](../../backend/tracelens/diagnosis/synthesis.py)由 `collect_candidates` 收集候选原文、相邻消息、最近的用户指令、过程证据与最终输出节选。消息角色和名称帮助识别执行者。[事后验收说明](../../backend/tracelens/diagnosis/acceptance.py)独立传入，不分配执行证据 ID。
+- `ground_answer` 在选步后调用 `grounded_diagnosis`。事件用证据 ID 回查原文、步骤和字符范围，按步骤去重、排序。只有链路引用了所选步骤的候选原文，才保存该步的根因。无法定位时保留现象并说明根因待确认。原文匹配只验证出处，因果判断仍可人工复核。
+- `synthesis.diagnosis` 供[概览与分析详情](../../frontend/src/features/diagnosis/FailureSummary.tsx)及 [Markdown 报告](../../backend/tracelens/diagnosis/reporting.py)展示。`synthesis.summary` 保留一句根因或待确认提示与现象，供列表、复核和改进建议使用。引擎分类沿用原值。重算时若选中步骤改变，不沿用旧步骤的解释。历史纯文本结果仍可读取。
+
+[综合请求和结果投影回归](../../backend/tests/test_synthesis.py)覆盖中英文、一致与分歧、同分、缺少证据和原文回查。[分析详情](../../frontend/src/features/diagnosis/Inspector.test.tsx)和[概览](../../frontend/src/features/traces/TraceOverview.test.tsx)验证复核优先、证据跳转和旧报告兼容。
+
 任务改进建议读取本轮失败诊断与执行证据，按 Agent 分组生成。已确认或修正的人工结论优先，其他轨迹可使用有原文支持的 AI 诊断。已驳回的轨迹排除。历史单条建议随诊断保存并可供查阅。 [系统架构](../architecture.md) · [改进建议](../feedback.md)
 
 ## 验证入口

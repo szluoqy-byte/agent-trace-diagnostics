@@ -2,6 +2,7 @@ import {ArrowUpRight, CircleCheck} from 'lucide-react'
 import {engineLabel,engines,uiText} from '../../branding'
 import type {EngineName, Evidence, EvidenceSupport, Report, ReviewData} from '../../types'
 import Citation from '../traces/Citation'
+import FailureSummary, {currentDiagnosis, legacyStepSummary} from './FailureSummary'
 
 const synthesisStatusLabels = {
   running: '正在综合已完成的诊断结果…',
@@ -66,6 +67,10 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
   const agreed = comparison?.state === 'aligned' || sameStep
   const included = comparison?.engines
   const modelStep = modelCriticalStep(report)
+  const diagnosis = currentDiagnosis(synthesis, review)
+  const summary = review ? review.summary : legacyStepSummary(report) || synthesis?.summary
+  const originalDiagnosis = synthesis?.status === 'completed' ? synthesis.diagnosis : undefined
+  const showOriginal = !diagnosis && (originalDiagnosis || synthesis?.summary !== summary)
   const reviewedStep = review?.decision === 'rejected' ? null : review?.critical_step
   const finalStep = reviewedStep ?? modelStep
   const showStep = report.task_outcome !== 'succeeded' && comparison?.state !== 'succeeded' && synthesis?.status !== 'not_needed'
@@ -82,27 +87,34 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
       </span> : reviewWaived ? <span className="status-tag green">免复核</span>
         : showStep && comparison ? <span className="status-tag">{outdated ? '历史结论' : '待人工复核'}</span> : null}
     </div>
-    {included && included.length >= 2 && synthesis?.status !== 'not_needed' ? <p className="muted">
-      纳入综合评估 {included.length} 路{comparison?.state === 'incomplete' ? '，部分引擎未完成。' : ''}
-    </p> : null}
     {showStep && (finalStep != null ? <button type="button" className="synthesis-step" onClick={() => onJump({step:finalStep, quote:''})}>
       <span className="synthesis-step-label">{stepLabel} <strong>#{finalStep}</strong></span>
       <span className="synthesis-step-action">定位轨迹 <ArrowUpRight size={18} aria-hidden="true"/></span>
     </button> : <div className="synthesis-step-empty"><strong>{stepLabel}</strong> · 暂无有效候选步骤</div>)}
     <div className="diagnosis-summary-text" role="region" aria-label="综合结论正文" tabIndex={0}>
-    {synthesis?.summary ? <p className="synthesis-text">{synthesis.summary}</p> : null}
+    {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} onJump={onJump}/>
+      : review ? <div className="review-note"><CircleCheck size={15}/><div>人工复核结论<p>{review.summary}</p></div></div>
+      : summary ? <p className="synthesis-text">{summary}</p> : null}
+    {showOriginal && synthesis?.summary ? <details className="original-synthesis">
+      <summary>查看原综合结论</summary>
+      {originalDiagnosis
+        ? <FailureSummary diagnosis={originalDiagnosis} step={modelStep} onJump={onJump}/>
+        : <p className="synthesis-text">{synthesis.summary}</p>}
+    </details> : null}
     {synthesis?.status !== 'completed' ? <p className="muted">{synthesis ? synthesisStatusLabels[synthesis.status]
       : comparison ? '可查看各引擎原始结论。' : '等待引擎诊断结果…'}
       {synthesisError ? ` ${synthesisError}。` : null}
       {modelStep != null ? '关键步骤依据已完成的引擎诊断。' : null}</p> : null}
-    {synthesis?.tie_break === 'primary' ? <p className="muted">候选同分，优先展示主引擎定位的步骤。</p> : null}
-    {synthesis?.tie_break === 'earliest' ? <p className="muted">候选同分，优先展示轨迹中较早的候选步骤。</p> : null}
-    {synthesis?.tie_break === 'model' ? <p className="muted">候选同分，采用有原文依据的模型推荐。{synthesis.model_recommendation?.reason}</p> : null}
     {sameStep ? <p className="muted">部分引擎缺少可核验的原文引用，可点击关键步骤查看轨迹。</p> : null}
-    {review ? <div className="review-note"><CircleCheck size={15}/><div>人工复核结论<p>{review.summary}</p></div></div> : null}
     </div>
     </section>
     <div className="inspector-scroll diagnosis-candidates" role="region" aria-label="引擎结论" tabIndex={0}>
+    {included && included.length >= 2 && synthesis?.status !== 'not_needed' ? <p className="muted">
+      纳入综合评估 {included.length} 路{comparison?.state === 'incomplete' ? '，部分引擎未完成。' : ''}
+    </p> : null}
+    {synthesis?.tie_break === 'primary' ? <p className="muted">候选同分，优先展示主引擎定位的步骤。</p> : null}
+    {synthesis?.tie_break === 'earliest' ? <p className="muted">候选同分，优先展示轨迹中较早的候选步骤。</p> : null}
+    {synthesis?.tie_break === 'model' ? <p className="muted">候选同分，采用有原文依据的模型推荐。{synthesis.model_recommendation?.reason}</p> : null}
     {engines.map(engine => {
       const run = report.engine_runs?.[engine]
       if (!run) return null

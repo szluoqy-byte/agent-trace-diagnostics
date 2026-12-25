@@ -1,6 +1,6 @@
 """Human-readable export; the raw model output is exported separately unchanged."""
 
-from .synthesis import LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS, project_synthesis, review_target
+from .synthesis import LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS, preferred_report, project_synthesis, review_target
 from .review_policy import AGREEMENT_STATES, review_status
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
@@ -22,6 +22,29 @@ INSTANCE_LABELS = {
     "exploration": "探索行为，已排除",
     "unknown": "状态待核验",
 }
+
+
+def legacy_step_summary(result, synthesis):
+    """For text-only reports, lead with the diagnosis of the selected step."""
+    if synthesis.get("critical_step") is None or synthesis.get("status") != "completed" or synthesis.get("diagnosis"):
+        return None
+    attribution = (preferred_report(result, synthesis) or {}).get("attribution") or {}
+    if attribution.get("critical_step") == synthesis.get("critical_step"):
+        return (attribution.get("summary") or "").strip()
+
+
+def synthesis_lines(synthesis, step_summary):
+    diagnosis = synthesis.get("diagnosis")
+    if not diagnosis:
+        return [step_summary or synthesis["summary"], ""]
+    lines = [f"**根因**　{diagnosis.get('root_cause') or '待确认'}", ""]
+    for key, label in (("symptom", "问题现象"), ("issue_type", "问题类型"), ("module", "涉及模块")):
+        if value := diagnosis.get(key):
+            lines.append(f"- **{label}**　{value}")
+    if chain := diagnosis.get("causal_chain"):
+        events = [f"#{item['evidence']['step']} {item['event']}" for item in chain]
+        lines.append("- **因果链路**　" + " → ".join(events))
+    return [*lines, ""]
 
 
 def markdown_report(trace, job, reviews, feedback=None):
@@ -48,38 +71,37 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"诊断引擎：{label}", ""]
         if algorithm == "CHIEF" and (agent := result.get("root_cause_agent")):
             lines += [f"根因 Agent：{agent}", ""]
-    if deviation := (job.get("business_input") or {}).get("outcome_deviation", result.get("outcome_deviation")):
-        lines += ["## 事后验收说明", "", *("> " + line for line in deviation.splitlines()), ""]
     synthesis = result.get("synthesis") or {}
+    step_summary = legacy_step_summary(result, synthesis)
+    status = review_status(comparison.get("state"), final.get("decision"))
+    if reviews or "critical_step" not in synthesis:
+        lines += ["## 当前结论", "", final["summary"],
+                  f"关键步骤：{f'#{step}' if step is not None else '未确定'} | 根因类别：{final['category']}",
+                  f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", final.get("notes", ""), ""]
     if "critical_step" in synthesis:
-        lines += ["## 综合分析", "", synthesis["summary"], ""]
+        lines += ["## 综合分析（复核前）" if reviews else "## 综合分析", "", *synthesis_lines(synthesis, step_summary)]
         preferred_step = synthesis.get("critical_step")
         if preferred_step is not None:
             label = ("一致关键步骤" if comparison.get("state") in AGREEMENT_STATES
-                     else "模型候选步骤" if reviews else "暂定关键步骤（待人工复核）")
-            lines += [f"{label} #{preferred_step}", ""]
+                     else "模型候选步骤" if reviews else "暂定关键步骤")
+            lines += [f"{label}：#{preferred_step}", ""]
         else:
             lines += ["暂无有效候选步骤。", ""]
         if preferred_step is not None and synthesis.get("status") != "completed":
             lines += ["综合评估未完成，关键步骤依据已完成的引擎诊断。", ""]
-        if synthesis.get("tie_break") == "model":
-            lines += ["候选同分，采用有原文依据的模型推荐。" + synthesis["model_recommendation"]["reason"], ""]
-        for engine, assessment in (synthesis.get("assessments") or {}).items():
-            branch = result if engine == comparison.get("primary") else (runs.get(engine, {}).get("report") or {})
-            candidate = (branch.get("attribution") or {}).get("critical_step")
-            location = f"#{candidate}" if candidate is not None else "未定位"
-            label = ENGINE_LABELS.get(engine, engine)
-            lines += [f"- {label} · {location} · 候选置信度 {SUPPORT_LABELS[assessment['support']]} · {assessment.get('reason', '')}"]
-        lines += evidence_lines(synthesis) + [""]
-    status = review_status(comparison.get("state"), final.get("decision"))
-    lines += ["## 当前结论", "", final["summary"],
-              f"关键步骤：{f'#{step}' if step is not None else '未确定'} | 根因类别：{final['category']}",
-              f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", final.get("notes", ""),
-              "", "## 模型原始结论", "", ai["reasoning"]]
+        if not reviews:
+            lines += [f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", ""]
+    if deviation := (job.get("business_input") or {}).get("outcome_deviation", result.get("outcome_deviation")):
+        lines += ["## 事后验收说明", "", *("> " + line for line in deviation.splitlines()), ""]
+    lines += ["## 模型原始结论", "", ai["reasoning"]]
     for warning in result.get("warnings", []):
         lines += ["", "提示：" + warning]
     if comparison:
         lines += ["", "## 多路诊断对照" if len(runs) > 2 else "## 双路诊断对照", "", COMPARISON_LABELS[comparison["state"]], ""]
+        if step_summary and step_summary != synthesis["summary"]:
+            lines += ["原综合摘要　" + synthesis["summary"], ""]
+        if synthesis.get("tie_break") == "model":
+            lines += ["候选同分，采用有原文依据的模型推荐。" + synthesis["model_recommendation"]["reason"], ""]
         participants = comparison.get("engines", LEGACY_COMPARISON_ENGINES)
         for name, run in runs.items():
             label = ENGINE_LABELS.get(name, name)
@@ -89,7 +111,11 @@ def markdown_report(trace, job, reviews, feedback=None):
             attribution = branch.get("attribution") or {}
             branch_step = attribution.get("critical_step")
             title = f"#{branch_step}" if branch_step is not None else "未定位"
-            lines.append(f"- {label} · {title} · {attribution.get('summary') or run.get('error', '')}")
+            if assessment := (synthesis.get("assessments") or {}).get(name):
+                lines.append(f"- {label} · {title} · 候选置信度 {SUPPORT_LABELS[assessment['support']]} · {assessment.get('reason', '')}")
+                lines.append(f"  - {attribution.get('summary') or run.get('error', '')}")
+            else:
+                lines.append(f"- {label} · {title} · {attribution.get('summary') or run.get('error', '')}")
             if name in {"agentdebugx", "chief"} and branch is not result:
                 lines.extend(evidence_lines(branch))
                 lines.extend("  - 建议 " + item for item in attribution.get("fix_suggestions", []))
@@ -104,7 +130,9 @@ def markdown_report(trace, job, reviews, feedback=None):
             locations = [f"{r['span_id']} · {r['attribute']}" + (f"[{r['message_index']}]" if r.get("message_index") is not None else "") for r in refs]
             lines.append(f"- #{message['step']}：" + "；".join(locations))
     lines += ["", "## 引用证据", ""]
-    lines.extend(evidence_lines(result))
+    chain = (synthesis.get("diagnosis") or {}).get("causal_chain", [])
+    chain_lines = evidence_lines({"evidence": [item["evidence"] for item in chain]})
+    lines.extend(dict.fromkeys(chain_lines + evidence_lines(synthesis) + evidence_lines(result)))
     summary = result.get("evidence_summary")
     if summary:
         lines += [f"引用来源：原文 {summary['original']} · 压缩视图 {summary['compressed']} · 未定位 {summary['unlocated']}。", "",
@@ -124,7 +152,7 @@ def markdown_report(trace, job, reviews, feedback=None):
                 location = locations[0]
                 text = result.get("compression_views", {}).get(str(location["step"]), {}).get(location["tier"], "")
                 lines += ["对应压缩视图：", "", *["> " + line for line in text.splitlines()], ""]
-    if result.get("algorithm") != "CHIEF":
+    if result.get("instances"):
         lines += ["", "## 错误生命周期", ""]
     for item in result.get("instances", []):
         state = INSTANCE_LABELS.get(item.get("error_state") or item.get("status"), "状态待核验")

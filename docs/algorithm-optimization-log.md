@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### 综合分析按关键步骤展示根因（2026-12-25）
+
+- 多路失败诊断完成后，[综合分析](../backend/tracelens/diagnosis/synthesis.py)在原有请求中按候选步骤生成解释。只展示选中步骤对应的根因、问题现象、类型、涉及模块和因果链。链路必须引用该步的候选原文，否则标记根因待确认。TrajDebug-S 五个阶段、选步规则和模型调用次数不变。
+- [综合分析回归](../backend/tests/test_synthesis.py)用模拟模型验证中英文请求、选步、证据回查、任务列表、复核和报告导出。离线枚举三路候选（未定位、步骤 0、1、3）、三档支持等级及主引擎，共 5,184 种组合，展示的根因和引文均与选步结果一致。[概览](../frontend/src/features/traces/TraceOverview.test.tsx)和[分析详情](../frontend/src/features/diagnosis/Inspector.test.tsx)通过链路跳转与复核优先测试。未重新评测真实模型的根因准确率。
+- 若根因与选中步骤不符、引文错位或人工复核被覆盖，回退公共综合提示词、结果投影和展示改动。保留原生报告、证据与人工复核记录，按原步骤核对后再启用。
+
 ### 按连接选择模型响应方式（2026-12-25）
 
 - [工作进程](../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在五个阶段共用[模型传输适配器](../backend/tracelens/diagnosis/engines/trajdebug/transport.py)。默认非流式，流式分片合并后交给上游 SDK 解析，沿用原提示词、阶段与报告投影。离线评测也读取默认连接的响应方式。

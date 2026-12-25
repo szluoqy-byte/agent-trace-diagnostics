@@ -39,6 +39,41 @@ it('shows the diagnosis before the review details and only links traceable origi
   expect(onAnalysis).toHaveBeenCalledOnce()
 })
 
+it('links the failure chain to source quotes and respects a changed or rejected review',()=>{
+  const onJump = vi.fn()
+  const diagnosis = {symptom:'用户只要求查询，实际已提交退款。',root_cause:'未获确认就提交退款。',
+    causal_chain:[{event:'用户禁止直接提交',evidence:request},{event:'提交退款',evidence:call}]}
+  const combined:Job = {...job,result:{...job.result!,synthesis:{status:'completed',summary:diagnosis.root_cause,
+    critical_step:4,preferred_engine:'agentdebugx',diagnosis,evidence:[],model:'test',calls:1}}}
+  const props = {trace,onJump,onAnalysis:vi.fn()}
+  const {rerender} = render(<TraceOverview {...props} job={combined} critical={4}/>)
+  expect(screen.getByText(diagnosis.root_cause)).toBeTruthy()
+  expect(screen.getByText(diagnosis.symptom)).toBeTruthy()
+  expect(screen.queryByText('涉及模块')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'#1 用户禁止直接提交'}))
+  expect(onJump).toHaveBeenLastCalledWith(request)
+  fireEvent.click(screen.getByText('关键证据'))
+  fireEvent.click(screen.getByRole('button',{name:'#4 create_refund'}))
+  expect(onJump).toHaveBeenLastCalledWith(call)
+  for (const decision of ['modified','rejected']) {
+    const review = {id:'r',created_at:'',data:{decision,summary:'新结论',category:'',critical_step:null,notes:''}}
+    rerender(<TraceOverview {...props} job={{...combined,reviews:[review]}} critical={null}/>)
+    expect(screen.queryByText(diagnosis.root_cause)).toBeNull()
+    expect(screen.queryByText('因果链路')).toBeNull()
+    expect(screen.getByText('新结论')).toBeTruthy()
+  }
+})
+
+it('reports a symptom without attributing an unverified root cause',()=>{
+  const unresolved:Job = {...job,result:{...job.result!,synthesis:{status:'completed',summary:'根因待确认。退款未到账。',
+    critical_step:null,preferred_engine:null,diagnosis:{symptom:'退款未到账。'},evidence:[],model:'test',calls:1}}}
+  render(<TraceOverview trace={trace} job={unresolved} critical={null} onJump={vi.fn()} onAnalysis={vi.fn()}/>)
+  expect(screen.getByText('待确认')).toBeTruthy()
+  expect(screen.getByText('退款未到账。')).toBeTruthy()
+  expect(screen.queryByText('因果链路')).toBeNull()
+  expect(screen.queryByText(job.result!.attribution!.summary)).toBeNull()
+})
+
 it('shows execution efficiency and recovery separately when final delivery cannot be verified',()=>{
   const success = {...trace,data:{...trace.data,outcome:'succeeded'}}
   const assessment:Job = {...job,result:{...job.result!,analysis_kind:'process_quality',process_quality:{

@@ -3,6 +3,7 @@ import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
 import {uiText} from '../../branding'
 import {useResource} from '../../workspace'
+import FailureSummary, {currentDiagnosis, legacyStepSummary} from '../diagnosis/FailureSummary'
 import {traceSource} from './traceSource'
 import TraceConversation from './TraceConversation'
 import ExecutionSummaryPanel from './ExecutionSummaryPanel'
@@ -16,7 +17,10 @@ function keyEvidence(report:Report,step:number|null,reviewed:boolean) {
   if (step==null) return []
   const synthesis = report.synthesis?.status === 'completed' ? report.synthesis : null
   const triggers = (report.triggers ?? []).filter(trigger=>trigger.step===step)
-  const candidates = synthesis ? synthesis.evidence ?? [] : [
+  const candidates = synthesis ? [
+    ...(synthesis.diagnosis?.causal_chain ?? []).map(item=>item.evidence),
+    ...(synthesis.evidence ?? []),
+  ] : [
     ...triggers.flatMap(trigger=>[trigger.commitment,trigger.reference]),
     ...(report.evidence ?? []),
   ]
@@ -107,8 +111,10 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const rejected = review?.decision==='rejected'
   const quality = complete ? report?.process_quality : undefined
   const synthesis = report?.synthesis?.status==='completed' ? report.synthesis : undefined
+  const diagnosis = complete ? currentDiagnosis(synthesis, review) : undefined
   const summary = complete
-    ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '') : uiText(synthesis?.summary || report?.attribution?.summary)
+    ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '')
+      : uiText(legacyStepSummary(report) || report?.synthesis?.summary || report?.attribution?.summary)
     : ''
   const showExecution = !job && !!onFilter && !!(trace.data.linear_error || trace.data.gdeclaw?.archive?.indexed || trace.data.deepagent || trace.data.adapter_source?.has_calls)
   const title = showExecution ? '执行概况' : quality ? '过程评估概览' : complete ? '关键结论' : '分析状态'
@@ -131,14 +137,15 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
           <strong>{keyName}</strong><ArrowRight size={18} aria-hidden="true"/>
         </button> : null}
         {showExecution ? null : quality ? <QualityOverview quality={quality} onJump={onJump}/>
+          : diagnosis ? <FailureSummary diagnosis={diagnosis} step={critical} onJump={onJump}/>
           : summary ? <div className="trace-overview-verdict"><BriefText text={summary} limit={145}/></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>
             <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
               : complete ? '本次分析没有可展示的结论。' : job ? '分析完成后将在这里展示结果。' : '该轨迹尚未分析。'}</p>
           </div>}
-        {evidence.length ? <section className="trace-overview-evidence">
-            <h3>关键证据</h3>
+        {evidence.length ? <details className="trace-overview-evidence" open={!diagnosis?.causal_chain?.length}>
+            <summary>关键证据</summary>
             <ol>{evidence.map(({number,item})=>{
               const source = sources.get(number)
               const call = source && calls.get(source.span_id)
@@ -154,7 +161,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
                 </button>
               </li>
             })}</ol>
-        </section> : null}
+        </details> : null}
         {loading ? <p role="status" className="muted">正在读取执行概况…</p> : null}
         {error && onFilter ? <button type="button" className="text-button" onClick={()=>onFilter('all')}>概况读取失败，查看执行记录</button> : null}
         {data?.calls.length && onFilter ? <ExecutionSummaryPanel standalone={showExecution} data={data} onJump={onJump} onFilter={onFilter}/> : null}

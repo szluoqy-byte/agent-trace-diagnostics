@@ -10,6 +10,13 @@ export interface ModelUsage {
   cache_scope?: 'engine_result'
   request_unit?: 'completion_calls'
 }
+export interface SynthesisDiagnosis {
+  symptom: string
+  root_cause?: string
+  issue_type?: string
+  module?: string
+  causal_chain?: {event:string; evidence:Evidence & {step:number}}[]
+}
 export type DiagnosisSynthesis = {
   duration_seconds?: number; requests?: number; prompt_tokens?: number; completion_tokens?: number
   critical_step?: number | null; preferred_engine?: EngineName | null; summary?: string; tie_break?: 'model' | 'primary' | 'earliest' | null
@@ -18,6 +25,7 @@ export type DiagnosisSynthesis = {
   | {status: 'running' | 'incomplete' | 'not_needed' | 'insufficient'}
   | {status: 'failed'; failure?: 'http' | 'connection' | 'format' | 'empty' | 'length' | 'filtered'; http_status?: number; model?: string}
   | {status: 'completed'; summary: string; preferred_engine: EngineName | null; critical_step: number | null;
+      diagnosis?: SynthesisDiagnosis;
       assessments?: Partial<Record<EngineName, {support: EvidenceSupport; reason: string}>>;
       evidence: (Evidence & {engine: EngineName | 'trajectory'})[]; model: string; calls: number}
 )

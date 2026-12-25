@@ -703,6 +703,7 @@ class TaskStore:
              json_extract(j.result,'$.comparison.primary') comparison_primary,
              json_extract(j.result,'$.comparison.engines') comparison_engines,
              json_extract(j.result,'$.synthesis.status') synthesis_status,
+             json_extract(j.result,'$.synthesis.critical_step') synthesis_step,
              json_extract(j.result,'$.synthesis.summary') synthesis_summary,
              json_extract(j.result,'$.synthesis.assessments') candidate_assessments,
              json_extract(j.result,'$.synthesis.model_recommendation') model_recommendation,
@@ -721,6 +722,7 @@ class TaskStore:
             primary = row.pop('comparison_primary')
             participants = row.pop('comparison_engines')
             synthesis_status = row.pop('synthesis_status')
+            synthesis_step = row.pop('synthesis_step')
             synthesis_summary = row.pop('synthesis_summary')
             assessments = row.pop('candidate_assessments')
             recommendation = row.pop('model_recommendation')
@@ -739,7 +741,7 @@ class TaskStore:
                 comparison = {'state': comparison_state, 'primary': primary, 'engines': json.loads(participants or 'null')}
                 sources = participating_attributions(comparison, row, json.loads(alternatives or '{}'))
                 synthesis = resolve_synthesis(comparison, sources, {
-                    'status': synthesis_status, 'summary': synthesis_summary,
+                    'status': synthesis_status, 'critical_step': synthesis_step, 'summary': synthesis_summary,
                     'assessments': json.loads(assessments or '{}'),
                     'model_recommendation': json.loads(recommendation or 'null'),
                 }, step_count=row['steps'])
