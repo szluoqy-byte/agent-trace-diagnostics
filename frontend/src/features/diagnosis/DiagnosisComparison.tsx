@@ -1,7 +1,6 @@
 import {ArrowUpRight, CircleCheck} from 'lucide-react'
 import {engineLabel,engines,uiText} from '../../branding'
 import type {EngineName, Evidence, EvidenceSupport, Report, ReviewData} from '../../types'
-import Citation from '../traces/Citation'
 import FailureSummary, {currentDiagnosis, legacyStepSummary} from './FailureSummary'
 
 const synthesisStatusLabels = {
@@ -24,37 +23,6 @@ export function modelCriticalStep(report?: Report | null) {
   if (report?.task_outcome === 'succeeded' || report?.comparison?.state === 'succeeded'
     || report?.synthesis?.status === 'not_needed') return null
   return report?.synthesis?.critical_step !== undefined ? report.synthesis.critical_step : report?.attribution?.critical_step ?? null
-}
-
-export function AgentDebugXDetails({report, jobId, onJump, section = 'all'}: {
-  report: Report; jobId?: string; onJump: (evidence: Evidence) => void;
-  section?: 'all' | 'evidence' | 'findings' | 'recovery'
-}) {
-  const findings = report.engine_detection?.findings ?? []
-  const suggestions = report.attribution?.fix_suggestions ?? []
-  return <div className="engine-evidence">
-    {report.root_cause_agent ? <p>根因 Agent：{report.root_cause_agent}</p> : null}
-    {section === 'all' || section === 'evidence' ? <>
-      <h3>原文证据</h3>
-      {report.evidence?.length ? report.evidence.map((evidence, index) =>
-        <Citation key={index} evidence={evidence} onJump={onJump}/>) : <p className="muted">暂无可展示的原文引用。</p>}
-      {report.warnings?.map(warning => <p className="diagnosis-note" key={warning}>{uiText(warning)}</p>)}
-    </> : null}
-    {section === 'all' || section === 'recovery' ? <>
-      <h3>恢复推演</h3>
-      {suggestions.length ? <ul>{suggestions.map((line, index) => <li key={index}>{line}</li>)}</ul>
-        : <p className="muted">本次诊断没有恢复建议。</p>}
-    </> : null}
-    {section === 'all' || section === 'findings' ? <>
-      <h3>检测发现</h3>
-      {findings.length ? <ul>{findings.map((item, index) => <li key={index}>
-        <strong>{item.failure_mode?.mode_id || '诊断线索'}</strong>
-        {item.step_index != null ? <button className="text-button" onClick={() => onJump({step:item.step_index, quote:''})}>步骤 #{item.step_index}</button> : null}
-        {item.evidence?.map((text, position) => <p key={position}>{text}</p>)}
-      </li>)}</ul> : <p className="muted">本次诊断没有检测发现。</p>}
-    </> : null}
-    {jobId ? <a className="text-button" href={`/api/jobs/${jobId}/artifacts/agentdebugx`} download>下载 {engineLabel('agentdebugx')} 原始报告</a> : null}
-  </div>
 }
 
 export default function DiagnosisComparison({report, onJump, onEngine, reviewWaived, outdated, review}: {

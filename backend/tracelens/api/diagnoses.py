@@ -183,18 +183,15 @@ def attach_diagnosis_routes(app, store, settings):
         job = require_job(store, job_id)
         result = job.get("result") or {}
         engines = result.get("engine_runs") or {}
-        if stage == 'agentdebugx':
-            report = result if result.get('algorithm') == 'AgentDebugX' else (engines.get('agentdebugx') or {}).get('report')
+        algorithms = {"trajdebug": "TrajDebug", "agentdebugx": "AgentDebugX", "chief": "CHIEF"}
+        if stage in algorithms:
+            report = result if result.get("algorithm") == algorithms[stage] else (engines.get(stage) or {}).get("report")
             if not report or not report.get('official_output'):
-                raise HTTPException(404, 'AgentDebugX 原始报告不存在')
-            return JSONResponse({"detection": report.get("engine_detection"), "diagnosis": report["official_output"]},
-                                headers={"Content-Disposition": f'attachment; filename="agentdebugx-{job_id}.json"'})
-        if stage == 'chief':
-            report = result if result.get('algorithm') == 'CHIEF' else (engines.get('chief') or {}).get('report')
-            if not report or not report.get('official_output'):
-                raise HTTPException(404, 'CHIEF 原始诊断报告不存在')
-            return JSONResponse(report["official_output"],
-                                headers={"Content-Disposition": f'attachment; filename="chief-{job_id}.json"'})
+                raise HTTPException(404, f"{algorithms[stage]} 原始报告不存在")
+            output = report["official_output"]
+            if stage == "agentdebugx":
+                output = {"detection": report.get("engine_detection"), "diagnosis": output}
+            return JSONResponse(output, headers={"Content-Disposition": f'attachment; filename="{stage}-{job_id}.json"'})
         run_id = (result.get("provenance", {}).get("run_id")
                   or (engines.get('trajdebug') or {}).get('provenance', {}).get('run_id', ''))
         names = {"stage_a": "input_stage_a.json", "stage_b": "input_stage_b.json", "phase1": "input_stage_c_phase1.json",

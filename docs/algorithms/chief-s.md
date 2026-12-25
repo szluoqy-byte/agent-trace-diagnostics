@@ -41,6 +41,7 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 
 
 ## 运行、结果与验证
 
+- **阶段 6 后的详情展示。** [CHIEF-S 详情](../../frontend/src/features/diagnosis/ChiefDetails.tsx)按投影后的关键步骤匹配候选，命中时置顶并列出数据来源、数据使用、可恢复性和受影响步骤。未确定步骤时沿用原顺序。因果回溯按步骤区间打开对应子任务，只展示报告中的依赖和数据流，不按排列顺序补边。可逐段查看 `stage_output` 原文，无额外模型调用。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对候选顺序、无效步骤、空边、长任务列表与原文预览。
 - 服务端异步运行六个阶段。英文使用适配后的上游提示，中文有六阶段独立模板。报告保存各阶段原始回复、因果图、候选和最终结论。 [中英文提示](../../backend/tracelens/diagnosis/engines/chief/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)
 - 详情页显示候选分数，高为大于等于 0.8，中为大于等于 0.5 且小于 0.8，余下数值为低。工作台综合候选的置信度来自独立的跨引擎分析。 [候选展示](../../frontend/src/features/diagnosis/ChiefDetails.tsx) · [跨引擎综合](../../backend/tracelens/diagnosis/synthesis.py)
 - 各阶段都带完整的 CHIEF 诊断历史。阶段 2、5、6 等还会带阶段中间产物，因此不同运行中后续报文可能大小不同。网关返回 HTTP 413 时该引擎结束，可从日志按 `job_id` 对比 `stage` 和 `request_bytes`。 [运行日志](../operational-logging.md)

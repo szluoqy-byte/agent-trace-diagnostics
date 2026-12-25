@@ -99,6 +99,8 @@ flowchart LR
 ## 4. 结果核验与报告投影
 
 - **共有步骤号与引用定位。** 三个失败引擎共用引文定位工具，以本次诊断输入核对文本和字符范围。有字段映射时，可进一步回查 GDEClaw 原始报文位置。各引擎根据自身产物追加证据判定，例如 TrajDebug-S 的压缩视图匹配或 CHIEF-S 的候选引文补定位。 [引文定位](../../backend/tracelens/diagnosis/evidence.py)
+- **报告详情，覆盖 TrajDebug-S、AgentDebugX-S、CHIEF-S。** 在结果保存后，[分析详情](../../frontend/src/features/diagnosis/Inspector.tsx)按当前引擎读取主报告或对应的 `engine_runs` 子报告。单路直接打开详情，多路先展示综合结论。各路以服务已校验的归因步骤为准。模型给出的步骤链接只定位消息，已匹配引文复用[引用组件](../../frontend/src/features/traces/Citation.tsx)核对来源。人工修改归因或驳回后，原判断及关联实例与复核结论分开展示。
+- **原始报告。** [预览](../../frontend/src/features/diagnosis/RawReport.tsx)与[下载](../../backend/tracelens/api/diagnoses.py)使用保存的 `official_output`。AgentDebugX-S 同时包含独立检测结果。预览可选择报告片段，下载始终返回完整引擎报告。TrajDebug-S 保留原阶段文件接口。三路均不重新请求模型，不改写报告和综合选步。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx) · [下载回归](../../backend/tests/test_trajdebug_api.py)
 - **TRACE-S 调用证据。** 过程评估通过证据 ID 核对工具调用和交付来源，返回原始调用 ID 及可用的步骤号。 [过程评估校验](../../backend/tracelens/diagnosis/engines/trace/runner.py)
 
 ## 5. 工作台综合与复核

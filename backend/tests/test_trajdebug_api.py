@@ -34,6 +34,29 @@ def test_import_requires_an_explicit_outcome_before_native_diagnosis(tmp_path, d
         assert client.get('/api/traces/'+response.json()['trace_ids'][0]).json()['data']['outcome'] == 'succeeded'
 
 
+def test_saved_engine_artifacts_do_not_require_a_stage_directory(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path))
+    store = app.state.store
+    trace = store.add_trace(demo_trace())
+    job = store.enqueue(trace['id'], 'demo')
+    trajdebug = demo_report()
+    agentdebugx = {"algorithm": "AgentDebugX", "official_output": {"summary": "primary"},
+                   "engine_detection": {"findings": []}}
+    result = {**agentdebugx, "engine_runs": {
+        "agentdebugx": {"status": "completed"},
+        "trajdebug": {"status": "completed", "report": trajdebug},
+        "chief": {"status": "failed"},
+    }}
+    store.update(job['id'], status='completed', progress=100, result=result)
+    base = f"/api/jobs/{job['id']}/artifacts/"
+    with TestClient(app) as client:
+        assert client.get(base + 'trajdebug').json() == trajdebug['official_output']
+        assert client.get(base + 'agentdebugx').json() == {
+            "detection": agentdebugx['engine_detection'], "diagnosis": agentdebugx['official_output']}
+        assert client.get(base + 'chief').status_code == 404
+        assert client.get(base + 'final').status_code == 404
+
+
 def test_review_and_native_artifact_exports_keep_original_output(tmp_path):
     app = create_app(Settings(data_dir=tmp_path))
     store = app.state.store
@@ -53,6 +76,11 @@ def test_review_and_native_artifact_exports_keep_original_output(tmp_path):
         assert after['result']['official_output'] == original['official_output']
         assert after['result']['attribution'] == original['attribution']
         assert client.get('/api/jobs/'+job['id']+'/artifacts/final').json() == original['official_output']
+        (directory/'input_final.json').unlink()
+        saved = client.get('/api/jobs/'+job['id']+'/artifacts/trajdebug')
+        assert saved.json() == original['official_output']
+        assert 'trajdebug-' in saved.headers['content-disposition']
+        assert client.get('/api/jobs/'+job['id']+'/artifacts/chief').status_code == 404
         assert client.get('/api/jobs/'+job['id']+'/artifacts/settings').status_code == 404
         md = client.get('/api/jobs/'+job['id']+'/export?format=md').text
         assert '人工修改结论' in md and '补充修复验证计划' in md

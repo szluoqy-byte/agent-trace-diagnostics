@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Download } from 'lucide-react'
 import {Dialog} from '../../components/Dialog'
+import {engineForAlgorithm, engineLabel, engines} from '../../branding'
 import { post } from '../../api'
 import type { Job, Message, ReviewData } from '../../types'
 import {modelCriticalStep} from './DiagnosisComparison'
@@ -75,6 +76,28 @@ export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; message
 }
 
 export function ExportDialog({job, onClose}: {job: Job; onClose:()=>void}) {
-  const quality = job.result?.analysis_kind === 'process_quality'
-  return <Dialog title={quality ? '导出评估报告' : '导出诊断报告'} onClose={onClose}><div className="modal-body"><p className="muted">选择导出格式。{quality ? '完整 JSON 包含轨迹与过程评估结果。' : '完整 JSON 包含轨迹内容和已有的诊断、建议及复核记录。'}</p><div className="export-options"><a className="secondary" href={`/api/jobs/${job.id}/export?format=md`} download><Download size={18}/>Markdown 报告</a><a className="secondary" href={`/api/jobs/${job.id}/export?format=json`} download><Download size={18}/>完整 JSON 记录</a>{job.result?.provenance?.run_id ? <a className="secondary" href={`/api/jobs/${job.id}/artifacts/final`} download><Download size={18}/>诊断原始结果</a> : null}{job.feedback?.status === 'completed' ? <a className="secondary" href={`/api/jobs/${job.id}/feedback/export`} download><Download size={18}/>历史改进建议 JSON</a> : null}</div></div></Dialog>
+  const result = job.result
+  const quality = result?.analysis_kind === 'process_quality'
+  const primary = engineForAlgorithm(result?.algorithm)
+  const base = '/api/jobs/' + job.id
+  return <Dialog title={quality ? '导出评估报告' : '导出诊断报告'} onClose={onClose}>
+    <div className="modal-body">
+      <p className="muted">选择导出格式。{quality ? '完整 JSON 包含轨迹与过程评估结果。'
+        : '完整 JSON 包含轨迹内容和已有的诊断、建议及复核记录。'}</p>
+      <div className="export-options">
+        <a className="secondary" href={base+'/export?format=md'} download><Download size={18}/>Markdown 报告</a>
+        <a className="secondary" href={base+'/export?format=json'} download><Download size={18}/>完整 JSON 记录</a>
+        {!quality && engines.map(engine=>{
+          const current = engine === primary ? result : result?.engine_runs?.[engine]?.report
+          const saved = current?.official_output && Object.keys(current.official_output).length
+          const stage = saved ? engine : engine==='trajdebug' && result?.provenance?.run_id ? 'final' : null
+          return stage && <a key={engine} className="secondary" href={base+'/artifacts/'+stage} download>
+            <Download size={18}/>{engineLabel(engine)} 原始报告
+          </a>
+        })}
+        {job.feedback?.status === 'completed' &&
+          <a className="secondary" href={base+'/feedback/export'} download><Download size={18}/>历史改进建议 JSON</a>}
+      </div>
+    </div>
+  </Dialog>
 }

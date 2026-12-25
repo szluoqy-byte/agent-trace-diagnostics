@@ -46,6 +46,7 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额�
 
 ## 运行、结果与验证
 
+- **Phase 3 后的详情展示。** [TrajDebug-S 详情](../../frontend/src/features/diagnosis/TrajDebugDetails.tsx)按归因结果的 `critical_instance_id` 关联错误实例，再按 `trigger_ids` 对照错误行为与约束，优先展示同一步的触发点。显示有效起点、修复、终局关联及状态证据。只有 `llm_pick` 步骤与投影结果一致时才补充原生失败模式和判断依据。未关联实例时保留未确定状态。中文类别保留原始分类码。此处只读已保存结果，无额外模型调用。[实例与引用回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx) · [复核与起点回归](../../frontend/src/features/diagnosis/Inspector.test.tsx)
 - 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。已保存的历史 TrajDebug 单路反馈可从原诊断报告查看及导出。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与缓存](shared.md#3-引擎运行) · [反馈流程](../feedback.md)
 - **改造 · 模型超时边界。** 工作台的 Phase 1–3 由 HTTP 客户端控制请求超时，公共层的并发排队和临时限流等候可以跨过原先的阶段计时器，随后继续同一次模型调用。 [阶段执行](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [跨引擎限流回归](../../backend/tests/test_model_rate_limit.py)
 - 无效关键步回指在 200 条 RSI 精简版记录中改善了训练集和开发集命中，留出集、跨域集命中持平。GDEClaw 输入压缩与去重有本地回归记录，尚无对应的真实模型准确率复测结果。离线试验和未采用项见维护日志。 [优化与回滚记录](../algorithm-optimization-log.md) · [RSI 评分口径](../rsi-evaluation.md) · [阶段回归](../../backend/tests/test_trajdebug.py) · [归档回归](../../backend/tests/test_gdeclaw_archive.py)

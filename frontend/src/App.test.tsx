@@ -229,6 +229,7 @@ it('opens the overview first and keeps the current trajectory in each detail vie
     expect(container.querySelectorAll('.trace-record-row')).toHaveLength(fixtures.data[id].data.messages.length)
     for(const other of ['first','second','third'].filter(t=>t!==id))expect(execution.queryByText(new RegExp(`${other} 的原始消息`))).toBeNull()
     fireEvent.click(screen.getByRole('tab',{name:'分析详情'}))
+    await within(screen.getByRole('tabpanel',{name:'分析详情'})).findByRole('heading',{name:'综合分析'})
     expect(container.querySelectorAll('.inspector')).toHaveLength(1)
   }
 })

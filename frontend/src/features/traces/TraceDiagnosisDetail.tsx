@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {lazy,Suspense,useEffect,useState} from 'react'
 import type {ReactNode} from 'react'
 import {ChevronDown,Download,Terminal} from 'lucide-react'
 import {post} from '../../api'
@@ -13,13 +13,14 @@ import DiagnosisUsage from '../diagnosis/DiagnosisUsage'
 import {ExportDialog,ReviewDialog} from '../diagnosis/Dialogs'
 import {traceSource} from './traceSource'
 import ExecutionTrace from './ExecutionTrace'
-import Inspector from '../diagnosis/Inspector'
 import ProcessQualityPanel from '../diagnosis/ProcessQualityPanel'
 import TraceAnalysisHistory from './TraceAnalysisHistory'
 import TraceDetailLayout, {type DetailView} from './TraceDetailLayout'
 import {TraceAcceptancePanel,TraceContextPanel} from './TraceInfoPanel'
 import TraceOverview from './TraceOverview'
 import type {CallFilter} from './TraceRecordCategories'
+
+const Inspector = lazy(()=>import('../diagnosis/Inspector'))
 
 export function TraceDiagnosisHeading({trace, status, context, actions}: {
   trace:Trace; status:string; context?:ReactNode; actions:ReactNode
@@ -143,9 +144,11 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     execution={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={callFilter ? null : selection} onReplaySpan={setReplaySpan}
       callFilter={callFilter} delivery={delivery}/>}
     analysis={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
-      onRegenerate={canRegenerate ? regenerate : undefined}/> : <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
-      onReview={openReview} busy={busy}
-      onRegenerate={canRegenerate ? regenerate : undefined}/>}/>
+      onRegenerate={canRegenerate ? regenerate : undefined}/> : <Suspense fallback={<p role="status">正在加载分析详情…</p>}>
+      <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
+        onReview={openReview} busy={busy} stepCount={trace.data.messages.length}
+        onRegenerate={canRegenerate ? regenerate : undefined}/>
+    </Suspense>}/>
   {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical && !outdated
     ? <ReviewDialog job={job} messages={trace.data.messages} onClose={close} onDone={() => {close();refresh();notify('复核已保存')}}/> : null}
   {dialog?.kind === 'export' && job?.id === dialog.jobId ? <ExportDialog job={job} onClose={close}/> : null}</>

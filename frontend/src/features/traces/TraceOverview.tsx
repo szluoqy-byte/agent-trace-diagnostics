@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import Brief from '../../components/Brief'
 import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
 import {uiText} from '../../branding'
@@ -35,24 +35,11 @@ function keyEvidence(report:Report,step:number|null,reviewed:boolean) {
   return steps.sort((a,b)=>a-b).map(number=>({number,item:byStep.get(number)!}))
 }
 
-function BriefText({text,limit=200}: {text:string; limit?:number}) {
-  const [expanded,setExpanded] = useState(false)
-  if (text.length<=limit) return <p>{text}</p>
-  const prefix = text.slice(0,limit)
-  const boundary = Math.max(prefix.lastIndexOf('。'),prefix.lastIndexOf('. '),prefix.lastIndexOf('\n'))
-  const preview = boundary>limit/3 ? prefix.slice(0,boundary+1) : prefix+'…'
-  return <p>{expanded ? text : preview}{' '}
-    <button type="button" className="text-button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-      {expanded ? '收起' : '展开全文'}
-    </button>
-  </p>
-}
-
 function FindingPreview({item,onJump}: {item?:QualityFinding; onJump:(e:Evidence)=>void}) {
   if (!item) return null
   const source = item.evidence[0]
   return <div className="trace-finding-preview">
-    <BriefText text={item.reason} limit={130}/>
+    <p><Brief text={item.reason} limit={130}/></p>
     {source ? <button type="button" className="text-button" onClick={()=>onJump({span_id:source.span_id,step:source.step,quote:''})}>
       调用 #{source.call_number} · {source.title} <ArrowRight size={15} aria-hidden="true"/>
     </button> : null}
@@ -138,7 +125,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </button> : null}
         {showExecution ? null : quality ? <QualityOverview quality={quality} onJump={onJump}/>
           : diagnosis ? <FailureSummary diagnosis={diagnosis} step={critical} onJump={onJump}/>
-          : summary ? <div className="trace-overview-verdict"><BriefText text={summary} limit={145}/></div>
+          : summary ? <div className="trace-overview-verdict"><p><Brief text={summary} limit={145}/></p></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>
             <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
@@ -185,7 +172,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         : showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
         ? '对照任务要求和执行输出，补充业务结果后即可分析。执行中的报错不一定代表任务失败。'
         : '已记录业务结果，可从轨迹库发起分析。'}</p></section> : null}
-      {acceptance?.trim() ? <section><h3>{analyzedAcceptance!=null ? '分析时的验收说明' : '业务验收说明'}</h3><BriefText text={acceptance}/></section> : null}
+      {acceptance?.trim() ? <section><h3>{analyzedAcceptance!=null ? '分析时的验收说明' : '业务验收说明'}</h3><p><Brief text={acceptance} limit={200}/></p></section> : null}
     </aside>
   </div>
 }

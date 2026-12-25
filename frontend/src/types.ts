@@ -41,7 +41,13 @@ export interface EngineComparison {
   primary: EngineName
   engines?: EngineName[]
 }
-interface EngineFinding { step_index?: number | null; failure_mode?: {mode_id?: string}; evidence?: string[] }
+export interface EngineFinding {
+  step_index?: number | null
+  agent_name?: string
+  failure_mode?: {mode_id?: string; name?: string; description?: string}
+  evidence?: string[]
+  suggestion?: string
+}
 export interface TrajectoryFormat { id:string; label:string; extensions:string[] }
 export interface Config { trajectory_formats?:TrajectoryFormat[]; ready: boolean; model: string; base_url: string; has_key: boolean; concurrency: number; max_retries: number; timeout: number; llm_concurrency: number; max_tokens: number; cluster_json_mode: boolean; engine: string; algorithm?: string; upstream_commit?: string; upstream_url?: string }
 export interface TraceSummary { id: string; title: string; created_at: string; dataset: string; task_id: string; outcome: string; kind: 'demo' | 'imported'; source: string; steps: number; input_format?: string }
@@ -59,7 +65,7 @@ export interface ViewMatch { step: number; tier: string; start: number; end: num
 export type CompressionViews = Record<string, Record<string, string>>
 export interface Evidence { span_id?: string; step?: number | null; source_id?: string | null; quote: string; start?: number; end?: number; field_path?:string; matched?: boolean; original_matched?: boolean; source_kind?: 'original' | 'compressed' | 'task' | 'runtime' | 'framework' | 'unlocated'; view_matches?: ViewMatch[]; view_scope?: string }
 export interface Trigger { id: string; step: number; category: string; taxonomy_tag: string; attribution: string; description: string; confidence: string; commitment: Evidence; reference: Evidence }
-export interface Instance { id: string; instance_id: number; trigger_ids: string[]; object: string; origin_step: number; qualified_origin_step?: number | null; last_trigger_step: number; origin_relocated?: boolean; fix_status?: string; terminal_connection?: string; error_state: string; terminal_relevant: boolean; explanation: string; lifecycle_evidence: Evidence[]; attribution?: string; parse_failed?: boolean }
+export interface Instance { id: string; instance_id: number; trigger_ids: string[]; object: string; error_content?:string; origin_step: number; qualified_origin_step?: number | null; last_trigger_step: number; origin_relocated?: boolean; fix_status?: string; terminal_connection?: string; error_state: string; terminal_relevant: boolean; explanation: string; lifecycle_evidence: Evidence[]; attribution?: string; parse_failed?: boolean }
 export interface Attribution { critical_instance_id: string | null; critical_step: number | null; category: string; summary: string; reasoning: string; fix_suggestions: string[]; confidence: string; source?: string }
 export interface StageMetric { id: string; name: string; seconds: number; requests: number; prompt_tokens: number; completion_tokens: number; cache_hits: number }
 export interface QualityEvidence {span_id:string; step:number|null; call_number:number; title:string}

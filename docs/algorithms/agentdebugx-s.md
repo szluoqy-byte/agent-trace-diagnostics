@@ -43,5 +43,6 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源�
 
 ## 运行、结果与验证
 
+- **恢复推演后的详情展示。** [AgentDebugX-S 详情](../../frontend/src/features/diagnosis/AgentDebugXDetails.tsx)读取 `audit` 的全局判断、结构排查和交叉裁决。仅当裁决明确为一致且两路步骤和最终定位相符时合并显示。诊断发现与 `engine_detection` 的规则线索分列。恢复建议展示目标、指令、潜在副作用与审批要求，无额外模型调用，不执行重试。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对分歧、一致、缺少裁决、步骤 0 与单项恢复建议。
 - 隔离进程校验源码与模板补丁。英语使用上游模板。模型输出预算同时受任务设置和上游阶段约束。报告保留原生检测、诊断报告及证据定位结果。 [源码加载](../../backend/tracelens/diagnosis/engines/agentdebugx/source.py) · [公共模型与缓存](shared.md#3-引擎运行)
 - 变更模板、IR 或上游版本时，核对阶段请求的语言、步骤映射、唯一引文及部分失败的结果。功能回归使用模型替身。 [引擎回归](../../backend/tests/test_diagnosis_engines.py) · [归档回归](../../backend/tests/test_gdeclaw_archive.py) · [依赖与接入参考](../agentdebugx.md)
