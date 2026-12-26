@@ -1,4 +1,5 @@
-import {ArrowLeft, Copy, Download} from 'lucide-react'
+import {useEffect, useRef, type ReactNode} from 'react'
+import {ArrowLeft, ChevronDown, Copy, Download} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
 
@@ -21,13 +22,43 @@ export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}
     href={base+'?source='+encodeURIComponent(id)}><Copy size={name?13:15}/>复制任务</a>
 }
 
-export function TaskActions({kind,id,name,blocked,exportUrl}:{kind:TaskKind;id:string;name:string;blocked?:string;exportUrl?:string}) {
+function MoreTaskActions({children}:{children:ReactNode}) {
+  const menu=useRef<HTMLDetailsElement>(null)
+  useEffect(()=>{
+    const element=menu.current!
+    function dismiss(event:Event) {
+      if(element.open&&!element.contains(event.target as Node))element.open=false
+    }
+    document.addEventListener('pointerdown',dismiss)
+    document.addEventListener('focusin',dismiss)
+    return ()=>{
+      document.removeEventListener('pointerdown',dismiss)
+      document.removeEventListener('focusin',dismiss)
+    }
+  },[])
+  return <details className="ws-task-more" ref={menu} onKeyDown={event=>{
+    if(event.key==='Escape'&&!(event.target as HTMLElement).closest('dialog')){
+      event.currentTarget.open=false
+      event.currentTarget.querySelector('summary')?.focus()
+    }
+  }}>
+    <summary className="secondary">更多<ChevronDown size={15} aria-hidden="true"/></summary>
+    <div>{children}</div>
+  </details>
+}
+
+export function TaskActions({kind,id,name,blocked,exportUrl,primary}:{
+  kind:TaskKind;id:string;name:string;blocked?:string;exportUrl?:string;primary?:ReactNode
+}) {
   const {go}=useWorkspace()
+  const copy=<CopyTask kind={kind} id={id}/>
+  const remove=<DeleteRecord id={id} name={name} kind={kind} blocked={blocked} onDeleted={()=>go('/tasks',true)}/>
   return <div className="ws-actions">
-    <CopyTask kind={kind} id={id}/>
+    {!primary&&copy}
     {exportUrl?<a className="secondary" href={exportUrl} download={kind==='improvement'?'improvement-'+id+'.json':true}>
       <Download size={15}/>导出当前分析</a>:null}
-    <DeleteRecord id={id} name={name} kind={kind} blocked={blocked} onDeleted={()=>go('/tasks',true)}/>
+    {primary?<MoreTaskActions>{copy}{remove}</MoreTaskActions>:remove}
+    {primary}
   </div>
 }
 

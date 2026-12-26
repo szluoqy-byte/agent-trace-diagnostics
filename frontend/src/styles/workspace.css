@@ -460,6 +460,19 @@
 .ws-segment-count{margin-left:7px;font-size:.94em;font-variant-numeric:tabular-nums}
 .task-next{display:flex;gap:3px 12px;flex-wrap:wrap}
 .task-next a{white-space:nowrap}
+.ws-task-more{position:relative}
+.ws-task-more>summary{cursor:pointer;list-style:none}
+.ws-task-more>summary::-webkit-details-marker{display:none}
+.ws-task-more[open]>summary svg{transform:rotate(180deg)}
+.ws-task-more>div{position:absolute;right:0;top:calc(100% + 6px);z-index:10;display:grid;min-width:135px;padding:5px;background:white;border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #1925461a}
+.ws-task-more>div>.secondary{border:0;justify-content:flex-start}
+.ws-trace-actions-column{width:1%}
+.ws-trace-actions{display:flex;align-items:center;gap:12px;white-space:nowrap}
+.ws-trace-actions .text-button{font-size:13px}
+.ws-trace-actions .text-button+.text-button{display:flex;align-items:center;gap:12px}
+.ws-trace-actions .text-button+.text-button::before{content:"";height:14px;border-left:1px solid #ced6e6}
+.trace-reanalysis .settings-list{grid-template-columns:72px minmax(0,1fr);font-size:14px;line-height:1.6;gap:12px;margin:0 0 14px;padding-bottom:16px}
+.trace-reanalysis .settings-list dt{color:#65738a}
 .ws-trace-table .ws-row-summary{width:26%;max-width:430px;color:#45516a}
 .ws-row-summary span,.ws-table-scroll .ws-trace-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .ws-preview-summary+.ws-table-scroll{max-height:36dvh;overscroll-behavior:contain;scrollbar-width:thin}
@@ -478,6 +491,7 @@
 .trace-meta :is(a,strong){max-width:36ch;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .trace-meta>*+*{padding-left:12px;border-left:1px solid #d6dce7}
 .ws-detail-heading>.ws-detail-nav{flex-shrink:0}
+.ws-detail-nav .trace-analysis-status{display:inline-flex;align-items:center;justify-content:center;min-width:134px;min-height:36px;border-radius:6px;background:#edf0fb;color:#3c50c8;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
 .trace-detail-tools{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px}
 .trace-detail-tools .ws-detail-status{flex-wrap:wrap;justify-content:flex-end;margin:0 0 0 auto;min-height:36px}
 .trace-detail-tools .ws-actions{justify-content:flex-end}

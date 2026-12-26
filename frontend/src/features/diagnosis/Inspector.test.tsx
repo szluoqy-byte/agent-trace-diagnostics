@@ -35,19 +35,14 @@ it('keeps legacy reports separate from current native diagnosis', () => {
   expect(screen.queryByRole('button',{name:'人工复核并记录验证计划'})).toBeNull()
 })
 
-it('regenerates diagnostics and omits the suggestion tab when there is no saved report', () => {
-  const regenerate = vi.fn(async () => {})
-  const props = {report,onJump:vi.fn(),onReview:vi.fn(),onRegenerate:regenerate}
-  const {rerender} = render(<Inspector job={job} {...props}/>)
+it('keeps engine tabs free of duplicate reanalysis actions and omits unsaved suggestions', () => {
+  render(<Inspector job={job} report={report} onJump={vi.fn()} onReview={vi.fn()}/>)
   expect(screen.queryByRole('tab',{name:'历史改进建议'})).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   for (const tab of [/诊断结论/, /错误实例/, /触发证据/]) {
     fireEvent.click(screen.getByRole('tab',{name:tab}))
-    fireEvent.click(screen.getByRole('button',{name:'重新生成本条轨迹诊断'}))
+    expect(screen.queryByRole('button',{name:/重新生成本条|重新分析本条/})).toBeNull()
   }
-  expect(regenerate).toHaveBeenCalledTimes(3)
-  rerender(<Inspector job={{...job,read_only:true}} {...props}/>)
-  expect(screen.queryByRole('button',{name:'重新生成本条轨迹诊断'})).toBeNull()
 })
 
 it('shows the three attribution fields on the conclusion and preserves unknown values', () => {

@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {CircleCheck, UserRoundCheck, ScanSearch, GitBranch, Flag, RotateCcw} from 'lucide-react'
+import {CircleCheck, UserRoundCheck, ScanSearch, GitBranch, Flag} from 'lucide-react'
 import {engineForAlgorithm,engineLabel,engines,uiText} from '../../branding'
 import Tabs from '../../components/Tabs'
 import type {EngineName, Evidence, Job, Report} from '../../types'
@@ -25,9 +25,9 @@ function showSection(id:string, select:(id:string)=>void) {
   document.getElementById('inspection-tab-' + id)?.focus()
 }
 
-export default function Inspector({job, report: combined, onJump, stepCount, onReview, onRegenerate, busy=false, draft=false}: {
+export default function Inspector({job, report: combined, onJump, stepCount, onReview, draft=false}: {
   job:Job | null; report:Report | null; stepCount?:number; onJump:(e:Evidence)=>void; onReview:()=>void;
-  onRegenerate?:()=>Promise<void>; busy?:boolean; draft?:boolean
+  draft?:boolean
 }) {
   const [view, setView] = useState('analysis')
   const [tab, setTab] = useState('conclusion')
@@ -79,15 +79,6 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
     : item.id === 'evidence' ? report?.triggers?.length : undefined}))
   const savedFeedback = job?.feedback?.result
   const activeView = view === 'feedback' && savedFeedback ? 'feedback' : 'analysis'
-  const showRegenerate = activeView === 'analysis' && !!onRegenerate && completed && !job?.read_only
-  const regenerateTips = activeEngines.length > 2 ? '重新运行本条轨迹的多路诊断与综合分析'
-    : dual ? '重新运行本条轨迹的两路诊断与综合分析'
-    : chief || agentDebugX ? `重新运行本条轨迹的 ${engineLabel(reportEngine)} 诊断`
-    : '重新分析本条轨迹并生成诊断结论、错误实例和触发证据'
-  const regenerateButton = showRegenerate ? <span className="inspector-regenerate" title={regenerateTips}>
-        <button type="button" className="secondary small" aria-label="重新生成本条轨迹诊断"
-          disabled={busy} onClick={() => void onRegenerate?.()}><RotateCcw size={15} aria-hidden="true"/></button>
-      </span> : null
   const detailsTabs = <Tabs id="inspection" label="引擎诊断内容" className="inspector-tabs"
     items={items} active={activeTab} onChange={setTab}/>
   const reviewButton = completed && !job?.read_only && (overview ? combined?.attribution : ai && !legacy && (!dual || engine === primary && !hasSynthesis))
@@ -161,7 +152,6 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
       {savedFeedback ? <Tabs id="inspection-view" label="轨迹分析视图" className="inspector-tabs"
         items={[{id:'analysis',label:'综合分析'}, {id:'feedback',label:'历史改进建议'}]} active={activeView} onChange={setView}/>
         : <><h2 className="inspector-heading">综合分析</h2>{engineTabs}</>}
-      {regenerateButton}
       {activeView === 'analysis' && reviewButton}
     </div>
     <div className="inspector-view-panel" role={savedFeedback ? 'tabpanel' : undefined}

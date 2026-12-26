@@ -28,7 +28,7 @@ it('explains zero efficiency coverage and shows other recovery judgments separat
       recoveryItem(5,'needs_improvement','参数未修正'),
       recoveryItem(6,'insufficient','没有可关联的后续动作'),
     ])}}
-  render(<ProcessQualityPanel job={job(quality)} onJump={onJump} busy={false}/>)
+  render(<ProcessQualityPanel job={job(quality)} onJump={onJump}/>)
   const efficiencyRegion = screen.getByRole('region',{name:'执行效率'})
   expect(within(efficiencyRegion).getByText('全轨迹覆盖 0 / 52 次调用')).toBeTruthy()
   expect(within(efficiencyRegion).getByText(/未识别到可核对的最终交付/)).toBeTruthy()
@@ -47,7 +47,7 @@ it('identifies missing assessments in an older result', () => {
   const quality:ProcessQuality = {efficiency:{...efficiency, coverage:undefined},
     recovery:{status:'partial', error_calls:6, assessed_errors:4, score:null,
       assessments:[1,2,3,4].map(n=>recoveryItem(n,'appropriate','可核对的重试'))}}
-  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()}/>)
   expect(screen.getByText('2 次异常的明细未保存在历史报告中。重新评估后可查看原因。')).toBeTruthy()
   expect(screen.getByText('历史报告未保存证据缺口明细。重新评估后可查看缺失项目。')).toBeTruthy()
 })
@@ -57,7 +57,7 @@ it('distinguishes a model assessment gap from missing trace evidence', () => {
     recovery:{status:'partial', error_calls:2, assessed_errors:1, score:null, model_unassessed:1,
       assessments:[recoveryItem(1,'appropriate','可核对的重试'),
         recoveryItem(2,'not_assessed','模型未返回可核验的评估结论。')]}}
-  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()}/>)
   const efficiencyRegion = within(screen.getByRole('region',{name:'执行效率'}))
   expect(efficiencyRegion.getByText('模型评估未完成')).toBeTruthy()
   expect(efficiencyRegion.getByText('5 次调用未获得可核验的模型评估。')).toBeTruthy()
@@ -72,7 +72,7 @@ it('shows candidate completion and archive coverage as separate counts', () => {
     coverage:{delivery:'available', complete_calls:18, missing_arguments:0, missing_result:0, partial_payload:14,
       outside_budget:0, inspected_calls:32, unexpanded_payload:82, truncated_payload:8, unavailable_payload:6}},
     recovery:{status:'not_applicable', error_calls:0, assessed_errors:0, score:null, assessments:[]}}
-  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()} busy={false}/>)
+  render(<ProcessQualityPanel job={job(quality)} onJump={vi.fn()}/>)
   const region = within(screen.getByRole('region',{name:'执行效率'}))
   const coverage = region.getByText('全轨迹覆盖 12 / 114 次调用')
   const candidates = region.getByText('本轮候选完成 12 / 18 次')
@@ -92,7 +92,7 @@ it.each([
   const quality:ProcessQuality = {efficiency:{...efficiency, coverage:{...efficiency.coverage!,delivery},
     delivery:{reason,evidence:{span_id:'answer',step:17,call_number:12,title:'可核对的消息'}}},
     recovery:{status:'not_applicable', error_calls:0, assessed_errors:0, score:null, assessments:[]}}
-  render(<ProcessQualityPanel job={job(quality)} onJump={onJump} busy={false}/>)
+  render(<ProcessQualityPanel job={job(quality)} onJump={onJump}/>)
   expect(screen.getByText('最终交付 · '+label)).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:`${button} #12 可核对的消息`}))
   expect(onJump).toHaveBeenCalledWith({span_id:'answer',step:17,quote:''})

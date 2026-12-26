@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useState} from 'react'
 import type {ReactNode} from 'react'
 import {ChevronDown,Download,Terminal} from 'lucide-react'
-import {post} from '../../api'
+import TraceReanalysis, {type AnalysisSource} from './TraceReanalysis'
 import {uiText} from '../../branding'
 import {playgroundLink} from '../playground/replayRequest'
 import {businessOutcomes,isAnalyzing,libraryDiagnosis} from './libraryState'
@@ -47,12 +47,13 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
   </div>
 }
 
-export default function TraceDiagnosisDetail({trace,job,header,actions,disclosures,activity,initialSelection,historyParams,readOnly=false,draft=false,evidenceOnly=false}: {
-  trace:Trace; job:Job|null; header:(jump:(evidence:Evidence)=>void)=>ReactNode
+export default function TraceDiagnosisDetail({trace,job,header,actions,disclosures,activity,source,onReanalyzed,initialSelection,historyParams,readOnly=false,draft=false,evidenceOnly=false}: {
+  trace:Trace; job:Job|null; header:(reportActions:ReactNode,jump:(evidence:Evidence)=>void)=>ReactNode
+  source?:AnalysisSource; onReanalyzed?:()=>void
   actions?:ReactNode; disclosures?:ReactNode; activity?:LibraryDiagnosis|null; initialSelection?:Evidence|null
   historyParams?:URLSearchParams; readOnly?:boolean; draft?:boolean; evidenceOnly?:boolean
 }) {
-  const {busy,action,refresh,notify} = useWorkspace()
+  const {refresh,notify} = useWorkspace()
   const [view,setView] = useState<DetailView>(initialSelection ? 'execution' : 'overview')
   const [replaySpan,setReplaySpan] = useState<string>()
   const [selected,setSelected] = useState<Evidence|null>(null)
@@ -95,13 +96,21 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
   const canReview = !!job?.result?.attribution && job.status==='completed' && !historical && !outdated
   const openReview = () => {if (job && canReview) setDialog({kind:'review', jobId:job.id})}
 
-  async function regenerate() {
-    if (job) await action(() => post('/jobs/' + job.id + '/regenerate'), qualityJob ? '已提交重新评估' : '本条轨迹已加入重新诊断队列')
-  }
-  const canRegenerate = !historical && !outdated && !draft && !blocked && !running && job?.mode === 'live' && job.status === 'completed'
+  const canReanalyze = !historical && !outdated && !draft && !evidenceOnly && !blocked &&
+    !(trace.data.outcome === 'failed' && trace.data.linear_error) && job?.mode === 'live' && job.status === 'completed'
+  const reportActions = !evidenceOnly && <>
+    <button className="secondary" disabled={job?.status !== 'completed'}
+      onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
+      <Download size={15} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
+    </button>
+    {running ? <span className="trace-analysis-status" role="status">
+      {state?.status === 'queued' ? '已排队' : `分析中 · ${state?.progress ?? 0}%`}
+    </span> : canReanalyze && source ? <TraceReanalysis key={job.id} jobId={job.id} title={trace.data.title}
+      source={source} quality={!!qualityJob} onSubmitted={onReanalyzed}/> : null}
+  </>
 
   return <><TraceDetailLayout active={view} onChange={setView} header={<>
-    {header(jump)}
+    {header(reportActions,jump)}
     {historical && !draft && !activity && !evidenceOnly ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
     {outdated ? <div className="ws-warning">
       {analyzedOutcome && analyzedOutcome !== trace.data.outcome
@@ -125,8 +134,8 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
         </div>
       </details>
       <div className="ws-detail-status">
-        {state && state.status !== 'completed' ? <span>{uiText(state.stage) || libraryDiagnosis[state.status]}
-          {state.status === 'running' ? ' · ' + state.progress + '%' : ''}</span> : null}
+        {state && state.status !== 'completed' && state.status !== 'queued'
+          ? <span>{uiText(state.stage) || libraryDiagnosis[state.status]}</span> : null}
         <div className="ws-actions">
           {actions}
           {trace.data.linear_error && (view!=='execution' || !replaySpan)
@@ -134,10 +143,6 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
                 title="从执行记录中选择已采集请求的模型调用"><Terminal size={14} aria-hidden="true"/>选择调用调试</button>
             : <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
                 title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>}
-          {!evidenceOnly && <button className="secondary small" disabled={job?.status !== 'completed'}
-            onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
-            <Download size={14} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
-          </button>}
         </div>
       </div>
     </div>
@@ -145,11 +150,9 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
     onReview={canReview ? openReview : undefined} onAnalysis={()=>setView('analysis')}/>}
     execution={<ExecutionTrace key={trace.id} trace={trace} criticalStep={critical} selection={callFilter ? null : selection} onReplaySpan={setReplaySpan}
       callFilter={callFilter} delivery={delivery}/>}
-    analysis={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump} busy={busy}
-      onRegenerate={canRegenerate ? regenerate : undefined}/> : <Suspense fallback={<p role="status">正在加载分析详情…</p>}>
+    analysis={qualityJob ? <ProcessQualityPanel job={qualityJob} onJump={jump}/> : <Suspense fallback={<p role="status">正在加载分析详情…</p>}>
       <Inspector key={job?.id ?? 'pending'} draft={draft} job={inspectorJob} report={report} onJump={jump}
-        onReview={openReview} busy={busy} stepCount={trace.data.messages.length}
-        onRegenerate={canRegenerate ? regenerate : undefined}/>
+        onReview={openReview} stepCount={trace.data.messages.length}/>
     </Suspense>}/>
   {dialog?.kind === 'review' && job?.id === dialog.jobId && job.result?.attribution && !historical && !outdated
     ? <ReviewDialog job={job} messages={trace.data.messages} onClose={close} onDone={() => {close();refresh();notify('复核已保存')}}/> : null}

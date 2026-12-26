@@ -1,4 +1,4 @@
-import {ArrowUpRight,RotateCcw} from 'lucide-react'
+import {ArrowUpRight} from 'lucide-react'
 import {useState} from 'react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,RecoveryVerdict} from '../../types'
 
@@ -111,8 +111,8 @@ function RecoveryResults({recovery,onJump}: {recovery:ProcessQuality['recovery']
   </>
 }
 
-export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
-  job:Job; onJump:(e:Evidence)=>void; onRegenerate?:()=>Promise<void>; busy:boolean
+export default function ProcessQualityPanel({job,onJump}: {
+  job:Job; onJump:(e:Evidence)=>void
 }) {
   const quality = job.result?.process_quality
   const efficiency = quality?.efficiency
@@ -122,10 +122,6 @@ export default function ProcessQualityPanel({job,onJump,onRegenerate,busy}: {
   return <section className="panel inspector process-quality-panel" aria-label="过程质量评估">
     <div className="panel-heading">
       <h2>过程质量评估 <span className="engine-badge">TRACE-S</span></h2>
-      {onRegenerate ? <button type="button" className="secondary small" disabled={busy}
-        aria-label="重新运行过程评估" title="重新运行 TRACE-S 过程评估" onClick={() => void onRegenerate()}>
-        <RotateCcw size={15} aria-hidden="true"/>
-      </button> : null}
     </div>
     <div className="inspector-scroll process-quality">
       {efficiency && recovery ? <>

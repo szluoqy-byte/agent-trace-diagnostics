@@ -8,6 +8,7 @@ import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
 import {displayTaskName} from './taskNames'
 import {TaskActions} from './TaskControls'
+import TraceReanalysis, {taskAnalysisSource} from '../traces/TraceReanalysis'
 import {Dialog} from '../../components/Dialog'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
@@ -77,22 +78,32 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     const result=await action(()=>post<{run_id:string}>(`/tasks/${id}/runs`,{
       diagnosis_mode:diagnosisMode,model_connection_id:models.selected?.id,
     }),run?'轨迹已加入重新分析队列':'轨迹已加入分析队列',setStartError)
-    if(result){close();go(taskPath(id,new URLSearchParams()),true)}
+    if(result){
+      close()
+      query.delete('tab')
+      go(taskPath(id,query),true)
+    }
   }
   if(error&&!task)return <div className="empty"><h1>无法读取任务</h1><p role="alert">{error}</p><a href="#/tasks">返回任务列表</a></div>
   if(!task)return <div className="empty">正在读取任务…</div>
   const active=task.counts.running>0||task.counts.queued>0||!!run?.improvement_active
+  const single=task.input_count===1
+  const rerunLabel=single?'重新分析任务（1 条）':`重新分析全部（${task.input_count} 条）`
   const successOnly=task.input_count>0&&task.counts.business_succeeded===task.input_count
   const mode=(run?.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug'
   return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>轨迹诊断</span></div>
     <div className="ws-heading">
       <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{displayTaskName(task.name)}</h1><Badge value={run?.status??task.status}/></div>
       <TaskActions kind="diagnosis" id={id} name={task.name}
-    exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
-    blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}/></div>
+        exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
+        blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}
+        primary={run&&!run.read_only?<button type="button" className="primary" disabled={busy||active} onClick={openStart}
+          title={active?'请等待当前分析和建议生成结束':undefined}>
+          <RotateCcw size={16} aria-hidden="true"/>{rerunLabel}
+        </button>:null}/>
+    </div>
   {run?<div className="ws-run-row">
     <span className="muted">{successOnly?'过程质量评估':diagnosisDepthLabel(mode,true)} · {String(run.config.model||'历史配置')} · {dateLabel(run.created_at)}</span>
-    <button className="secondary" disabled={busy||active} onClick={openStart} title={active?'请等待当前分析和建议生成结束':undefined}><RotateCcw size={14}/>重新分析</button>
   </div>:null}
   {run?<div className="ws-task-overview" data-expanded={showStats} onKeyDown={event=>{if(event.key==='Escape')setShowStats(false)}}>
     <button type="button" className="text-button" aria-controls="task-stats" aria-expanded={showStats}
@@ -108,9 +119,12 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     </div>:null}
     <TraceTable key={`${id}/${run?.id??'draft'}`} task={task} run={run} successOnly={successOnly} params={query}/>
   </>:<TaskConfig task={task} run={run} successOnly={successOnly}/>}</div>
-  {modal?<Dialog title={run?'重新分析':'启动首次分析'} onClose={close} busy={busy}>
+  {modal?<Dialog title={run?(single?'重新分析任务中的 1 条轨迹？':`重新分析全部 ${task.input_count} 条轨迹？`):'启动首次分析'} onClose={close} busy={busy}>
     <div className="modal-body">
-      <p>使用当前任务的 {task.input_count} 条轨迹。{run?'本次沿用任务的业务结果和偏差说明，并更新当前任务的分析结果。':''}</p>
+      {run?<>
+        {filterQuery(query)?<p className="ws-warning">包含筛选范围外的轨迹，勾选不会改变分析范围。</p>:null}
+        <p>沿用任务的业务结果和偏差说明，更新当前任务的分析结果。如需单独保留结果，可复制任务。</p>
+      </>:<p>使用当前任务的 {task.input_count} 条轨迹。</p>}
       <DiagnosisModelField options={models} onChange={setModelId} disabled={busy}/>
       <details className="model-runtime-summary"><summary>运行参数</summary>
       <dl className="settings-list">
@@ -127,7 +141,7 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
       {startError?<p role="alert" className="error-inline">{startError}</p>:null}
     </div>
     <footer><button className="secondary" disabled={busy} onClick={close}>取消</button>
-      <button className="primary" disabled={busy||!models.selected||!!models.error||active} onClick={()=>void start()}>{busy?'正在提交…':'开始分析'}</button>
+      <button className="primary" disabled={busy||!models.selected||!!models.error||active} onClick={()=>void start()}>{busy?'正在提交…':run?`确认重新分析（${task.input_count} 条）`:'开始分析'}</button>
     </footer>
   </Dialog>:null}</>
 }
@@ -145,6 +159,7 @@ function DiagnosisCells({row}:{row:TaskRow}) {
 
 function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchParams}) {
   const showDiagnosis=!!run&&!successOnly
+  const source=taskAnalysisSource(task)
   const {formatLabel} = useTrajectoryFormats()
   const {version,busy,action,go,notify,openSettings,config,refresh}=useWorkspace()
   const runId=run?.id??'draft',scope=`${task.id}/${runId}`,filters=filterQuery(params)
@@ -248,7 +263,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
         <thead><tr>
           <th aria-label="选择"/><th>轨迹 / 来源</th><th>Agent</th><th>业务结果</th><th>诊断状态</th>
           {showDiagnosis?<><th>关键步骤</th><th>诊断结论</th><th>人工复核</th></>:null}
-          <th>操作</th>
+          <th className="ws-trace-actions-column">操作</th>
         </tr></thead>
         <tbody>{data?.items.map(r=><tr key={r.id} id={`row-${r.id}`} className={params.get('focus')===r.id?'ws-focused-row':''}>
           <td>{run?<input type="checkbox" aria-label={`选择轨迹 ${r.id}`} checked={selectedIds.has(r.id)} disabled={selectionBusy}
@@ -269,7 +284,13 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
               r.error?<small className="ws-error" title={uiText(r.error)}>请求失败 · {r.attempts} 次尝试</small>:null}
           </td>
           {showDiagnosis?<DiagnosisCells row={r}/>:null}
-          <td><button className="text-button" onClick={()=>open(r)}>查看详情</button></td>
+          <td><div className="ws-trace-actions">
+            <button className="text-button" onClick={()=>open(r)}>查看详情</button>
+            {!readonly&&task.input_count>1&&r.job_id&&r.mode==='live'&&r.diagnosis==='completed'&&r.outcome!=='unknown'
+              ? <TraceReanalysis key={r.job_id} inline jobId={r.job_id} title={r.title} source={source}
+                  quality={r.analysis_kind==='process_quality'}/>
+              : null}
+          </div></td>
         </tr>)}</tbody>
       </table>
     </div>

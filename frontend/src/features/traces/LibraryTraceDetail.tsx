@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useState,type ReactNode} from 'react'
 import {ArrowLeft,Play,SquarePen} from 'lucide-react'
 import {displayTaskName} from '../tasks/taskNames'
 import {dateLabel} from '../../api'
@@ -42,7 +42,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     </a> : '独立分析'}
     <time dateTime={selected.created_at}>{dateLabel(selected.created_at)}</time>
   </> : undefined
-  const header = () => <>
+  const header = (reportActions:ReactNode) => <>
     <div className="ws-breadcrumb"><a href={back}>轨迹库</a><span>/</span><span>轨迹详情</span>
       {jobId ? <a href={current}>查看当前分析</a> : null}
     </div>
@@ -52,6 +52,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
         <a className="secondary" href={back}><ArrowLeft size={15}/>返回轨迹库</a>
         <DeleteRecord id={id} name={trace.data.title} kind="trace" blocked={traceDeletionBlock(task_count, running)}
           onDeleted={() => {onDeleted(id); go(libraryPath(listParams), true)}}/>
+        {reportActions}
       </div>}/>
     {showingPrevious ? <div className="ws-warning trace-result-source">
       <span>{running ? '新分析正在处理，当前显示上次完成的结果。' : '最近一次分析未产出结果，当前显示上次完成的结果。'}</span>
@@ -61,6 +62,9 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
 
   return <><TraceDiagnosisDetail key={id + ':' + (jobId ?? 'current')} trace={trace} job={job} header={header} historyParams={listParams}
     activity={jobId ? null : latest} readOnly={pinned || showingPrevious && running}
+    source={selected?.run_id && selected.task_id && !running && !showingPrevious
+      ? {taskName:selected.task_name ?? selected.task_id,model:selected.model,mode:selected.diagnosis_mode} : undefined}
+    onReanalyzed={jobId ? () => go(libraryResultPath(id,listParams),true) : undefined}
     actions={jobId ? null : needsOutcome ? <button type="button" className="primary small" disabled={busy || running}
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>补充业务结果
@@ -73,7 +77,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     <button type="button" className={job?.status==='completed' ? 'secondary small' : 'primary small'} disabled={busy || running || !!failureBlock} title={failureBlock}
       onClick={() => openLibraryTask(listParams, [{id, title:trace.data.title, outcome:trace.data.outcome,
         input_format:traceSource(trace).format, diagnosis:latest?.status}])}>
-      <Play size={14} aria-hidden="true"/>{job?.status === 'completed' ? '新建分析任务' : '启动分析'}
+      <Play size={14} aria-hidden="true"/>{job?.business_outdated ? '按最新结果新建任务' : job?.status === 'completed' ? '新建分析任务' : '启动分析'}
     </button></>}/>
     {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,
       outcome_deviation:trace.data.outcome_deviation,business_revision:trace.data.business_revision ?? 0,

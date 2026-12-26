@@ -1,3 +1,5 @@
+import type {ReactNode} from 'react'
+import {taskAnalysisSource} from './TraceReanalysis'
 import {ArrowLeft,ChevronLeft,ChevronRight,Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
@@ -60,7 +62,7 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
   }
 
   const canRun = !readOnly && trace.data.outcome !== 'unknown' && (!job || job.status === 'failed')
-  const header = (jump:(evidence:Evidence)=>void) => <>
+  const header = (reportActions:ReactNode,jump:(evidence:Evidence)=>void) => <>
     <div className="ws-breadcrumb">
       <a href="#/tasks">分析任务</a><span>/</span>
       <a title={task.name} href={'#' + taskPath(id,query)} onClick={event => {event.preventDefault();back()}}>{task.name===trace.data.title?'来源任务':displayTaskName(task.name)}</a>
@@ -72,6 +74,7 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
         <span>{navigation.index >= 0 ? `筛选结果 ${navigation.index + 1} / ${navigation.total}` : '该轨迹不符合当前筛选条件'}</span>
         <button className="secondary" disabled={!navigation.previous_id} onClick={() => next(navigation.previous_id,-1)}><ChevronLeft size={15}/>上一条</button>
         <button className="secondary" disabled={!navigation.next_id} onClick={() => next(navigation.next_id,1)}>下一条<ChevronRight size={15}/></button>
+        {reportActions}
       </div>}/>
     {patternTask && patternRun ? <div className="ws-warning pattern-source-banner">
       <a href={patternTaskPath(patternTask,patternRun)+(params.get('pattern_id')?'&'+new URLSearchParams({pattern_id:params.get('pattern_id')!}):'')}>返回失败模式分析</a>
@@ -84,8 +87,8 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
     </div> : null}
   </>
 
-  return <TraceDiagnosisDetail key={JSON.stringify([runId,traceId,job?.id,evidenceStep,patternTask,patternRun,params.get('pattern_id')])} trace={trace} job={job}
-    header={header} readOnly={readOnly} draft={draft} initialSelection={initialSelection}
+  return <TraceDiagnosisDetail key={JSON.stringify([runId,traceId,evidenceStep,patternTask,patternRun,params.get('pattern_id')])} trace={trace} job={job}
+    header={header} source={taskAnalysisSource(task)} readOnly={readOnly} draft={draft} initialSelection={initialSelection}
     actions={canRun ? <button type="button" className="primary small" disabled={busy} onClick={() => void diagnose()}>
       {job ? <RotateCcw size={14}/> : <Play size={14}/>} {job ? '重试诊断' : '诊断轨迹'}
     </button> : null}
