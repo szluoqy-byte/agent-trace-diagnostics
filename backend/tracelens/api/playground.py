@@ -12,6 +12,7 @@ from tracelens.contracts import Contract
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS
 from tracelens.model_runtime.headers import merge_headers
+from tracelens.model_runtime.http import async_model_http_client
 from tracelens.model_runtime.request_parameters import chat_parameters
 from tracelens.model_runtime.streaming import StreamError, attach_async_streaming
 from tracelens.observability import log_event, log_scope
@@ -162,7 +163,7 @@ async def run_model(connection, effective, settings):
     url = connection["base_url"].rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
     started = monotonic()
     try:
-        async with httpx.AsyncClient(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
+        async with async_model_http_client(timeout=settings.timeout, trust_env=False, follow_redirects=False) as client:
             if effective["stream"]:
                 attach_async_streaming(client, keep_raw=True)
             ModelSlots.for_settings(settings).attach_async(client, operation="playground", model=connection["model"],

@@ -132,6 +132,10 @@ def test_invalid_critical_step_projects_previous_diagnostic_message():
 
 @pytest.fixture
 def provider():
+    yield from serve_model()
+
+
+def serve_model(ssl_context=None):
     calls = []
     state = {"fail": False, "slow": False}
     class Handler(BaseHTTPRequestHandler):
@@ -229,9 +233,12 @@ def provider():
             self.end_headers()
             self.wfile.write(body)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if ssl_context:
+        server.socket = ssl_context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    yield "http://127.0.0.1:" + str(server.server_port) + "/v1", calls, state
+    scheme = "https" if ssl_context else "http"
+    yield f"{scheme}://127.0.0.1:{server.server_port}/v1", calls, state
     server.shutdown(); server.server_close(); thread.join()
 
 

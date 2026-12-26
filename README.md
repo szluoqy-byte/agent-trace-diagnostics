@@ -23,6 +23,8 @@ bash scripts/start.sh
 
 诊断模型和 Playground 模型可分别选择「非流式」（默认）或「流式」。流式连接使用 Chat Completions 的 SSE 接口，工作台收齐分片后展示结果。详见[系统设置](docs/user-journey.md#系统设置)。
 
+为兼容自签名证书和私有 CA，模型 HTTPS 请求默认跳过服务器证书和主机名校验。请仅在可信网络中使用此默认值。需要验证服务端身份时，在 `.env` 中设置 `TRACELENS_MODEL_VERIFY_SSL=true` 并重启服务。
+
 开发模式使用 `bash scripts/dev.sh`，Vite 地址为 http://127.0.0.1:5173 。
 
 从其他设备访问时，使用以下命令监听所有网卡，再通过服务器的实际 IP 或域名打开工作台。
@@ -122,6 +124,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 | OPENAI_API_KEY | 云端密钥；无鉴权本地服务可留空 | 空 |
 | DIAG_MODEL | 环境配置的模型标识 | 空，可在系统设置添加模型 |
 | DIAG_STREAM | 环境配置是否使用流式响应，工作台保存的环境设置优先 | false |
+| TRACELENS_MODEL_VERIFY_SSL | 是否对所有模型 HTTPS 连接校验服务器证书和主机名 | false |
 | DIAG_CONCURRENCY | 同时诊断的轨迹数 | 2 |
 | DIAG_LLM_CONCURRENCY | 工作台共享的模型请求并发 | 8 |
 | DIAG_MAX_TOKENS | 模型输出上限 | 32768 |

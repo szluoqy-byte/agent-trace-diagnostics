@@ -10,6 +10,7 @@ import httpx
 
 from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.model_runtime.headers import merge_headers, parse_headers
+from tracelens.model_runtime.http import model_http_client
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.request_log import model_attempt, model_call
 from tracelens.model_runtime.request_parameters import chat_parameters
@@ -39,7 +40,7 @@ class InstrumentedHTTPX:
         return getattr(httpx, name)
 
     def post(self, url, *, headers, json, timeout):
-        with httpx.Client(timeout=timeout) as client:
+        with model_http_client(timeout=timeout) as client:
             if json.get("stream"):
                 attach_streaming(client)
             if self.slots:

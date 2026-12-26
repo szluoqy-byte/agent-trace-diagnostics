@@ -6,13 +6,14 @@ from typing import Never
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from tracelens.observability import log_event, log_scope
 from pydantic import Field, JsonValue, SecretStr, field_validator
 
 from tracelens.model_runtime.execution import runtime_snapshot
 from tracelens.model_runtime.connections import ENVIRONMENT_ID, ModelPurpose
-from tracelens.model_runtime.headers import merge_headers
+from tracelens.model_runtime.headers import MissingSavedHeader, editable_headers, merge_headers
+from tracelens.model_runtime.http import async_model_http_client
 from tracelens.model_runtime.request_parameters import chat_parameters, validate_request_parameters
 from tracelens.model_runtime.streaming import StreamError, attach_async_streaming
 from tracelens.model_runtime.concurrency import ModelSlots
@@ -59,23 +60,22 @@ class ModelConnectionInput(Contract):
             raise HTTPException(422, 'API 密钥不能包含空格或控制字符')
         return SecretStr(key)
 
-    @field_validator('headers', mode='before')
+    @field_validator('headers')
     @classmethod
     def validate_headers(cls, value):
         if value is None:
             return None
-        if not isinstance(value, dict):
-            raise ValueError('自定义 Header 必须是 JSON 对象')
         normalized = {}
         names = set()
         name_pattern = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
         for raw_name, raw_value in value.items():
-            name = raw_name.strip() if isinstance(raw_name, str) else ''
-            header_value = raw_value.strip() if isinstance(raw_value, str) else None
+            name = raw_name.strip()
+            header_value = raw_value.strip() if raw_value is not None else None
             if not name or not name_pattern.fullmatch(name) or len(name) > 200 or name.lower() in names:
                 raise ValueError('自定义 Header 名称无效或重复')
-            if header_value is None or len(header_value) > 4096 or any(ord(char) < 32 or ord(char) == 127 for char in header_value):
-                raise ValueError('自定义 Header 值必须是字符串，且不能包含控制字符')
+            if header_value is not None and (len(header_value) > 4096 or
+                                             any(ord(char) < 32 or ord(char) == 127 for char in header_value)):
+                raise ValueError('自定义 Header 值不能包含控制字符或超过 4096 个字符')
             names.add(name.lower())
             normalized[name] = header_value
         return normalized
@@ -92,6 +92,11 @@ class ModelConnectionInput(Contract):
 class ModelConnectionWrite(ModelConnectionInput):
     make_default: bool = False
     runtime: RuntimeSettingsInput | None = None
+
+
+class ModelConnectionUpdate(ModelConnectionWrite):
+    # Only an update can refer to the current value of an existing header.
+    headers: dict[str, str | None] | None = Field(default=None, max_length=40)
 
 
 class SavedConnectionProbe(Contract):
@@ -155,7 +160,7 @@ async def test_connection(base_url, model, api_key, headers, settings, *, reques
     if not url.endswith('/chat/completions'):
         url += '/chat/completions'
     try:
-        async with httpx.AsyncClient(timeout=25, trust_env=False, follow_redirects=False) as client:
+        async with async_model_http_client(timeout=25, trust_env=False, follow_redirects=False) as client:
             if stream:
                 attach_async_streaming(client)
             ModelSlots.for_settings(settings).attach_async(client, operation="model_connection_test", model=model,
@@ -237,21 +242,28 @@ def attach_model_settings_routes(app, connections, settings, queue):
         return {'id': connection_id}
 
     @router.get('/{connection_id}')
-    def get_configuration(connection_id: str, purpose: ModelPurpose = 'diagnosis'):
+    def get_configuration(connection_id: str, response: Response, purpose: ModelPurpose = 'diagnosis'):
         connection = connections.get(connection_id, purpose)
         if connection is None:
             raise HTTPException(404, '模型配置不存在')
+        response.headers['Cache-Control'] = 'no-store'
         fields = {key: connection[key] for key in ('id', 'name', 'base_url', 'model', 'runtime', 'request_parameters', 'stream')}
+        fields['headers'] = editable_headers(connection['headers'], connection['api_key'])
         return with_runtime({**fields, 'has_key': bool(connection['api_key']), 'has_headers': bool(connection['headers']),
                              'is_default': bool(connection['is_default'])}, purpose)
 
     @router.put('/{connection_id}')
-    async def update_configuration(connection_id: str, body: ModelConnectionWrite, purpose: ModelPurpose = 'diagnosis'):
-        if not connections.update(connection_id, name=body.name, base_url=body.base_url, model=body.model,
-                                  api_key=body.api_key.get_secret_value(), headers=body.headers,
-                                  make_default=body.make_default, purpose=purpose, runtime=runtime_patch(body, purpose),
-                                  request_parameters=body.request_parameters,
-                                  stream=body.stream if 'stream' in body.model_fields_set else None):
+    async def update_configuration(connection_id: str, body: ModelConnectionUpdate, purpose: ModelPurpose = 'diagnosis'):
+        try:
+            updated = connections.update(
+                connection_id, name=body.name, base_url=body.base_url, model=body.model,
+                api_key=body.api_key.get_secret_value(), headers=body.headers,
+                make_default=body.make_default, purpose=purpose, runtime=runtime_patch(body, purpose),
+                request_parameters=body.request_parameters,
+                stream=body.stream if 'stream' in body.model_fields_set else None)
+        except MissingSavedHeader as exc:
+            raise HTTPException(422, str(exc)) from None
+        if not updated:
             raise HTTPException(404, '模型配置不存在')
         if purpose == 'diagnosis':
             await queue.apply_settings()

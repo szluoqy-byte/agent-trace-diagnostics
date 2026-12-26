@@ -22,6 +22,7 @@ from .api.traces import attach_trace_routes
 from .config import ROOT, Settings
 from .diagnosis.engines.trajdebug.report import ENGINE_VERSION, UPSTREAM_COMMIT, UPSTREAM_URL
 from .model_runtime.execution import ENVIRONMENT_FIELDS, active_execution, load_runtime_settings, runtime_snapshot, snapshot
+from .model_runtime.http import verify_model_ssl
 from .observability import ServiceLog, log_event, log_exception, log_scope
 from .storage.sqlite import Store
 from .trajectories.registry import public_formats
@@ -80,7 +81,8 @@ def create_app(settings=None, *, frontend_dir=None):
     def config():
         execution, _ = active_execution(store, settings)
         return {"ready": execution.ready, "model": execution.model, "base_url": execution.base_url,
-                "has_key": bool(execution.api_key), "stream": execution.stream, **runtime_snapshot(execution),
+                "has_key": bool(execution.api_key), "stream": execution.stream, "model_verify_ssl": verify_model_ssl(),
+                **runtime_snapshot(execution),
                 "trajectory_formats": formats,
                 "engine": ENGINE_VERSION, "algorithm": "TrajDebug",
                 "upstream_commit": UPSTREAM_COMMIT, "upstream_url": UPSTREAM_URL}

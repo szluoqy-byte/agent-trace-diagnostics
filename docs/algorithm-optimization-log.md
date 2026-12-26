@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### 私有 HTTPS 模型连接（2026-12-26）
+
+- TrajDebug-S 五个阶段及离线评测在首次模型请求前由[传输适配器](../backend/tracelens/diagnosis/engines/trajdebug/transport.py)接入[模型 HTTPS 校验策略](../backend/tracelens/model_runtime/http.py)。保留上游 SDK、提示词、阶段调用条件和报告投影。
+- [自签名 HTTPS 回归](../backend/tests/test_model_https.py)通过。模拟服务在流式和非流式下均完成深度诊断和离线模型调用。验证范围为传输、Header 与用量，未重测诊断准确率。
+- 需要恢复服务器身份验证时，设置 `TRACELENS_MODEL_VERIFY_SSL=true` 并重启服务。无需迁移已有任务或报告。
+
 ### Langfuse 轨迹接入（2026-12-26）
 
 - Stage A 前由 [Langfuse 适配器](../backend/tracelens/trajectories/adapters/langfuse_adapter.py)按观测合并输入快照、模型答复和工具返回，排除评分及评估器调用。无法还原串行历史时限制失败归因。TrajDebug-S 阶段、提示词与调用次数保持不变。

@@ -225,6 +225,65 @@ def test_connection_probe_and_validation_do_not_return_secrets(tmp_path, monkeyp
     assert body['api_key'] not in missing_name.text
 
 
+@pytest.mark.parametrize("purpose", ["diagnosis", "playground"])
+def test_edit_headers_after_restart_keeps_credentials_and_only_changes_selected_fields(tmp_path, purpose):
+    params = {"purpose": purpose}
+    settings = Settings(data_dir=tmp_path, base_url="", model="")
+    body = {"name": "Private gateway", "model": "fixture", "base_url": "https://example.org/v1"}
+    headers = {"X-Tenant": "tenant-a", "X-Route": "old", "authorization": "Bearer hidden-value",
+               "X-API-KEY": "secret-value", "X-Custom": "private-api-key", "X-Other": "Basic encoded",
+               "X-Access-Token": "access-value", "Cookie": "session=value"}
+    created = TestClient(create_app(settings)).post(PATH, params=params,
+        json={**body, "api_key": "private-api-key", "headers": headers})
+    assert created.status_code == 201
+    key = created.json()["id"]
+    path = f"{PATH}/{key}"
+    app = create_app(settings)
+    client = TestClient(app)
+    listed = client.get(PATH, params=params)
+    assert listed.json()["items"][0]["has_headers"] and "tenant-a" not in listed.text
+    other = "playground" if purpose == "diagnosis" else "diagnosis"
+    assert client.get(path, params={"purpose": other}).status_code == 404
+    detail = client.get(path, params=params)
+    assert detail.headers["cache-control"] == "no-store"
+    fields = detail.json()["headers"]
+    assert fields == {name: value if name in {"X-Tenant", "X-Route"} else None for name, value in headers.items()}
+    for name, value in headers.items():
+        if fields[name] is None:
+            assert value not in detail.text + listed.text
+
+    def stored():
+        return app.state.store.model_connections.get(key, purpose)["headers"]
+
+    # Unedited and omitted headers preserve the stored values.
+    assert client.put(path, params=params, json={**body, "name": "Renamed"}).is_success
+    assert stored() == headers
+    # Preserved fields refer to the current value, even if another edit rotated it.
+    rotated = {**headers, "X-API-KEY": "rotated"}
+    assert client.put(path, params=params, json={**body, "headers": rotated}).is_success
+    fields.pop("X-Route")
+    fields["Authorization"] = fields.pop("authorization")
+    fields.update({"X-Tenant": "tenant-b", "X-Access-Token": "new-value"})
+    assert client.put(path, params=params, json={**body, "headers": fields}).is_success
+    assert stored() == {"X-Tenant": "tenant-b", "Authorization": "Bearer hidden-value",
+                        "X-API-KEY": "rotated", "X-Custom": "private-api-key", "X-Other": "Basic encoded",
+                        "X-Access-Token": "new-value", "Cookie": "session=value"}
+    assert client.put(path, params=params, json={**body, "headers": {}}).is_success
+    assert stored() == {}
+    assert client.get(path, params=params).json()["has_headers"] is False
+    # A stale edit cannot recreate credentials or write the placeholder itself.
+    assert client.put(path, params=params, json={**body, "headers": fields}).status_code == 422
+    assert stored() == {}
+
+
+@pytest.mark.parametrize("suffix", ["", "/test"])
+def test_new_connections_cannot_refer_to_stored_headers(tmp_path, suffix):
+    client = TestClient(create_app(Settings(data_dir=tmp_path)))
+    body = {"name": "Gateway", "model": "fixture", "base_url": "https://example.org/v1",
+            "headers": {"X-Api-Key": None}}
+    assert client.post(PATH + suffix, json=body).status_code == 422
+
+
 def probe_reply(content, finish='stop'):
     return {'object': 'chat.completion', 'choices': [{'finish_reason': finish, 'message': {
         'role': 'assistant', 'content': content, 'reasoning_content': 'null', 'tool_calls': [],

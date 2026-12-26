@@ -87,6 +87,8 @@ flowchart LR
 
 仅在选择流式时，[SSE 适配器](../../backend/tracelens/model_runtime/streaming.py)在 HTTP 请求发出后、各阶段解析回复前逐块读取数据，按候选项及工具调用序号合并正文和函数参数，保留拒答、结束原因及服务端用量。收到 `[DONE]` 或所有候选项均有结束原因且连接正常结束时提交完整回复。错误事件、无效分片或提前中断按失败处理。适配本身不增加调用，不改变提示词和算法投影。[连接与回放验证](../../backend/tests/test_model_streaming.py) · [四引擎与综合分析限流验证](../../backend/tests/test_model_rate_limit.py) · [改进建议回退验证](../../backend/tests/test_task_improvements.py)
 
+四个引擎、综合分析和改进建议通过[共用 HTTP 客户端配置](../../backend/tracelens/model_runtime/http.py)统一模型 HTTPS 证书校验。TrajDebug-S 在接入流式和并发控制前为上游 SDK 配置传输客户端，[离线评测](../../backend/tracelens/evaluation/model.py)复用同一入口。该配置不增加模型调用，不改变阶段输入和结果投影。[自签名 HTTPS 回归](../../backend/tests/test_model_https.py)
+
 四个引擎共用任务的模型配置、语言选项和模型并发额度。各引擎按阶段生成自己的提示词，并使用运行器接入自定义 Header、JSON 请求参数和日志。运行日志关联任务、引擎、阶段和 HTTP 尝试，可核对请求字节数、耗时、状态码及服务端用量。 [并发控制](../../backend/tracelens/model_runtime/concurrency.py) · [请求日志](../../backend/tracelens/model_runtime/request_log.py) · [运行日志排查](../operational-logging.md)
 
 **新增 · 临时限流等待。** 四个引擎、跨引擎综合和任务改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。该等待独立于 SDK 的普通重试次数和 HTTP I/O 超时。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)

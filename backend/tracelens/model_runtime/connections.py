@@ -7,6 +7,8 @@ import sqlite3
 from uuid import uuid4
 from typing import Literal
 
+from .headers import updated_headers
+
 
 ModelPurpose = Literal['diagnosis', 'playground']
 DATABASE_NAME = 'model-connections.sqlite3'
@@ -137,7 +139,7 @@ class ModelConnections:
                 return False
             stored_headers = json.loads(row['headers'] or '{}')
             next_key = api_key if api_key else row['api_key']
-            next_headers = stored_headers if headers is None else headers
+            next_headers = updated_headers(stored_headers, headers)
             if make_default:
                 db.execute('UPDATE model_connections SET is_default=0 WHERE is_default=1 AND purpose=?', (purpose,))
             next_runtime = (json.dumps({**json.loads(row['runtime'] or '{}'), **runtime})

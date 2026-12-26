@@ -1,4 +1,4 @@
-import {Fragment, useState} from 'react'
+import {Fragment, useMemo, useState} from 'react'
 import type {FormEvent} from 'react'
 import {ArrowLeft, Plus} from 'lucide-react'
 import {api, post, put} from '../../api'
@@ -33,6 +33,7 @@ interface ModelConfiguration {
   model: string
   has_key: boolean
   has_headers: boolean
+  headers?: Record<string, string | null>
   stream?: boolean
   request_parameters?: Record<string, unknown>
   is_default: boolean
@@ -165,9 +166,24 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
     </section>
     {editing && editing !== 'new' && editing.id === 'environment' && editing.runtime ? (
       <EnvironmentRuntimeForm runtime={editing.runtime} initialStream={editing.stream ?? false} onClose={close}/>
-    ) : editing ? <ModelConfigurationForm purpose={purpose} defaults={data?.runtime_defaults}
-      configuration={editing === 'new' ? undefined : editing} onClose={close} first={!data?.items.length}/> : null}
+    ) : editing === 'new' ? <ModelConfigurationForm purpose={purpose} defaults={data?.runtime_defaults}
+      onClose={close} first={!data?.items.length}/> : editing ? <SavedModelForm purpose={purpose}
+      id={editing.id} defaults={data?.runtime_defaults} onClose={close}/> : null}
   </>
+}
+
+function SavedModelForm({purpose, id, defaults, onClose}: {
+  purpose:ModelPurpose; id:string; defaults?:RuntimeSettings; onClose:()=>void
+}) {
+  const [attempt, setAttempt] = useState(0)
+  const {data, error} = useResource<ModelConfiguration>(modelPath(purpose, `/${id}`), attempt)
+  if (!data) return <Dialog title="编辑模型配置" onClose={onClose}>
+    <div className="modal-body">
+      {error ? <p className="error-inline" role="alert">{error} <button className="text-button"
+        onClick={()=>setAttempt(n=>n+1)}>重新加载</button></p> : <p role="status">正在读取模型配置…</p>}
+    </div>
+  </Dialog>
+  return <ModelConfigurationForm purpose={purpose} configuration={data} defaults={defaults} first={false} onClose={onClose}/>
 }
 
 function RuntimeFields({value, defaults, onChange, disabled, required = false}: {
@@ -225,10 +241,20 @@ function EnvironmentRuntimeForm({runtime, initialStream, onClose}: {
   </Dialog>
 }
 
-function parseHeaders(text: string): Record<string, string> {
+const hiddenHeader = '••••••••'
+
+function parseHeaders(text: string, saved?: ModelConfiguration['headers']): Record<string, string | null> {
   const value = JSON.parse(text || '{}')
   if (!value || Array.isArray(value) || typeof value !== 'object' || Object.values(value).some(item => typeof item !== 'string')) {
     throw new Error('自定义 Header 必须是值为字符串的 JSON 对象。')
+  }
+  const masked = new Set(Object.entries(saved ?? {}).filter(([,v])=>v===null).map(([key])=>key.toLowerCase()))
+  for (const key of Object.keys(value)) {
+    if (!value[key].includes('•')) continue
+    if (value[key] !== hiddenHeader || !masked.has(key.trim().toLowerCase())) {
+      throw new Error('请保留完整掩码，或为新增、修改的 Header 填写完整的值。')
+    }
+    value[key] = null
   }
   return value
 }
@@ -246,12 +272,14 @@ function parseRequestParameters(text:string): Record<string, unknown> {
 function ModelConfigurationForm({purpose, first, configuration, defaults, onClose}: {
   purpose:ModelPurpose; first:boolean; configuration?:ModelConfiguration; defaults?:RuntimeSettings; onClose:()=>void
 }) {
-  const {busy, action} = useWorkspace()
+  const {busy, action, config} = useWorkspace()
   const diagnosis = purpose === 'diagnosis'
-  const [value, setValue] = useState({name:configuration?.name ?? '', base_url:configuration?.base_url ?? '',
-    model:configuration?.model ?? '', api_key:'', headers:'', stream:configuration?.stream ?? false,
+  const savedHeaders = useMemo(()=>configuration?.has_headers && configuration.headers
+    ? JSON.stringify(configuration.headers, (_, item)=>item === null ? hiddenHeader : item, 2) : '', [configuration])
+  const [value, setValue] = useState(()=>({name:configuration?.name ?? '', base_url:configuration?.base_url ?? '',
+    model:configuration?.model ?? '', api_key:'', headers:savedHeaders, stream:configuration?.stream ?? false,
     request_parameters:Object.keys(configuration?.request_parameters ?? {}).length
-      ? JSON.stringify(configuration?.request_parameters, null, 2) : ''})
+      ? JSON.stringify(configuration?.request_parameters, null, 2) : ''}))
   const [runtime, setRuntime] = useState(()=>runtimeDraft(configuration?.runtime, defaults))
   const [makeDefault, setMakeDefault] = useState(configuration?.is_default ?? first)
   const [testing, setTesting] = useState(false)
@@ -293,9 +321,10 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
     const {headers, request_parameters, ...connection} = value
     const payload: Record<string, unknown> = {...connection, name:connectionName, make_default:makeDefault}
     try {
-      if (headers.trim()) payload.headers = parseHeaders(headers.trim())
-    } catch {
-      setSaveError('自定义 Header 必须是值为字符串的 JSON 对象。')
+      const text = headers.trim()
+      if (text && text !== savedHeaders) payload.headers = parseHeaders(text, configuration?.headers)
+    } catch (error) {
+      setSaveError(error instanceof SyntaxError ? '自定义 Header 必须是有效的 JSON 对象。' : (error as Error).message)
       return
     }
     try {
@@ -319,7 +348,9 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
         <label>接口地址<input required autoFocus type="url" maxLength={2048} value={value.base_url}
           placeholder="http://127.0.0.1:8317/v1" aria-describedby="model-base-help" disabled={locked}
           onChange={event=>change('base_url', event.target.value)}/></label>
-        <p className="ws-help" id="model-base-help">使用兼容 OpenAI Chat Completions 的地址，保留服务路径。</p>
+        <p className="ws-help" id="model-base-help">使用兼容 OpenAI Chat Completions 的地址，保留服务路径。
+          {config?.model_verify_ssl === false && /^https:\/\//i.test(value.base_url.trim()) ?
+            '当前未校验 HTTPS 证书，请仅在可信网络中使用。' : null}</p>
         <label>模型标识<input required maxLength={200} value={value.model} disabled={locked}
           onChange={event=>change('model', event.target.value)}/></label>
         <label>配置名称<input maxLength={100} value={value.name} placeholder={connectionName||'留空使用模型标识'}
@@ -330,13 +361,18 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
           value={value.api_key} disabled={locked} onChange={event=>change('api_key', event.target.value)}/></label>
         <details className="model-extra" open={!!hasOverrides}>
           <summary>自定义 Header 与请求参数{hasOverrides?'（已配置）':''}</summary>
-          <label>自定义 Header<textarea rows={3} value={value.headers} aria-describedby="model-headers-help" disabled={locked}
-          placeholder={'{"X-API-Key":"your-key"}'} onChange={event=>change('headers', event.target.value)}/></label>
-        <p className="ws-help" id="model-headers-help">{configuration ? '留空保留原 Header，填写 {} 可清空。' : '填写以字符串为值的 JSON 对象。'}</p>
-        <label>自定义 JSON 请求参数<textarea rows={3} value={value.request_parameters} aria-describedby="model-request-parameters-help"
-          disabled={locked} spellCheck={false} placeholder={'{"temperature": 0.2, "top_p": 0.9}'}
-          onChange={event=>change('request_parameters', event.target.value)}/></label>
-        <p className="ws-help" id="model-request-parameters-help">留空会清除已保存的请求参数。流式选项由「响应方式」管理。</p>
+          <label>自定义 Header<textarea rows={Math.min(8, Math.max(3, Object.keys(configuration?.headers ?? {}).length + 2))}
+            value={value.headers} aria-describedby="model-headers-help" disabled={locked} spellCheck={false}
+            placeholder={'{"X-API-Key":"your-key"}'} onChange={event=>change('headers', event.target.value)}/></label>
+          <p className="ws-help" id="model-headers-help">
+            {savedHeaders.includes(hiddenHeader) ? `${hiddenHeader} 表示已保存的敏感值，直接替换即可更新。` : null}
+            {configuration ? '留空保留原 Header，填写 {} 可清空。' :
+              '填写以字符串为值的 JSON 对象。普通字段编辑时可见，凭据请使用 Authorization 或 X-API-Key。'}
+          </p>
+          <label>自定义 JSON 请求参数<textarea rows={3} value={value.request_parameters} aria-describedby="model-request-parameters-help"
+            disabled={locked} spellCheck={false} placeholder={'{"temperature": 0.2, "top_p": 0.9}'}
+            onChange={event=>change('request_parameters', event.target.value)}/></label>
+          <p className="ws-help" id="model-request-parameters-help">留空会清除已保存的请求参数。流式选项由「响应方式」管理。</p>
         </details>
         <label className="ws-check"><input type="checkbox" checked={makeDefault} disabled={locked}
           onChange={event=>setMakeDefault(event.target.checked)}/>{diagnosis ? '设为默认诊断模型' : '设为默认 Playground 模型'}</label>

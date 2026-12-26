@@ -4,11 +4,11 @@ from contextlib import asynccontextmanager
 from functools import partial
 import os
 
-import httpx
 from openai import AsyncOpenAI
 
 from .concurrency import ModelSlots
 from .headers import merge_headers
+from .http import async_model_http_client
 from .request_log import complete_chat
 from .streaming import attach_async_streaming
 
@@ -19,8 +19,8 @@ async def chat_completions(settings, operation, count_request):
     headers = merge_headers({"Authorization": f"Bearer {settings.api_key or 'EMPTY'}"}, settings.headers,
                             stream=settings.stream)
     trust_env = os.getenv("DETECTOR_HTTP_TRUST_ENV", "").strip().lower() in {"1", "true", "yes", "on"}
-    transport = httpx.AsyncClient(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
-                                  event_hooks={"request": [count_request]})
+    transport = async_model_http_client(trust_env=trust_env, timeout=settings.timeout, follow_redirects=True,
+                                        event_hooks={"request": [count_request]})
     if settings.stream:
         attach_async_streaming(transport)
     ModelSlots.for_settings(settings).attach_async(transport, operation=operation, model=settings.model)

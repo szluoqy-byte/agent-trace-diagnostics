@@ -11,17 +11,34 @@ afterEach(()=>{cleanup();vi.resetAllMocks()})
 const runtime={concurrency:2,llm_concurrency:4,timeout:60,max_tokens:4096,max_retries:2,cluster_json_mode:false}
 const saved={id:'saved',name:'测试接口',base_url:'https://example.org/v1',model:'test',stream:true}
 
-function page(purpose:'diagnosis'|'playground',items:unknown[]){
+function page(purpose:'diagnosis'|'playground',items:unknown[],verifySSL=false){
   vi.mocked(api).mockResolvedValue({items,runtime_defaults:runtime})
   vi.mocked(post).mockResolvedValue({ok:true})
   vi.mocked(put).mockResolvedValue({ok:true})
-  render(<WorkspaceContext value={{config:null,busy:false,version:0,go:vi.fn(),openSettings:vi.fn(),
+  const config={...runtime,ready:true,engine:'test',model:saved.model,base_url:saved.base_url,has_key:true,model_verify_ssl:verifySSL}
+  render(<WorkspaceContext value={{config,busy:false,version:0,go:vi.fn(),openSettings:vi.fn(),
     refresh:vi.fn(),notify:vi.fn(),action:async work=>work()}}>
     <SystemSettings initialPurpose={purpose}/>
   </WorkspaceContext>)
 }
 const button=(name:string)=>screen.getByRole('button',{name})
 const radio=(name:string)=>screen.getByRole('radio',{name}) as HTMLInputElement
+const detail={...saved,has_headers:true,headers:{'X-Tenant':'tenant-a',Authorization:null},request_parameters:{temperature:0.4}}
+
+async function editSaved(item:unknown) {
+  const edit=await screen.findByRole('button',{name:'编辑'})
+  vi.mocked(api).mockResolvedValueOnce(item)
+  fireEvent.click(edit)
+  return screen.findByLabelText<HTMLTextAreaElement>('自定义 Header')
+}
+
+it.each([false,true])('warns only when using HTTPS without verification (verify=%s)',async verify=>{
+  page('diagnosis',[saved],verify)
+  await editSaved(saved)
+  expect(!!screen.queryByText(/未校验 HTTPS 证书/)).toBe(!verify)
+  fireEvent.change(screen.getByLabelText('接口地址'),{target:{value:'http://localhost/v1'}})
+  expect(screen.queryByText(/未校验 HTTPS 证书/)).toBeNull()
+})
 
 it.each(['diagnosis','playground'] as const)('defaults to non-streaming and uses the selected mode for %s tests and saves',async purpose=>{
   page(purpose,[])
@@ -62,7 +79,9 @@ it('uses the same default name for testing and saving an unnamed model',async()=
 
 it('reveals existing overrides and preserves unedited headers and parameters',async()=>{
   page('playground',[{...saved,has_headers:true,request_parameters:{temperature:0.4}}])
-  fireEvent.click(await screen.findByRole('button',{name:'编辑'}))
+  const input=await editSaved(detail)
+  expect(JSON.parse(input.value)).toEqual({'X-Tenant':'tenant-a',Authorization:'••••••••'})
+  expect(screen.getByLabelText<HTMLInputElement>('API 密钥').value).toBe('')
   expect(screen.getByLabelText('自定义 JSON 请求参数').closest('details')?.open).toBe(true)
   fireEvent.click(button('保存配置'))
   await waitFor(()=>expect(put).toHaveBeenCalledWith('/model-configurations/saved?purpose=playground',
@@ -70,9 +89,61 @@ it('reveals existing overrides and preserves unedited headers and parameters',as
   expect(vi.mocked(put).mock.calls[0][1]).not.toHaveProperty('headers')
 })
 
+it.each(['diagnosis','playground'] as const)('reads %s headers on edit and keeps the masked values by name',async purpose=>{
+  page(purpose,[{...saved,has_headers:true}])
+  const input=await editSaved(detail)
+  const path='/model-configurations/saved'+(purpose==='playground'?'?purpose=playground':'')
+  expect(api).toHaveBeenCalledWith(path,expect.anything())
+  expect(input.closest('details')?.open).toBe(true)
+  expect(input.value).toContain('tenant-a')
+  fireEvent.change(input,{target:{value:input.value.replace('tenant-a','tenant-b')}})
+  fireEvent.click(button('保存配置'))
+  await waitFor(()=>expect(put).toHaveBeenCalledWith(path,expect.objectContaining({
+    headers:{Authorization:null,'X-Tenant':'tenant-b'},
+  })))
+})
+
+it.each([
+  ['{"Authorization":"Bearer replacement"}',{Authorization:'Bearer replacement'}],
+  ['{}',{}],
+  ['   ',undefined],
+] as const)('supports replacing, clearing and leaving custom headers untouched with %s',async (text,expected)=>{
+  page('diagnosis',[{...saved,has_headers:true}])
+  const input=await editSaved(detail)
+  fireEvent.change(input,{target:{value:text}})
+  fireEvent.click(button('保存配置'))
+  await waitFor(()=>expect(put).toHaveBeenCalledTimes(1))
+  const payload=vi.mocked(put).mock.calls[0][1]
+  if (expected===undefined) expect(payload).not.toHaveProperty('headers')
+  else expect(payload).toHaveProperty('headers',expected)
+})
+
+it.each([['Authorization','X-Key'],['••••••••','••••']])('rejects invalid masked header edits to %s',async (from,to)=>{
+  page('diagnosis',[{...saved,has_headers:true}])
+  const input=await editSaved(detail)
+  fireEvent.change(input,{target:{value:input.value.replace(from,to)}})
+  fireEvent.click(button('保存配置'))
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(put).not.toHaveBeenCalled()
+})
+
+it('does not offer an empty form when reading fails and loads fresh values after retry or reopening',async()=>{
+  page('diagnosis',[{...saved,has_headers:true}])
+  const edit=await screen.findByRole('button',{name:'编辑'})
+  vi.mocked(api).mockRejectedValueOnce(new Error('读取失败')).mockResolvedValueOnce(detail)
+  fireEvent.click(edit)
+  expect((await screen.findByRole('alert')).textContent).toContain('读取失败')
+  expect(screen.queryByRole('button',{name:'保存配置'})).toBeNull()
+  fireEvent.click(button('重新加载'))
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('自定义 Header')).value).toContain('tenant-a')
+  fireEvent.click(button('取消'))
+  const next=await editSaved({...detail,headers:{'X-Tenant':'tenant-b'}})
+  expect(JSON.parse(next.value)).toEqual({'X-Tenant':'tenant-b'})
+})
+
 it('reopens a streaming connection and can try and save non-streaming without reading its key',async()=>{
   page('playground',[saved])
-  fireEvent.click(await screen.findByRole('button',{name:'编辑'}))
+  await editSaved(saved)
   expect(radio('流式').checked).toBe(true)
   fireEvent.click(radio('非流式'))
   fireEvent.click(button('用所选响应方式测试已保存连接'))
