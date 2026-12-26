@@ -30,16 +30,18 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
   return <div className="ws-heading ws-detail-heading">
     <div>
       <div className="ws-heading-title">
-        <h1>{title}</h1>
+        <h1 title={title}>{title}</h1>
         <Badge value={outcome}>{businessOutcomes[outcome as keyof typeof businessOutcomes]}</Badge>
         {linear_error && outcome==='failed' && status==='pending'
           ? <Badge value="unknown">无法归因</Badge>
           : <Badge value={status}>{libraryDiagnosis[status] ?? status}</Badge>}
       </div>
-      <p>{context ? <>{context} · </> : null}
-        {deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : linear_error && otel ? otel.spans.length + ' 个调用' : messages.length + ' 条消息'} · {gdeclaw?.archive ? 'GDEClaw ZIP' : formatLabel(traceSource(trace).format)}
-        {agent_identity ? <span className="trace-detail-agent"> · Agent <strong>{agent_identity.name}</strong></span> : null}
-      </p>
+      <div className="trace-meta">
+        {agent_identity&&agent_identity.name!==title?<strong title={agent_identity.name}>Agent {agent_identity.name}</strong>:null}
+        <span>{gdeclaw?.archive?'GDEClaw ZIP':formatLabel(traceSource(trace).format)}</span>
+        <span>{deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : linear_error && otel ? otel.spans.length + ' 个调用' : messages.length + ' 条消息'}</span>
+        {context}
+      </div>
     </div>
     {actions}
   </div>
@@ -100,7 +102,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
 
   return <><TraceDetailLayout active={view} onChange={setView} header={<>
     {header(jump)}
-    {historical && !draft && !activity ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
+    {historical && !draft && !activity && !evidenceOnly ? <div className="ws-warning">正在查看历史分析结果。</div> : null}
     {outdated ? <div className="ws-warning">
       {analyzedOutcome && analyzedOutcome !== trace.data.outcome
         ? <>本报告依据旧业务结果（{businessOutcomes[analyzedOutcome]}）生成。</>
@@ -113,7 +115,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
       <details className="trace-detail-more">
         <summary className="secondary small">任务与记录 <ChevronDown size={14} aria-hidden="true"/></summary>
         <div className="trace-detail-disclosures">
-        <TraceContextPanel description={trace.data.task_description}/>
+        {trace.data.task_description?.trim()?<TraceContextPanel description={trace.data.task_description}/>:null}
         <TraceAcceptancePanel current={trace.data.outcome_deviation}
           analyzed={job?.status === 'completed' && report ? job.business_input?.outcome_deviation ?? report.outcome_deviation ?? '' : undefined}
           historical={historical}/>

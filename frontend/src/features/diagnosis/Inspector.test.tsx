@@ -79,14 +79,18 @@ it('keeps the original instance facts with the model conclusion when review chan
 
 it('confirming after editing restores original fields and rejecting clears the step', () => {
   render(<ReviewDialog job={job} onClose={vi.fn()} onDone={vi.fn()}/>)
-  const summary=screen.getByRole('textbox',{name:'诊断结论'}) as HTMLTextAreaElement
-  expect(summary.readOnly).toBe(true)
-  fireEvent.change(screen.getByRole('combobox',{name:'复核决定'}),{target:{value:'modified'}})
-  fireEvent.change(summary,{target:{value:'edited conclusion'}})
-  fireEvent.change(screen.getByRole('combobox',{name:'复核决定'}),{target:{value:'confirmed'}})
-  expect(summary.value).toBe(report.attribution!.summary)
-  fireEvent.change(screen.getByRole('combobox',{name:'复核决定'}),{target:{value:'rejected'}})
-  expect((screen.getByRole('spinbutton',{name:'关键步骤（可留空）'}) as HTMLInputElement).value).toBe('')
+  const decision=screen.getByRole('combobox',{name:'复核决定'})
+  expect(screen.queryByRole('textbox',{name:'诊断结论'})).toBeNull()
+  expect(screen.getByText('关键步骤 #7')).toBeTruthy()
+  expect(screen.getByText(report.attribution!.summary)).toBeTruthy()
+  fireEvent.change(decision,{target:{value:'modified'}})
+  fireEvent.change(screen.getByRole('textbox',{name:'诊断结论'}),{target:{value:'edited conclusion'}})
+  fireEvent.change(decision,{target:{value:'confirmed'}})
+  expect(screen.getByText(report.attribution!.summary)).toBeTruthy()
+  fireEvent.change(decision,{target:{value:'rejected'}})
+  expect(screen.queryByRole('spinbutton')).toBeNull()
+  fireEvent.change(decision,{target:{value:'modified'}})
+  expect(screen.getByRole<HTMLInputElement>('spinbutton',{name:'关键步骤（可留空）'}).value).toBe('')
 })
 
 it('opens dual synthesis first and keeps engine-specific inspection tabs', () => {

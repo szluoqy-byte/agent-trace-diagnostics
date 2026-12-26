@@ -2,6 +2,7 @@ import {ArrowLeft,ChevronLeft,ChevronRight,Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
 import type {Evidence} from '../../types'
+import {displayTaskName} from '../tasks/taskNames'
 import Citation from './Citation'
 import {patternTaskPath} from '../patterns/patterns'
 import type {PatternMembers} from '../patterns/patterns'
@@ -62,11 +63,10 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
   const header = (jump:(evidence:Evidence)=>void) => <>
     <div className="ws-breadcrumb">
       <a href="#/tasks">分析任务</a><span>/</span>
-      <a href={'#' + taskPath(id,query)} onClick={event => {event.preventDefault();back()}}>{task.name}</a>
-      <span>/</span><span>{trace.data.title}</span>
+      <a title={task.name} href={'#' + taskPath(id,query)} onClick={event => {event.preventDefault();back()}}>{task.name===trace.data.title?'来源任务':displayTaskName(task.name)}</a>
     </div>
     <TraceDiagnosisHeading trace={trace} status={job?.status ?? 'pending'}
-      context={draft ? '任务草稿' : readOnly ? '引用的分析结果' : '当前分析'}
+      context={draft?<span>任务草稿</span>:readOnly?<span>引用的分析结果</span>:null}
       actions={<div className="ws-detail-nav">
         <button className="secondary" onClick={back}><ArrowLeft size={15}/>返回任务</button>
         <span>{navigation.index >= 0 ? `筛选结果 ${navigation.index + 1} / ${navigation.total}` : '该轨迹不符合当前筛选条件'}</span>

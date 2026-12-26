@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {ArrowLeft, Play, RotateCcw} from 'lucide-react'
 import {dateLabel,post} from '../../api'
 import {Dialog} from '../../components/Dialog'
+import {displayTaskName} from '../tasks/taskNames'
 import {TaskActions} from '../tasks/TaskControls'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
 import Tabs from '../../components/Tabs'
@@ -24,7 +25,8 @@ function Config({report}:{report:Improvement}) {
   const taskNames=new Map(snapshot.records?.flatMap(r=>r.task_id?[[r.task_id,r.task_name] as const]:[]))
   return <div className="ws-content-scroll"><section className="ws-surface ws-config">
     <h3>分析范围</h3><dl>
-      <dt>优化目标</dt><dd>{snapshot.goal||'未指定'}</dd>
+      {report.name!==displayTaskName(report.name,true)?<><dt>原始名称</dt><dd>{report.name}</dd></>:null}
+      {snapshot.goal?<><dt>优化目标</dt><dd>{snapshot.goal}</dd></>:null}
       <dt>来源</dt><dd>{!snapshot.records?'历史诊断任务':snapshot.source_task_id?'指定诊断任务':'轨迹库选择'}</dd>
       {taskNames.size?<><dt>来源任务</dt><dd>{[...taskNames.values()].join('、')}</dd></>:null}
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
@@ -81,6 +83,9 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
   const groups=scope.agents
   const records=scope.records??groups.flatMap(g=>g.samples.map(s=>({...s,agent_name:g.agent.name})))
   const running=active(report.status)
+  const results=Object.values(report.results)
+  const suggestions=results.flatMap(result=>result.suggestions??[])
+  const high=suggestions.filter(item=>item.priority==='high').length
   const retry=report.status==='partial'||report.status==='failed'
   const change=(key:string,value:string)=>{
     const q=new URLSearchParams(params)
@@ -92,14 +97,20 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
   return <>
     <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>改进建议</div>
     <div className="ws-heading">
-      <div><div className="ws-heading-title ws-task-title"><h1 title={report.name}>{report.name}</h1><Badge value={report.status}>{statusLabels[report.status]}</Badge></div>
+      <div><div className="ws-heading-title ws-task-title"><h1 title={report.name}>{displayTaskName(report.name,true)}</h1><Badge value={report.status}>{statusLabels[report.status]}</Badge></div>
       </div>
       <TaskActions kind="improvement" id={id} name={report.name} exportUrl={draft?undefined:'/api'+path}
         blocked={running?'生成中，完成后可删除。':undefined}/>
     </div>
     <div className="ws-run-row">
-      <span className="muted">纳入 {scope.included} / {scope.total} 条轨迹 · {groups.length} 个 Agent · {report.model||'未选择模型'}
-        {running?' · 已处理 '+Object.values(report.results).filter(r=>!r.retrying).length+' / '+groups.length+' 组':''}</span>
+      <div className="imp-result-summary">
+        {running?<strong>已处理 {results.filter(r=>!r.retrying).length} / {groups.length} 组</strong>:
+          draft?null:<strong>{suggestions.length} 条建议</strong>}
+        {!running&&high>0?<span className="imp-result-high">高优先级 {high} 条</span>:null}
+        <span>纳入 {scope.included} / {scope.total} 条轨迹</span>
+        {groups.length>1?<span>{groups.length} 个 Agent</span>:null}
+        {draft?<span>{report.model||'未选择模型'}</span>:null}
+      </div>
       <div>
         {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post(path+'/retry'),'已提交重试，保留已完成的 Agent 结果')}>
           <RotateCcw size={15}/>重试未完成分组</button>:null}
@@ -127,7 +138,7 @@ export function ImprovementEvidence({id,traceId,params}:{id:string;traceId:strin
   const back='#'+improvementPath(id,params)
   if(!data)return <div className="empty">{error?<><p role="alert">{error}</p><a href={back}>返回改进建议</a></>:'正在读取分析证据…'}</div>
   return <TraceDiagnosisDetail trace={data.trace} job={data.job} readOnly evidenceOnly initialSelection={{step:data.step,quote:''}}
-    header={()=><><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a> / <a href={back}>{data.name}</a> / 诊断证据</div>
-      <TraceDiagnosisHeading trace={data.trace} status="completed" context="生成建议时的诊断与复核"
+    header={()=><><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a> / <a title={data.name} href={back}>{displayTaskName(data.name,true)}</a> / 诊断证据</div>
+      <TraceDiagnosisHeading trace={data.trace} status="completed" context={<span>证据快照 · 步骤 #{data.step} · 只读</span>}
         actions={<a className="secondary" href={back}><ArrowLeft size={14}/>返回改进建议</a>}/></>}/>
 }

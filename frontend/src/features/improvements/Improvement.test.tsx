@@ -41,13 +41,17 @@ it('previews eligible, human and sampled counts then submits the selected scope 
   const rows = await screen.findAllByRole('row')
   expect([...rows[1].querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['审批','15','1','14','12'])
   expect(screen.getByText('归因已驳回 · 1')).toBeTruthy()
+  expect(screen.queryByRole('textbox',{name:'优化目标'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'优化目标（选填）'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'优化目标'}),{target:{value:'  操作确认 '}})
+  fireEvent.click(screen.getByRole('button',{name:'优化目标（已填写）'}))
   expect(screen.getByText(/预计调用模型 2 次/)).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'未纳入 2'}))
   expect(screen.getByText('审批失败')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'创建并生成建议'}))
   await waitFor(()=>expect(post).toHaveBeenCalledWith('/improvement-tasks',expect.objectContaining({
-    trace_ids:['t'], revision:'v', model_connection_id:'a',prompt_language:'zh',
+    trace_ids:['t'], goal:'操作确认',revision:'v', model_connection_id:'a',prompt_language:'zh',
   })))
   expect(go).toHaveBeenCalledWith('/tasks/improvements/created',true)
 })
@@ -56,6 +60,7 @@ it('counts distinct citations and returns to the selected Agent from pinned evid
   const go = show()
   expect(await screen.findByText(/抽样 12 条 · 建议引用 1 条/)).toBeTruthy()
   expect(screen.getByText(/另有 1 条未通过/)).toBeTruthy()
+  expect(screen.getByText('高优先级 2 条')).toBeTruthy()
   fireEvent.click(screen.getAllByText(/查看证据/)[0])
   expect(screen.getAllByText('人工修正').length).toBeGreaterThan(0)
   expect(screen.getAllByText(/事后验收偏差 · 未收到审批结果/).length).toBeGreaterThan(0)
@@ -103,6 +108,7 @@ it('copies the full original scope, goal, model and language into a new draft', 
   const scope={trace_ids:['included','excluded'],source_task_id:'task',source_run_id:'run'}
   expect(JSON.parse(String(request?.body))).toEqual(scope)
   expect(screen.getByRole<HTMLInputElement>('radio',{name:/English/}).checked).toBe(true)
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'优化目标'}).value).toBe('审批校验')
   expect(post).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'保存草稿'}))
   await waitFor(()=>expect(go).toHaveBeenCalledWith('/tasks/improvements/copy',true))

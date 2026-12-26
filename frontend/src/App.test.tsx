@@ -7,7 +7,7 @@ import TraceViewer from './features/traces/TraceViewer'
 
 const fixtures = vi.hoisted(() => {
   const ids=['first','second','third',...Array.from({length:9},(_,i)=>`trace${i+4}`)]
-  const traces=ids.map((id,i)=>({id,title:`轨迹 ${id}`,created_at:'2026-11-18T06:00:00Z',dataset:'test',task_id:id,outcome:'failed',kind:'imported',source:'test',steps:i+1,position:i,job_id:null,diagnosis:i<2?'completed':'pending',attempts:0,critical_step:i===0?0:null,category:i===0?'fixture-taxonomy':null,review_status:null,input_format:'messages'}))
+  const traces=ids.map((id,i)=>({id,title:`轨迹 ${id}`,created_at:'2026-11-18T06:00:00Z',dataset:'test',task_id:id,outcome:'failed',kind:'imported',source:'test',steps:i+1,position:i,job_id:null,diagnosis:i<2?'completed':'pending',attempts:0,critical_step:i===0?0:null,summary:i===0?'缺少操作授权':i===1?'未核准的旧结论':null,category:i===0?'fixture-taxonomy':null,review_status:i===1?'rejected':null,input_format:'messages'}))
   const data=Object.fromEntries(traces.map((t,i)=>[t.id,{id:t.id,data:{title:t.title,task_description:'task',messages:Array.from({length:i+1},(_,step)=>({step,role:'assistant',name:'',source_step:String(step),content:`${t.id} 的原始消息 ${step}`})),annotation:{},source:'test',kind:t.kind,outcome:'failed'}}]))
   const counts={total:12,pending:10,completed:2,business_failed:12}
   const run={id:'r1',number:1,task_id:'one',created_at:'2026-11-18T06:00:00Z',config:{model:'fixture',concurrency:2},counts,status:'pending',read_only:false,categories:[]}
@@ -27,20 +27,31 @@ vi.mock('./api', async importOriginal=>({...await importOriginal<typeof import('
   if(path==='/model-configurations')return {items:[{id:'configured',name:'Fixture',model:'fixture',is_default:true}]}
   if(path==='/tasks')return [fixtures.task]
   if(path==='/tasks?kind=all')return [
-    fixtures.task,
+    {...fixtures.task,agent_names:'审核助手',agent_count:1,status:'completed',counts:{total:12,completed:12,review_pending:3}},
     {...fixtures.task,id:'two',name:'改进报告',kind:'improvement',status:'completed',agent_count:2,included:10,suggestions:3},
     {...fixtures.task,id:'old',name:'历史报告',kind:'failure_patterns',status:'completed',counts:{repeated:1}},
   ]
   if(path==='/tasks/one')return fixtures.task
+  if(path==='/tasks/success'){
+    const counts={total:1,completed:1,business_succeeded:1}
+    const run={...fixtures.task.runs[0],task_id:'success',status:'completed',counts}
+    return {...fixtures.task,id:'success',name:'质量评估任务',input_count:1,status:'completed',counts,runs:[run]}
+  }
+  if(url.pathname==='/trace-library/first/history')return {
+    tasks:[{id:'one',name:'问题定位'},{id:'two',name:'优化权限',kind:'improvement'}],
+    diagnoses:[{task_name:'问题定位',job_id:'record',created_at:'2026-11-18T06:00:00Z',status:'completed'}],
+  }
   if (url.pathname === '/trace-library') {
     const status = url.searchParams.get('diagnosis')
     const rows = fixtures.traces.filter(row => !status || row.diagnosis === status).map(row =>
-      row.id === 'second' ? {...row, outcome:'succeeded'} : row.id === 'trace4' ? {...row, outcome:'unknown'} : row)
+      row.id==='first'?{...row,task_count:2}:row.id === 'second' ? {...row, outcome:'succeeded'} : row.id === 'trace4' ? {...row, outcome:'unknown'} : row)
     return {items:rows.slice(0,10), total:rows.length, page:1, pages:Math.max(1, Math.ceil(rows.length / 10)), page_size:10}
   }
   if(parts[4]==='traces'&&parts[5]){const id=parts[5],index=fixtures.traces.findIndex(t=>t.id===id);return {trace:fixtures.data[id],job:null,read_only:false,attempts:[],navigation:{index,total:12,previous_id:fixtures.traces[index-1]?.id??null,next_id:fixtures.traces[index+1]?.id??null}}}
   if(parts[4]==='traces'){
-    const rows=fixtures.traces.filter(t=>!url.searchParams.get('search')||t.title.includes(url.searchParams.get('search')!)),page=Number(url.searchParams.get('page')||1),size=Number(url.searchParams.get('page_size')||10)
+    const inputs=parts[1]==='success'?[{...fixtures.traces[0],outcome:'succeeded',analysis_kind:'process_quality',review_status:'not_applicable'}]:
+      fixtures.traces.map(t=>t.id==='trace5'?{...t,diagnosis:'completed',critical_step:null}:t)
+    const rows=inputs.filter(t=>!url.searchParams.get('search')||t.title.includes(url.searchParams.get('search')!)),page=Number(url.searchParams.get('page')||1),size=Number(url.searchParams.get('page_size')||10)
     if(url.searchParams.get('selection')==='true')return {items:rows.map(row=>row.id)}
     return {items:rows.slice((page-1)*size,page*size),total:rows.length,page,pages:Math.max(1,Math.ceil(rows.length/size)),page_size:size,counts:fixtures.task.counts,categories:[],read_only:false,status:'pending'}
   }
@@ -57,6 +68,13 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByRole('link',{name:'复制 改进报告'}).getAttribute('href')).toBe('#/tasks/improvements/new?source=two')
   expect(screen.getByRole('link',{name:'复制 任务 one'}).getAttribute('href')).toBe('#/tasks/new?source=one')
   expect(legacy.getAttribute('href')).toBe('#/tasks/patterns/old')
+  expect(screen.getByRole('link',{name:'3 条待复核'}).getAttribute('href')).toBe('#/tasks/one?review=pending')
+  const attention=screen.getByRole('button',{name:'需处理'})
+  expect(attention.textContent).toBe('需处理1')
+  fireEvent.click(attention)
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  expect(screen.getByText('轨迹诊断 · 审核助手 · v1')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'全部任务'}))
   const types=screen.getByRole('combobox',{name:'任务类型'})
   expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','轨迹诊断','改进建议'])
   const header=screen.getByRole('columnheader',{name:'任务 / Agent'})
@@ -108,7 +126,36 @@ it('opens the library by default and launches analysis for selected pending trac
   fireEvent.click(screen.getByRole('button', {name:'创建并开始分析'}))
   await waitFor(() => expect(location.hash).toBe('#/tasks/one?run=r1'))
   expect(post).toHaveBeenLastCalledWith('/tasks', expect.objectContaining({
-    trace_ids:['third'], start:true, model_connection_id:'configured', reject_active:true,
+    name:'轨迹 third',trace_ids:['third'], start:true, model_connection_id:'configured', reject_active:true,
+  }))
+})
+
+it('opens associated tasks from the library and keeps the active filter on a historical record',async()=>{
+  window.history.replaceState(null,'','#/library?diagnosis=completed')
+  render(<App/>)
+  fireEvent.click(await screen.findByRole('button',{name:'查看 轨迹 first 的 2 个关联任务'}))
+  const links=within(screen.getByRole('dialog',{name:'关联任务与分析记录'}))
+  expect((await links.findByRole('link',{name:'问题定位'})).getAttribute('href')).toBe('#/tasks/one')
+  expect(links.getByRole('link',{name:'优化权限'}).getAttribute('href')).toBe('#/tasks/improvements/two')
+  expect(links.getByRole('link',{name:'查看本次分析'}).getAttribute('href')).toBe('#/library/first?diagnosis=completed&analysis=record')
+})
+
+it('omits the failure level when every selected trace succeeded and allows a custom name',async()=>{
+  window.history.replaceState(null,'','#/library')
+  render(<App/>)
+  fireEvent.click(await screen.findByRole('checkbox',{name:'选择 轨迹 second'}))
+  fireEvent.click(screen.getByRole('button',{name:'新建诊断任务'}))
+  await screen.findByText('过程质量评估')
+  expect(screen.queryByRole('group',{name:'诊断等级'})).toBeNull()
+  const name=screen.getByRole<HTMLInputElement>('textbox',{name:'任务名称'})
+  expect(name.value).toBe('轨迹 second')
+  fireEvent.change(name,{target:{value:'  退款回归  '}})
+  fireEvent.click(screen.getByRole('radio',{name:'English'}))
+  const draft=screen.getByRole<HTMLButtonElement>('button',{name:'保存草稿'})
+  await waitFor(()=>expect(draft.disabled).toBe(false))
+  fireEvent.click(draft)
+  expect(post).toHaveBeenCalledWith('/tasks',expect.objectContaining({
+    name:'退款回归',trace_ids:['second'],start:false,prompt_language:'en'
   }))
 })
 
@@ -253,8 +300,31 @@ it('opens the current result when an old task history URL is used', async () => 
   expect(screen.getByRole('button', {name:'重新分析'})).toBeTruthy()
   expect(screen.getByRole('columnheader', {name:'关键步骤'})).toBeTruthy()
   expect(within(screen.getByRole('row', {name:/轨迹 first/})).getByText('#0')).toBeTruthy()
-  expect(within(screen.getByRole('row', {name:/轨迹 second/})).getByText('未定位')).toBeTruthy()
+  expect(within(screen.getByRole('row', {name:/轨迹 first/})).getByText('缺少操作授权')).toBeTruthy()
+  expect(within(screen.getByRole('row', {name:/轨迹 second/})).getByText('已驳回')).toBeTruthy()
+  expect(within(screen.getByRole('row', {name:/轨迹 trace5/})).getByText('未定位')).toBeTruthy()
+  expect(screen.queryByText('未核准的旧结论')).toBeNull()
   expect(screen.queryByText(/根因类别|fixture-taxonomy/)).toBeNull()
+})
+
+it('keeps successful-only tasks focused on process quality, including when restarting',async()=>{
+  window.history.replaceState(null,'','#/tasks/success')
+  render(<App/>)
+  await screen.findByText('已评估')
+  expect(screen.queryByText('待人工复核')).toBeNull()
+  expect(screen.queryByRole('columnheader',{name:'关键步骤'})).toBeNull()
+  expect(screen.queryByRole('columnheader',{name:'诊断结论'})).toBeNull()
+  expect(screen.queryByRole('combobox',{name:'复核状态'})).toBeNull()
+  fireEvent.click(screen.getByLabelText('选择轨迹 first'))
+  expect(screen.getByRole('link',{name:'导出所选'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'批量复核'})).toBeNull()
+  fireEvent.click(screen.getByRole('tab',{name:'数据与配置'}))
+  await screen.findByText('过程质量评估')
+  expect(screen.queryByText('诊断等级')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'重新分析'}))
+  const dialog=within(screen.getByRole('dialog'))
+  expect(dialog.getByText(/评估执行效率和异常恢复/)).toBeTruthy()
+  expect(dialog.queryByRole('group',{name:'诊断等级'})).toBeNull()
 })
 
 it('pagination preserves selected IDs across pages and clears them on filtering',async()=>{
@@ -299,7 +369,9 @@ it('posts cross-page reviews once and reloads the current task list', async () =
   fireEvent.click(screen.getByRole('button',{name:'批量复核'}))
   const dialog = within(screen.getByRole('dialog',{name:'批量复核'}))
   fireEvent.change(dialog.getByRole('combobox',{name:'复核决定'}),{target:{value:'reset'}})
-  fireEvent.change(dialog.getByRole('textbox',{name:'复核说明（选填）'}),{target:{value:'需要重新核对'}})
+  expect(dialog.queryByRole('textbox',{name:'复核说明'})).toBeNull()
+  fireEvent.click(dialog.getByRole('button',{name:'复核说明（选填）'}))
+  fireEvent.change(dialog.getByRole('textbox',{name:'复核说明'}),{target:{value:'需要重新核对'}})
   const before = vi.mocked(api).mock.calls.filter(([path])=>path.startsWith('/tasks/one/runs/r1/traces?page=')).length
   fireEvent.click(dialog.getByRole('button',{name:'更新复核状态'}))
   expect(await dialog.findByText('已更新 11 条轨迹，跳过 1 条。')).toBeTruthy()

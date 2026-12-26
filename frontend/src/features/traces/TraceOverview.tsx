@@ -108,7 +108,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
   const acceptance = complete ? analyzedAcceptance : trace.data.outcome_deviation
-  const reviewLabel = rejected ? '已驳回' : review ? '已复核' : job?.review_status==='waived' ? '免复核' : '待人工复核'
+  const reviewLabel = rejected ? '已驳回' : review?.decision==='modified' ? '已修改' : review ? '已确认' : job?.review_status==='waived' ? '免复核' : '待人工复核'
   const legacy = complete && !quality && report?.schema_version!==2
   return <div className="trace-overview-grid">
     <section className="panel trace-overview-primary" aria-label={title}>

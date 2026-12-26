@@ -1,4 +1,5 @@
 import {useLayoutEffect, useRef, useState} from 'react'
+import {displayTaskName} from './taskNames'
 import {CopyTask} from './TaskControls'
 import {Plus} from 'lucide-react'
 import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
@@ -12,13 +13,58 @@ import type {AnalysisTask} from '../../workspace'
 
 let lastFilters={search:'',status:'all',kind:'all'}
 
+function needsAttention(task:AnalysisTask) {
+  return ['partial','failed','insufficient','pending'].includes(task.status) ||
+    (task.kind??'diagnosis')==='diagnosis' && (task.counts.failed>0 || task.counts.review_pending>0)
+}
+
+function taskContext(task:AnalysisTask) {
+  if(task.kind==='failure_patterns')return '历史失败模式'
+  const kind=task.kind==='improvement'?'改进建议':'轨迹诊断'
+  const agent=(task.agent_count??0)>1?`${task.agent_count} 个 Agent`:task.agent_names||task.agent
+  return [task.name.includes(kind)?null:kind,agent && !task.name.includes(agent)?agent:null,task.version].filter(Boolean).join(' · ')
+}
+
+function TaskResult({task,href}:{task:AnalysisTask;href:string}) {
+  const {status,counts}=task
+  if(status==='draft')return <span className="muted">尚未启动</span>
+  if(task.kind==='failure_patterns')return <span>{counts.repeated} 个重复模式</span>
+  const improvement=task.kind==='improvement'
+  const active=status==='running'||status==='queued'
+  const done=(improvement?task.processed:counts.completed)??0
+  const total=(improvement?task.agent_count:task.input_count)??0
+  const progress=active?<><span>已完成 {done} / {total} {improvement?'组':'条'}</span>
+    <progress aria-label={task.name+(improvement?'生成进度':'诊断进度')} max={total||1} value={done}/></>:null
+  if(active&&(!counts.failed&&!counts.review_pending||improvement))return progress
+  if(improvement)return <span>{task.suggestions??0} 条建议</span>
+  if(!counts.failed&&!counts.pending&&!counts.review_pending){
+    const reviewed=counts.reviewed??0,waived=counts.review_waived??0
+    return <span>{[reviewed?`已复核 ${reviewed} 条`:'',waived?`免复核 ${waived} 条`:''].filter(Boolean).join(' · ')||`已分析 ${done} 条`}</span>
+  }
+  return <>{progress}<div className="task-next">
+    {counts.failed>0?<a href={href+'?diagnosis=failed'}>{counts.failed} 条分析失败</a>:null}
+    {counts.pending>0?<a href={href+'?diagnosis=pending'}>{counts.pending} 条待分析</a>:null}
+    {counts.review_pending>0?<a href={href+'?review=pending'}>{counts.review_pending} 条待复核</a>:null}
+  </div></>
+}
+
 export default function TaskList(){
   const {version,refresh,busy}=useWorkspace(),{data:tasks,error}=useResource<AnalysisTask[]>('/tasks?kind=all',version,2500)
   const [search,setSearch]=useState(lastFilters.search),[status,setStatus]=useState(lastFilters.status),[kind,setKind]=useState(lastFilters.kind)
   const [requestedPage,setPage]=useState(1),[pageSize,setPageSize]=useState(10)
   const [selected,setSelected]=useState<ReadonlySet<string>>(new Set())
   function updateFilters(next:Partial<typeof lastFilters>){lastFilters={...lastFilters,...next};setSearch(lastFilters.search);setStatus(lastFilters.status);setKind(lastFilters.kind);setPage(1);setSelected(new Set())}
-  const filtered=(tasks??[]) .filter(t=>(kind==='all'||(t.kind??'diagnosis')===kind)&&(`${t.name} ${t.agent} ${t.agent_names??''} ${t.version}`.toLowerCase().includes(search.trim().toLowerCase()))&&(status==='all'||status==='attention'&&(t.status==='partial'||t.status==='failed'||t.status==='insufficient'||t.status==='pending'||t.counts.failed>0||t.counts.review_pending>0)||status===t.status))
+  const keyword=search.trim().toLowerCase()
+  const matches=(tasks??[]).filter(t=>(kind==='all'||(t.kind??'diagnosis')===kind) &&
+    (!keyword||[t.name,displayTaskName(t.name,t.kind==='improvement'),t.agent,t.agent_names,t.version]
+      .some(value=>value?.toLowerCase().includes(keyword))))
+  const filters=[
+    {id:'all',label:'全部任务',items:matches},
+    {id:'attention',label:'需处理',items:matches.filter(needsAttention)},
+    {id:'completed',label:'已完成',items:matches.filter(t=>t.status==='completed')},
+    {id:'draft',label:'草稿',items:matches.filter(t=>t.status==='draft')},
+  ]
+  const filtered=filters.find(item=>item.id===status)?.items??matches
   const selectedTasks=filtered.filter(task=>selected.has(task.id))
   const selectedIds=new Set(selectedTasks.map(task=>task.id))
   const pages=Math.max(1,Math.ceil(filtered.length/pageSize)),page=Math.min(requestedPage,pages)
@@ -34,11 +80,15 @@ export default function TaskList(){
       return next
     })
   }
-  return <><div className="ws-heading"><div><h1>分析任务</h1><p>查看轨迹诊断和基于诊断证据生成的改进建议。</p></div><div className="ws-actions">
+  return <><div className="ws-heading"><h1>分析任务</h1><div className="ws-actions">
     <a className="primary" href="#/tasks/new"><Plus size={16}/>新建诊断任务</a>
     <a className="primary" href="#/tasks/improvements/new"><Plus size={16}/>新建改进建议任务</a></div></div>
   <div className="ws-toolbar">
-    <div className="ws-segments">{[['all','全部任务'],['attention','需处理'],['completed','已完成'],['draft','草稿']].map(([id,label])=><button key={id} className={status===id?'active':''} aria-pressed={status===id} onClick={()=>updateFilters({search,status:id})}>{label}</button>)}</div>
+    <div className="ws-segments" role="group" aria-label="任务状态">
+      {filters.map(({id,label,items})=><button key={id} className={status===id?'active':''} aria-pressed={status===id}
+        aria-label={label} aria-description={tasks?items.length+' 个任务':undefined}
+        onClick={()=>updateFilters({status:id})}>{label}{tasks?<span className="ws-segment-count">{items.length}</span>:null}</button>)}
+    </div>
     <div className="ws-actions">
       <select aria-label="任务类型" value={kind} onChange={event=>updateFilters({kind:event.target.value})}>
         <option value="all">全部任务类型</option>
@@ -60,23 +110,20 @@ export default function TaskList(){
   <section className="ws-surface ws-table-frame ws-task-frame" aria-busy={!tasks && !error}>
     <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="分析任务表格" tabIndex={0}>
       <table className="ws-task-table">
-        <thead><tr><th>任务 / Agent</th><th>轨迹数</th><th>最新状态</th><th>处理进度或结果</th><th>创建时间</th><th>操作</th></tr></thead>
+        <thead><tr><th>任务 / Agent</th><th>轨迹数</th><th>最新状态</th><th>进度与待办</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>{currentPage.map(t=>{
           const pattern=t.kind==='failure_patterns'
           const improvement=t.kind==='improvement'
           const href=pattern?patternTaskPath(t.id):improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
-          const label=pattern?'历史失败模式':improvement?'改进建议 · '+t.agent_count+' 个 Agent':['轨迹诊断',t.agent,t.version].filter(Boolean).join(' · ')
+          const label=taskContext(t)
           return <tr key={t.id}><td><div className="ws-task-start">
             <input type="checkbox" aria-label={`选择任务 ${t.name}`} checked={selectedIds.has(t.id)} disabled={busy} onChange={event=>selectTasks([t.id],event.target.checked)}/>
-            <div><a className="ws-task-name" href={href} title={t.name}>{t.name}</a><small title={label}>{label}</small></div>
+            <div><a className="ws-task-name" href={href} title={t.name}>{displayTaskName(t.name,improvement)}</a>{label?<small title={t.agent_names||label}>{label}</small>:null}</div>
           </div></td>
-          <td data-label="轨迹数">{t.input_count} 条{improvement?<small>纳入 {t.included} 条</small>:null}</td>
+          <td data-label="轨迹数">{t.input_count} 条{improvement&&t.included!=null&&t.included!==t.input_count?<small>纳入 {t.included} 条</small>:null}</td>
           <td data-label="状态"><Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:undefined}</Badge>
-            {t.counts.failed?<small className="ws-error">{t.counts.failed} 条分析失败</small>:null}</td>
-          <td data-label="处理进度或结果">{t.status==='draft'?<span>尚未启动</span>:pattern?<span>{t.counts.repeated} 个重复模式</span>:
-            <><span>{improvement?(['running','queued'].includes(t.status)?`已处理 ${t.processed} / ${t.agent_count} 组`:`${t.suggestions} 条建议`):`${t.counts.completed??0} / ${t.input_count}`}</span>
-              <progress aria-label={t.name+(improvement?'生成进度':'诊断进度')} max={(improvement?t.agent_count:t.input_count)||1}
-                value={(improvement?t.processed:t.counts.completed)??0}/></>}</td>
+          </td>
+          <td data-label="进度与待办"><TaskResult task={t} href={href}/></td>
           <td className="muted" data-label="创建时间">{dateLabel(t.created_at)}</td>
           <td><div className="ws-actions"><a href={href}>查看</a>
             {!pattern?<CopyTask id={t.id} kind={improvement?'improvement':'diagnosis'} name={t.name}/>:null}

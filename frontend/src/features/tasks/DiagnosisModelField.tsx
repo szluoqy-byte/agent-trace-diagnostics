@@ -34,7 +34,7 @@ export default function DiagnosisModelField({options, onChange, disabled, label=
         disabled={disabled || loading || !!error || !items.length}>
         <option value="" disabled>{loading ? '正在加载模型…' : '请选择'+label}</option>
         {items.map(item => <option key={item.id} value={item.id}>
-          {item.name} · {item.model}{item.is_default ? '（默认）' : ''}
+          {item.name===item.model?item.model:item.name+' · '+item.model}{item.is_default ? '（默认）' : ''}
         </option>)}
       </select>
     </label>

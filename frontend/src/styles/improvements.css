@@ -1,3 +1,6 @@
+.ws-run-row .imp-result-summary{gap:16px;color:#62718a;font-size:14px}
+.imp-result-summary strong{color:#263652;font-size:16px}
+.imp-result-high{color:#9f3723;font-weight:600}
 .imp-range,.imp-detail { --imp-pad:clamp(16px,1.35vw,28px); font-size:clamp(14px,.8vw,16px); }
 .imp-range { display:flex; flex-direction:column; gap:14px; min-width:0; }
 .imp-range :is(h2,p) { margin:0; }
@@ -14,11 +17,6 @@
 .imp-picker .ws-filters input { flex:1; }
 .imp-range header { display:flex; justify-content:space-between; align-items:center; }
 .imp-range header button { gap:6px; display:inline-flex; align-items:center; }
-.imp-metrics { display:grid; grid-template-columns:repeat(4,1fr); background:#f5f7fc; padding:16px 0; border-radius:8px; }
-.imp-metrics div { padding:0 var(--imp-pad); display:grid; gap:6px; color:#566782; }
-.imp-metrics div + div { border-left:1px solid var(--border); }
-.imp-metrics strong { font-size:1.65em; color:#223451; font-variant-numeric:tabular-nums; }
-.imp-metrics div:nth-child(2) strong { color:var(--accent); }
 .imp-switch { align-self:flex-start; }
 .imp-exclusions { display:flex; flex-wrap:wrap; gap:6px; max-height:15dvh; overflow:auto; }
 .imp-exclusions button:hover { color:var(--accent); background:#edf1ff; }
@@ -56,7 +54,6 @@
 .improvement-inventory .ws-table-scroll>p { padding:16px; }
 @media(max-height:850px) {
   .imp-range { gap:12px; }
-  .imp-metrics { padding:10px 0; }
 }
 @media(max-width:1380px) {
   .imp-range .ws-page-numbers { display:none; }

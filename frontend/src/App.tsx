@@ -67,7 +67,6 @@ export default function App(){
       <a href="#/library" aria-current={!settingsPage&&libraryActive?'page':undefined}>轨迹库</a>
       <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'?'page':undefined}>分析任务</a>
       <a href="#/playground" aria-current={!settingsPage&&url.pathname==='/playground'?'page':undefined}>Playground</a>
-      <a href="#/knowledge" aria-current={!settingsPage&&url.pathname==='/knowledge'?'page':undefined}>诊断知识库</a>
       <div className="ws-sidebar-bottom">
         <a href="#/settings" aria-label="系统设置" aria-current={settingsPage?'page':undefined} onClick={event=>{
           if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
@@ -90,6 +89,6 @@ export default function App(){
     :page==='playground'?<Suspense fallback={<p role="status">正在加载 Playground…</p>}>
       <Playground key={url.searchParams.get('trace')} traceId={url.searchParams.get('trace')} initialSpan={url.searchParams.get('span')}/>
     </Suspense>
-    :planned?<><div className="ws-heading"><h1>{planned}</h1></div><section className="ws-surface empty"><p>待规划</p></section></>
+    :planned?<><div className="ws-heading"><h1>{planned}</h1></div><section className="ws-surface empty"><p>诊断知识库尚未开放。</p><a href="#/tasks">查看已有分析任务</a></section></>
     :<div className="empty"><h1>页面不存在</h1><p>请检查链接，或返回轨迹库。</p><a href="#/library">返回轨迹库</a></div>}</div>:null}</main></div></div></WorkspaceContext>
 }

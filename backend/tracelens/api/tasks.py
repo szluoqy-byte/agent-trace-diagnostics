@@ -131,7 +131,9 @@ def attach_task_routes(app, store, settings, job_view):
         current = runs[0] if runs else None
         rows = store.run_rows(current['id']) if current else inputs(task['id'])
         totals = summary(rows)
+        agents = dict.fromkeys(r['agent_name'] for r in rows if r.get('agent_name'))
         return {**{key: value for key, value in task.items() if key != 'draft_auto_feedback'},
+                'agent_names': ' '.join(agents), 'agent_count': len(agents),
                 'runs': [{**current, **totals, 'read_only': False}] if current else [],
                 'latest_run_id': current['id'] if current else None,
                 'input_count': len(rows), 'formats': sorted({r['input_format'] for r in rows}),

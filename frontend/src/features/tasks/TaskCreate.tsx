@@ -1,4 +1,5 @@
-import {copyName,PromptLanguage,TaskCreateHeader,TaskSubmit} from './TaskControls'
+import {copyName,diagnosisName,displayTaskName} from './taskNames'
+import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from './TaskControls'
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel} from '../../types'
@@ -13,29 +14,31 @@ import type {LibrarySelection} from '../traces/libraryState'
 import {useTrajectoryFormats,useResource,useWorkspace} from '../../workspace'
 import type {AnalysisTask,ImportPreview} from '../../workspace'
 
-export default function TaskCreate({source,library}:{source:string|null;library?:{items:LibrarySelection[];back:string;onCreated:()=>void}}){
+type Props={source:string|null;library?:{items:LibrarySelection[];back:string;onCreated:()=>void}}
+
+export default function TaskCreate(props:Props){
+  const {data:original,error}=useResource<AnalysisTask>(props.source?`/tasks/${props.source}`:null)
+  if(props.source&&!original)return <div className="empty">
+    {error?<><p className="error-inline" role="alert">{error}</p><a href="#/tasks">返回分析任务</a></>:'正在读取来源任务…'}
+  </div>
+  return <CreateForm {...props} original={original}/>
+}
+
+function CreateForm({source,library,original}:Props & {original:AnalysisTask|null}){
   const {formatLabel,uploadDescription} = useTrajectoryFormats()
-  const {busy,action,go}=useWorkspace(),{data:original,error:sourceError}=useResource<AnalysisTask>(source?`/tasks/${source}`:null)
-  const today=new Date().toLocaleDateString('sv-SE')
-  const [name,setName]=useState(`轨迹分析 · ${today}`),[promptLanguage,setPromptLanguage]=useState<'en'|'zh'>('zh')
-  const [diagnosisMode,setDiagnosisMode]=useState<DiagnosisLevel>(defaultDiagnosisLevel)
-  const [modelId,setModelId]=useState('')
+  const {busy,action,go}=useWorkspace()
+  const savedModel=original?.runs?.[0]?.config.model_connection_id
+  const [customName,setName]=useState<string|null>(null)
+  const [promptLanguage,setPromptLanguage]=useState<'en'|'zh'>(original?original.prompt_language??'en':'zh')
+  const [diagnosisMode,setDiagnosisMode]=useState<DiagnosisLevel>(original?diagnosisLevelFor(original.diagnosis_mode):defaultDiagnosisLevel)
+  const [modelId,setModelId]=useState(original?.model_connection_id??(typeof savedModel==='string'?savedModel:''))
   const models=useDiagnosisModels(modelId)
   const canStart=!!models.selected&&!models.error
   const [files,setFiles]=useState<File[]>([]),[preview,setPreview]=useState<ImportPreview|null>(null),[excluded,setExcluded]=useState<string[]>([])
   const [fallback,setFallback]=useState(''),[parsing,setParsing]=useState(false),[error,setError]=useState('')
   const [deviation,setDeviation]=useState('')
   const [submitError,setSubmitError]=useState('')
-  const loadedSource=useRef(''),generation=useRef(0)
-  useEffect(()=>{
-    if(!original||loadedSource.current===original.id)return
-    loadedSource.current=original.id
-    const savedModel=original.runs?.[0]?.config.model_connection_id
-    setName(copyName(original.name))
-    setModelId(original.model_connection_id??(typeof savedModel==='string'?savedModel:''))
-    setPromptLanguage(original.prompt_language??'en')
-    setDiagnosisMode(diagnosisLevelFor(original.diagnosis_mode))
-  },[original])
+  const generation=useRef(0)
   useEffect(()=>()=>{generation.current++},[])
   async function parse(next:File[], nextExcluded:string[]) {
     setSubmitError('')
@@ -77,7 +80,9 @@ export default function TaskCreate({source,library}:{source:string|null;library?
   const total=library?library.items.length:source?original?.input_count??0:rows.length
   const libraryUnknown = library?.items.some(row => row.outcome === 'unknown')
   const libraryRunning = library?.items.some(row => isAnalyzing(row.diagnosis))
-  const valid=!!name.trim()&&total>0&&!unknown&&!libraryUnknown&&!invalid&&!parsing&&!models.loading&&!models.missing&&!models.error&&(!source||!!original&&!sourceError)
+  const suggested=original?copyName(original.name):diagnosisName(library?.items??rows,included)
+  const name=customName?.trim()||suggested
+  const valid=total>0&&!unknown&&!libraryUnknown&&!invalid&&!parsing&&!models.loading&&!models.missing&&!models.error
   const failed=library?library.items.filter(r=>r.outcome==='failed').length:source?original?.counts.business_failed??0:rows.filter(r=>r.outcome==='failed'||r.outcome==='unknown'&&fallback==='failed').length
   const succeeded=library?library.items.filter(r=>r.outcome==='succeeded').length:source?original?.counts.business_succeeded??0:rows.filter(r=>r.outcome==='succeeded'||r.outcome==='unknown'&&fallback==='succeeded').length
   async function create(start:boolean){
@@ -89,31 +94,101 @@ export default function TaskCreate({source,library}:{source:string|null;library?
       ...inputs,start}),start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
     if(result){library?.onCreated();go(`/tasks/${result.task_id}${result.run_id?'?run='+result.run_id:''}`)}
   }
-  const analysisFields = <>
-    <DiagnosisDepthField value={diagnosisMode} onChange={setDiagnosisMode} disabled={busy}/>
-    <DiagnosisModelField options={models} onChange={setModelId} disabled={busy}/>
-    <p className="ws-help">每次启动分析时，系统会保存当次使用的模型和运行参数。</p>
-    <PromptLanguage value={promptLanguage} onChange={setPromptLanguage}/>
+  const successOnly=total>0&&total===succeeded
+  const missing=total-failed-succeeded
+  const outcomes=[failed&&`失败 ${failed} 条`,succeeded&&`成功 ${succeeded} 条`,missing>0&&`待补充 ${missing} 条`]
+    .filter(Boolean).join(' · ')
+  const issue=parsing?'正在校验文件…':invalid?'请修正或排除有错误的文件。':
+    !total?'请先选择轨迹。':unknown||libraryUnknown?'请补齐未知业务结果。':
+    libraryRunning?'部分轨迹正在分析，请调整选择。':!models.loading&&!canStart?'选择可用模型后才能启动分析。':''
+  return <>
+    <TaskCreateHeader kind="diagnosis" copy={!!source} back={library?.back}/>
+    <div className="ws-create-layout">
+      <div>
+        <section className="ws-surface ws-form-section">
+          <header className="ws-range-heading">
+            <h2><span>1</span>分析范围</h2>
+            {!library?<a href={source?'#/tasks/new':'#/library'}>{source?'上传新文件':'从轨迹库选择'}</a>:null}
+          </header>
+          {library ? total?<details className="library-inputs" open={total<=5}>
+            <summary>已选 {total} 条轨迹</summary>
+            <ul>{library.items.map(row=><li key={row.id}><span>{row.title}</span>
+              <span className="muted">{formatLabel(row.input_format??'')}</span>
+              <span>{row.outcome==='failed'?'业务失败':row.outcome==='succeeded'?'业务成功':'结果未知'}</span>
+            </li>)}</ul>
+          </details>:<p className="muted">返回轨迹库重新选择轨迹。</p>
+          :original?
+            <div className="ws-info"><FileCheck size={18}/><span title={original.name}>沿用「{displayTaskName(original.name)}」的轨迹，分析结果独立保存。</span></div>:<>
+            <TraceFilePicker target="task" pending={parsing} disabled={busy} hasFiles={!!files.length}
+              onFiles={next=>void parse([...files,...next],excluded)}/>
+            <details className="ws-format-help">
+              <summary>查看支持的格式</summary><p>支持 {uploadDescription}。可混合上传。</p>
+            </details>
+            {error?<p role="alert" className="error-inline">{error}</p>:null}
+            {preview?<><div className="ws-preview-summary" role="status">
+              <span><b>{total}</b> 条有效轨迹</span>
+              {includedRows.length>rows.length?<span>已跳过 {includedRows.length-rows.length} 条重复轨迹</span>:null}
+              {unknown?<span className="ws-error">{unknown} 条结果未知</span>:null}
+              {invalid?<span className="ws-error">{invalid} 个文件有错误</span>:null}
+            </div>
+            <div className="ws-table-scroll">
+              <table className="ws-file-table">
+                <thead><tr><th>文件及格式</th><th>识别条数</th><th>校验结果</th><th>操作</th></tr></thead>
+                <tbody>{preview.files.map(f=>{
+                  const skipped=excluded.includes(f.id)
+                  const label=skipped?'重新加入':'排除文件'
+                  return <tr key={f.id} className={skipped?'ws-excluded':''}>
+                    <td>{f.name}<small>{f.formats.map(formatLabel).join('、')}</small></td>
+                    <td>{f.count} 条</td>
+                    <td>{skipped?'已排除':f.errors.length?<div className="ws-error">{uiText(f.errors[0])}</div>:<BadgeOk/>}</td>
+                    <td>
+                      <button type="button" className="text-button" aria-label={label+' '+f.name} disabled={parsing||busy}
+                        onClick={()=>setExcluded(old=>skipped?old.filter(x=>x!==f.id):[...old,f.id])}>{label}</button>
+                      <button type="button" className="text-button ws-remove-file" aria-label={'移除 '+f.name}
+                        disabled={parsing||busy} onClick={()=>removeFile(f.id)}>移除</button>
+                    </td>
+                  </tr>
+                })}</tbody>
+              </table>
+            </div>
+            {hasUnknown?<>
+              <label className="ws-outcome-label">补充缺失的业务结果
+                <select value={fallback} onChange={e=>setFallback(e.target.value)}>
+                  <option value="">请选择业务结果</option>
+                  <option value="failed">将未知项标记为业务失败</option>
+                  <option value="succeeded">将未知项标记为业务成功</option>
+                </select>
+              </label>
+              {fallback==='failed'?<OutcomeDeviationField value={deviation} onChange={setDeviation}
+                disabled={busy||parsing} shared={includedRows.filter(row=>row.outcome==='unknown').length>1}/>:null}
+            </>:null}</>:null}
+          </>}
+        </section>
+        <section className="ws-surface ws-form-section">
+          <h2><span>2</span>分析配置</h2>
+          {successOnly?<p className="ws-info">业务成功的轨迹将评估执行效率和异常恢复。</p>:
+            <DiagnosisDepthField value={diagnosisMode} onChange={setDiagnosisMode} disabled={busy}/>}
+          <div className="ws-model-options">
+            <div><DiagnosisModelField options={models} onChange={setModelId} disabled={busy}/></div>
+            <PromptLanguage value={promptLanguage} onChange={setPromptLanguage}/>
+          </div>
+        </section>
+      </div>
+      <aside className="ws-surface ws-start-summary">
+        <TaskNameField custom={customName} suggested={suggested} onChange={setName}/>
+        <dl>
+          <dt>轨迹数量</dt><dd>{total} 条</dd>
+          {total?<><dt>业务结果</dt><dd>{outcomes}</dd></>:null}
+          {successOnly?<><dt>分析方式</dt><dd>过程质量评估</dd></>:<><dt>诊断等级</dt><dd>{diagnosisDepthLabel(diagnosisMode)}</dd></>}
+          <dt>诊断模型</dt><dd>{models.loading?'加载中…':models.selected?.model??'未选择'}</dd>
+          <dt>提示词语言</dt><dd>{promptLanguage==='zh'?'中文':'English'}</dd>
+        </dl>
+        {issue?<p className={invalid||unknown||libraryUnknown||libraryRunning?'ws-error':'muted'}>{issue}</p>:null}
+        {submitError?<p className="error-inline" role="alert">{submitError}</p>:null}
+        <TaskSubmit ready={valid} canStart={canStart&&!libraryRunning} onCreate={create} label="创建并开始分析"/>
+        <p className="ws-help">启动后将向所选模型发送轨迹。保存草稿不会调用模型。</p>
+      </aside>
+    </div>
   </>
-
-  return <><TaskCreateHeader kind="diagnosis" copy={!!source} back={library?.back}
-    description={source?'沿用原任务的轨迹和分析配置，副本独立保存。':library?'为选中的轨迹确认分析配置。':'添加待诊断的轨迹，校验通过后可立即开始分析或保存草稿。'}/>
-  <div className="ws-create-layout"><div><section className="ws-surface ws-form-section"><h2><span>1</span>任务信息</h2><label>任务名称<input value={name} maxLength={100} onChange={e=>setName(e.target.value)} required/></label></section>
-  <section className="ws-surface ws-form-section"><h2><span>2</span>分析范围</h2>{library?<>
-        {total?<details className="library-inputs"><summary>已选 {total} 条轨迹 · 业务失败 {failed} · 业务成功 {succeeded}</summary>
-          <ul>{library.items.map(row => <li key={row.id}>{row.title} <span className="muted">· {formatLabel(row.input_format ?? '')}</span></li>)}</ul>
-        </details>:<p className="muted">请先在轨迹库选择本次分析的轨迹。</p>}
-        {libraryUnknown ? <p className="ws-warning">请先补齐所选轨迹的业务结果。</p> : null}
-        {libraryRunning ? <p className="ws-warning">所选轨迹中有记录正在分析，请返回轨迹库调整选择。</p> : null}
-      </>:source?<><div className="ws-info"><FileCheck size={18}/><span>来源任务：{original?.name??'正在读取…'}<br/>沿用来源任务的轨迹范围。诊断、建议和复核记录按任务独立保存。</span></div>{sourceError?<p role="alert" className="error-inline">{sourceError}</p>:null}<p className="muted">共 {total} 条轨迹 · {original?.formats.map(formatLabel).join('、')}</p><a href="#/tasks/new">上传新文件</a></>:<><p className="muted">支持 {uploadDescription}。可混合上传。</p><a className="library-source-link" href="#/library">从轨迹库选择</a>
-        <TraceFilePicker target="task" pending={parsing} disabled={busy} hasFiles={!!files.length}
-          onFiles={next => void parse([...files, ...next], excluded)}/>
-        <p className="ws-help">上传和校验在本地完成。缺少业务结果的轨迹需要在保存前补齐。</p>
-  {error?<p role="alert" className="error-inline">{error}</p>:null}
-  {preview?<><div className="ws-preview-summary" role="status"><span><b>{total}</b> 条有效轨迹</span><span>{includedRows.length-rows.length} 条重复，自动跳过</span><span className={unknown?'ws-error':''}>{unknown} 条结果未知</span><span className={invalid?'ws-error':''}>{invalid} 个文件有错误</span></div><div className="ws-table-scroll"><table className="ws-file-table"><thead><tr><th>文件及格式</th><th>识别条数</th><th>校验结果</th><th>操作</th></tr></thead><tbody>{preview.files.map(f=><tr key={f.id} className={excluded.includes(f.id)?'ws-excluded':''}><td>{f.name}<small>{f.formats.map(formatLabel).join('、')}</small></td><td>{f.count} 条</td><td>{excluded.includes(f.id)?'已排除':f.errors.length?<div className="ws-error">{uiText(f.errors[0])}</div>:<BadgeOk/>}</td><td><button className="text-button" aria-label={`${excluded.includes(f.id)?'重新加入':'排除文件'} ${f.name}`} disabled={parsing||busy} onClick={()=>setExcluded(old=>old.includes(f.id)?old.filter(x=>x!==f.id):[...old,f.id])}>{excluded.includes(f.id)?'重新加入':'排除文件'}</button>{files.length?<button type="button" className="text-button ws-remove-file" aria-label={`移除 ${f.name}`} disabled={parsing||busy} onClick={()=>removeFile(f.id)}>移除</button>:null}</td></tr>)}</tbody></table></div>{hasUnknown?<><label className="ws-outcome-label">补充缺失的业务结果<select value={fallback} onChange={e=>setFallback(e.target.value)}><option value="">请选择业务结果</option><option value="failed">将未知项标记为业务失败</option><option value="succeeded">将未知项标记为业务成功</option></select></label><p className="ws-help">此设置仅应用于缺少业务结果的轨迹。</p>
-    {fallback==='failed'?<OutcomeDeviationField value={deviation} onChange={setDeviation} disabled={busy||parsing} shared={includedRows.filter(row=>row.outcome==='unknown').length>1}/>:null}
-  </>:null}</>:null}</>}
-  </section><section className="ws-surface ws-form-section"><h2><span>3</span>分析配置</h2>{analysisFields}</section></div>
-  <aside className="ws-surface ws-start-summary"><span className="ws-eyebrow">本次任务</span><h2>{name||'未命名任务'}</h2><dl><dt>轨迹数量</dt><dd>{total} 条</dd><dt>业务失败 / 成功</dt><dd>{failed} / {succeeded}</dd><dt>诊断等级</dt><dd>{diagnosisDepthLabel(diagnosisMode)}</dd><dt>诊断模型</dt><dd>{models.missing?'原模型不可用，请重新选择':models.selected?.model??'未选择'}</dd><dt>提示词语言</dt><dd>{promptLanguage==='zh'?'中文':'English'}</dd></dl><p className={invalid||unknown?'ws-error':'muted'}>{parsing?'正在校验数据…':invalid?'请修正或排除有格式错误的文件。':!total?'请选择至少一条通过校验的轨迹。':unknown?'请补齐未知业务结果。':libraryUnknown?'请补齐未知业务结果。':libraryRunning?'包含正在分析的轨迹。':!name.trim()?'请填写任务名称。':'轨迹已就绪。'}</p>{submitError?<p className="error-inline" role="alert">{submitError}</p>:null}<TaskSubmit ready={valid} canStart={canStart&&!libraryRunning} onCreate={create} label="创建并开始分析"/><p className="ws-help">开始分析后，所选轨迹将发送至配置的模型服务。</p></aside></div></>
 }
 function BadgeOk(){return <span className="ws-badge completed">校验通过</span>}

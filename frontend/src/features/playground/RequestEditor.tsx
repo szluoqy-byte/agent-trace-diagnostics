@@ -60,7 +60,7 @@ export default function RequestEditor({text,body,parseError,disabled,seed,previe
   return <section className="ws-surface playground-panel" aria-label="调试请求">
     <div className="pg-panel-bar">
       {json?<button className="text-button" disabled={!body} onClick={()=>setAdvanced(false)}>
-        <ArrowLeft size={15}/>返回消息</button>:<strong>提示词与上下文</strong>}
+        <ArrowLeft size={15}/>返回消息</button>:<strong>提示词与上下文{body?<span className="pg-request-count"> {body.messages.length} 条消息</span>:null}</strong>}
       <div className="pg-links">
         {text!==seed?<button className="text-button" disabled={disabled} onClick={()=>change(seed)} title="还原请求"><RotateCcw size={14}/>还原</button>:null}
         {json?<button className="text-button" onClick={()=>body&&change(display(body))} disabled={!body||disabled}>格式化</button>:<>
@@ -77,7 +77,8 @@ export default function RequestEditor({text,body,parseError,disabled,seed,previe
       {!json&&body?<MessageContext body={body} disabled={disabled} focusLast={focusLast} search={search}
         update={value=>change(display(value))}/>:<JsonEditor text={text} disabled={disabled} change={change}/>}
     </div>
-    {source&&(!capture||capture.mode==='partial'||capture.unsupported.length>0)?<footer className="pg-panel-footer">
+    {source&&(!capture||capture.mode!=='captured'||capture.unsupported.length>0)?<footer className="pg-panel-footer">
+      {capture?.mode==='reconstructed'?<span>根据调用快照重建</span>:null}
       {capture?.mode==='partial'?<strong>采集不完整，请核对并补齐请求</strong>:!capture?
         source.parameters.messages.length?'仅带入可用输入，请核对':'未采集模型请求，请手动填写':null}
       {capture?.unsupported.length?<details><summary>未带入 {capture.unsupported.length} 个字段</summary>{capture.unsupported.join('、')}</details>:null}

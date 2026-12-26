@@ -1,8 +1,8 @@
 import {useState} from 'react'
 import {ArrowLeft,Play,SquarePen} from 'lucide-react'
+import {displayTaskName} from '../tasks/taskNames'
 import {dateLabel} from '../../api'
 import DeleteRecord, {traceDeletionBlock} from '../../components/DeleteRecord'
-import {diagnosisDepthLabel} from '../diagnosis/DiagnosisDepthField'
 import TraceDiagnosisDetail, {TraceDiagnosisHeading} from './TraceDiagnosisDetail'
 import {traceSource} from './traceSource'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
@@ -37,9 +37,10 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
   const needsOutcome = trace.data.outcome === 'unknown'
 
   const context = selected ? <>
-    {selected.task_id ? <a href={'#/tasks/' + encodeURIComponent(selected.task_id)}>{selected.task_name ?? '来源任务'}</a> : '独立分析'}
-    {' · ' + [dateLabel(selected.created_at), selected.model,
-      selected.diagnosis_mode && diagnosisDepthLabel(selected.diagnosis_mode)].filter(Boolean).join(' · ')}
+    {selected.task_id ? <a title={selected.task_name??undefined} href={'#/tasks/' + encodeURIComponent(selected.task_id)}>
+      {selected.task_name&&selected.task_name!==trace.data.title?displayTaskName(selected.task_name):'来源任务'}
+    </a> : '独立分析'}
+    <time dateTime={selected.created_at}>{dateLabel(selected.created_at)}</time>
   </> : undefined
   const header = () => <>
     <div className="ws-breadcrumb"><a href={back}>轨迹库</a><span>/</span><span>轨迹详情</span>

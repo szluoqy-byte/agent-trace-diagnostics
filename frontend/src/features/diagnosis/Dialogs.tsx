@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import OptionalText from '../../components/OptionalText'
 import { Download } from 'lucide-react'
 import {Dialog} from '../../components/Dialog'
 import {engineForAlgorithm, engineLabel, engines} from '../../branding'
@@ -54,20 +55,26 @@ export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; message
         <label>复核决定<select value={value.decision} disabled={busy} onChange={event=>chooseDecision(event.target.value)}>
           <option value="confirmed">确认模型结论</option><option value="modified">修改结论</option><option value="rejected">驳回结论</option>
         </select></label>
-        <p className="muted">{value.decision==='confirmed'?'确认后保留模型的关键步骤、分类和结论。可以补充复核说明。':value.decision==='rejected'?'驳回会清空关键步骤。可在结论和说明中记录判断依据。':'人工结论单独保存，可以随时查看模型原始结论。'}</p>
-        <div className="form-row">
-          <label>关键步骤（可留空）
-            {steps && canChooseStep
-              ? <select value={value.critical_step??''} disabled={busy} onChange={event=>setValue({...value,critical_step:event.target.value===''?null:Number(event.target.value)})}>
-                  <option value="">未确定</option>{steps.map(step=><option key={step.step} value={step.step}>#{step.step} · {step.role}{step.name?' · '+step.name:''}</option>)}
-                </select>
-              : <input type="number" min="0" step="1" readOnly={!canChooseStep} disabled={busy} value={value.critical_step??''}
-                  onChange={event=>setValue({...value,critical_step:event.target.value===''?null:Number(event.target.value)})}/>}
-          </label>
-          <label>根因类别<input maxLength={200} readOnly={!editable} disabled={busy} value={value.category} onChange={event=>setValue({...value,category:event.target.value})}/></label>
-        </div>
-        <label>诊断结论<textarea required maxLength={5000} rows={4} readOnly={!editable} disabled={busy} value={value.summary} onChange={event=>setValue({...value,summary:event.target.value})}/></label>
-        <label>复核说明<textarea maxLength={5000} rows={3} disabled={busy} placeholder="记录判断依据、待补充证据或后续验证计划" value={value.notes} onChange={event=>setValue({...value,notes:event.target.value})}/></label>
+        {!editable?<div className="review-conclusion">
+          <strong>{value.critical_step!=null?'关键步骤 #'+value.critical_step:'未定位关键步骤'}</strong>
+          {value.category?<span>{value.category}</span>:null}
+          <p>{value.summary}</p>
+        </div>:<>
+          {value.decision==='rejected'?<p className="muted">驳回将清空关键步骤，原始诊断仍可查看。</p>:null}
+          <div className="form-row">
+            {canChooseStep?<label>关键步骤（可留空）
+              {steps?<select value={value.critical_step??''} disabled={busy}
+                onChange={event=>setValue({...value,critical_step:event.target.value===''?null:Number(event.target.value)})}>
+                <option value="">未确定</option>{steps.map(step=><option key={step.step} value={step.step}>#{step.step} · {step.role}{step.name?' · '+step.name:''}</option>)}
+              </select>:<input type="number" min="0" step="1" disabled={busy} value={value.critical_step??''}
+                onChange={event=>setValue({...value,critical_step:event.target.value===''?null:Number(event.target.value)})}/>}
+            </label>:null}
+            <label>根因类别<input maxLength={200} disabled={busy} value={value.category} onChange={event=>setValue({...value,category:event.target.value})}/></label>
+          </div>
+          <label>诊断结论<textarea required maxLength={5000} rows={4} disabled={busy} value={value.summary} onChange={event=>setValue({...value,summary:event.target.value})}/></label>
+        </>}
+        <OptionalText label="复核说明" value={value.notes} maxLength={5000} disabled={busy}
+          placeholder="判断依据、待补充证据或验证计划" onChange={notes=>setValue({...value,notes})}/>
         {error?<p className="error-inline" role="alert">{error}</p>:null}
       </div>
       <footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button className="primary" disabled={busy||!value.summary.trim()}>{busy?'保存中…':'保存复核'}</button></footer>

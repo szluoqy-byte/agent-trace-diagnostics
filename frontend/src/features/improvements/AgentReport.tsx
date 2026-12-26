@@ -48,7 +48,7 @@ export default function AgentReport({report, selected, expanded, onSelect}: {
     </nav> : null}
     <section className="ws-surface ws-content-scroll improvement-agent" key={report.id + group.key}>
       <header><h3 title={group.agent.agent_id}>{group.agent.name}</h3>
-        <p>纳入 {group.count} 条{group.human != null ? `（人工 ${group.human} · AI ${group.count-group.human}）` : ''}
+        <p>{group.human!=null?`人工结论 ${group.human} 条 · AI 结论 ${group.count-group.human} 条`:`纳入 ${group.count} 条`}
           {issues.length?` · ${issues.length} 个问题`:null}
           {!allCases?` · 抽样 ${group.samples.length} 条`:representatives.size?` · 代表证据 ${representatives.size} 条`:null}
           {result?.suggestions ? ` · 建议引用 ${cited.size} 条` : ''}

@@ -6,6 +6,7 @@ export default function TraceFilePicker({target, onFiles, pending, disabled=fals
   target:'library'|'task'; onFiles:(files:File[])=>void; pending:boolean; disabled?:boolean; hasFiles?:boolean
 }) {
   const {formats, uploadAccept} = useTrajectoryFormats()
+  const extensions=Array.from(new Set(formats.flatMap(format=>format.extensions))).map(ext=>ext.slice(1).toUpperCase())
   const templates = formats.flatMap(({id,template}) => template ? [{id,...template}] : [])
   const input = useRef<HTMLInputElement>(null)
   const limitsId = useId()
@@ -43,11 +44,11 @@ export default function TraceFilePicker({target, onFiles, pending, disabled=fals
       }}>
       <Upload size={26} aria-hidden="true"/>
       <strong aria-live="polite">{pending ? progress : dragging ? '松开以添加文件' : '将轨迹文件拖到此处'}</strong>
-      <span id={limitsId}>单个文件最多 10 MB，每次上传最多 20 MB，{library ? '每批最多 50 条轨迹' : '每个任务最多 500 条轨迹'}</span>
+      <span id={limitsId}>{extensions.length?extensions.join(' / ')+' · ':null}单文件 10 MB，单次共 20 MB，{library ? '每批最多 50 条轨迹' : '每个任务最多 500 条轨迹'}</span>
       <span className="primary">{buttonText}</span>
     </button>
     {templates.length ? <div className="ws-template-links" role="group" aria-label="下载轨迹模板">
-      <span>没有轨迹文件？下载模板</span>
+      <span>下载模板</span>
       {templates.map(({id,file,label})=><a key={id} href={'/templates/'+encodeURIComponent(file)} download>{label}</a>)}
     </div> : null}
   </div>

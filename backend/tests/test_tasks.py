@@ -41,6 +41,21 @@ def complete(store, task):
         store.update(row['job_id'],status='completed',stage='诊断完成',progress=100,result=demo_report())
 
 
+def test_task_list_has_distinct_trace_agents_for_drafts_and_runs(tmp_path):
+    from test_task_improvements import delegated_trace, otel_trace
+
+    app, client, ids = setup(tmp_path, count=1)
+    for trace in (delegated_trace(), otel_trace(), otel_trace('f' * 32)):
+        ids.append(app.state.store.add_trace(trace)['id'])
+    create(client, ids)
+    create(client, ids, start=True)
+    tasks = client.get('/api/tasks?kind=all').json()
+    assert len(tasks) == 2
+    for task in tasks:
+        assert task['agent_count'] == 2
+        assert task['agent_names'] == 'dispatcher refund-assistant'
+
+
 def test_task_create_pagination_filter_export_and_restart(tmp_path):
     app,client,ids=setup(tmp_path)
     draft=create(client,ids,auto_feedback=True,diagnosis_mode='trajdebug')

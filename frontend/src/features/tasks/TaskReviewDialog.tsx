@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {post} from '../../api'
 import {useWorkspace} from '../../workspace'
+import OptionalText from '../../components/OptionalText'
 import {Dialog} from '../../components/Dialog'
 
 const decisions = {
@@ -45,13 +46,12 @@ export default function TaskReviewDialog({path, ids, onClose, onUpdated}: {
           <ul className="task-review-skipped" aria-label="跳过的轨迹">{result.skipped.map(item =>
             <li key={item.trace_id}><strong>{item.title}</strong><span>{item.reason}</span></li>)}</ul>
         </> : <>
-          <p>将对已选的 {ids.length} 条轨迹应用同一复核操作，包括跨页选择。</p>
+          <p>已选 {ids.length} 条轨迹，含跨页选择。</p>
           <label>复核决定<select value={decision} disabled={busy} onChange={event => setDecision(event.target.value as Decision)}>
             {Object.entries(decisions).map(([value, {label}]) => <option value={value} key={value}>{label}</option>)}
           </select></label>
           <p className="muted">{decisions[decision].detail} 未完成诊断的轨迹会被跳过。</p>
-          <label>复核说明（选填）<textarea value={notes} maxLength={5000} rows={2} disabled={busy}
-            onChange={event => setNotes(event.target.value)}/></label>
+          <OptionalText label="复核说明" value={notes} maxLength={5000} disabled={busy} onChange={setNotes}/>
         </>}
         {error ? <p className="error-inline" role="alert">{error}</p> : null}
       </div>

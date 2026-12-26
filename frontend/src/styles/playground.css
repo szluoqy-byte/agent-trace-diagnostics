@@ -44,6 +44,7 @@
   display:flex; align-items:center; min-width:0; gap:10px;
 }
 .pg-toolbar { min-height:42px; }
+.pg-request-count{font-size:13px;font-weight:400;margin-left:8px;color:#63738d}
 .pg-toolbar h1 { margin:0 10px 0 0; font-size:clamp(21px,1.25vw,26px); letter-spacing:-.035em; }
 .pg-source { background:none; padding:5px; border:none; color:#566782; font-size:var(--pg-small); gap:7px; max-width:24%; }
 .pg-source svg { flex:none; }

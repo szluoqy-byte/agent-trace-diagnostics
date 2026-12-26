@@ -16,7 +16,7 @@ export default function PatternDetail({id, requestedRun, requestedPattern}: {id:
   const {data: task, error} = useResource<PatternTask>('/pattern-tasks/'+id)
   const runId = requestedRun ?? task?.runs[0]?.id
   return <>
-    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>失败模式分析</span></div>
+    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>历史失败模式分析</span></div>
     {error ? <p className="error-inline" role="alert">{error}</p> : task && runId ?
       <PatternResult key={runId + (requestedPattern ?? '')} task={task} runId={runId} requestedPattern={requestedPattern}/> : <p role="status">正在读取分析任务…</p>}
   </>
@@ -38,7 +38,7 @@ function PatternResult({task, runId, requestedPattern}: {task: PatternTask; runI
 
   return <>
     <div className="ws-heading">
-      <div><h1>{task.name}</h1><p>历史失败模式分析</p></div>
+      <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{task.name}</h1></div>
       <div className="ws-actions">
       <DeleteRecord id={task.id} name={task.name} kind="failure_patterns" onDeleted={()=>go('/tasks',true)}/>
       </div>

@@ -70,7 +70,7 @@ export default function SystemSettings({onBack, initialPurpose = 'diagnosis'}: {
   const [tab, setTab] = useState<SettingsTab>(initialPurpose)
   return <>
     <div className="ws-heading">
-      <div><h1>系统设置</h1><p>管理模型连接和工作区缓存。</p></div>
+      <h1>系统设置</h1>
       {onBack ? <button className="secondary" onClick={onBack}><ArrowLeft size={15}/>返回上一页</button> : null}
     </div>
     <Tabs id="settings-model" label="设置分类" className="ws-tabs settings-model-tabs"
@@ -116,7 +116,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
   return <>
     <section className="ws-surface model-settings" aria-label={diagnosis ? '诊断分析模型列表' : 'Playground 模型列表'}>
       <div className="model-settings-heading">
-        <p>{diagnosis ? '默认诊断模型用于新任务，并提供工作台的并发上限。' : '为后续轨迹回放保存独立的模型连接。'}</p>
+        <p>{diagnosis ? '新任务预选默认模型，并沿用其并发上限。' : '调试模型与诊断模型独立配置。'}</p>
         <button className="primary" onClick={()=>setEditing('new')} disabled={!data || busy}><Plus size={16}/>添加模型配置</button>
       </div>
       {error ? <div className="model-settings-empty" role="alert">{error} <button className="text-button" onClick={refresh}>重新加载</button></div> : null}
@@ -131,12 +131,12 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
                 {item.is_default ? <Badge value="completed">默认模型</Badge> : null}
               </div>
               <dl>
-                <dt>模型标识</dt><dd>{item.model}</dd>
+                {item.model!==item.name?<><dt>模型标识</dt><dd>{item.model}</dd></>:null}
                 <dt>接口地址</dt><dd>{item.base_url}</dd>
                 <dt>响应方式</dt><dd>{item.stream ? '流式' : '非流式'}</dd>
                 <dt>API 密钥</dt><dd>{item.has_key ? '已配置' : '未配置'}</dd>
-                <dt>自定义 Header</dt><dd>{item.has_headers ? '已配置' : '未配置'}</dd>
-                <dt>自定义请求参数</dt><dd>{Object.keys(item.request_parameters ?? {}).length || '未配置'}</dd>
+                {item.has_headers?<><dt>自定义 Header</dt><dd>已配置</dd></>:null}
+                {Object.keys(item.request_parameters??{}).length>0?<><dt>请求参数</dt><dd>{Object.keys(item.request_parameters??{}).length} 项</dd></>:null}
               </dl>
               {runtime ? <details className="model-runtime-summary">
                 <summary>运行参数</summary>
@@ -196,7 +196,7 @@ function StreamMode({stream, onChange, disabled}: {stream:boolean; onChange:(str
       onChange={()=>onChange(false)}/>非流式</label>
     <label className="ws-radio"><input type="radio" name="stream" value="true" checked={stream}
       aria-describedby="model-stream-help" onChange={()=>onChange(true)}/>流式</label>
-    <p id="model-stream-help" className="ws-help">流式接口通过 SSE 分段返回，工作台收齐后展示完整结果。</p>
+    <p id="model-stream-help" className="ws-help">流式请求收齐后一次展示结果。</p>
   </fieldset>
 }
 
@@ -258,6 +258,8 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
   const [result, setResult] = useState<TestResult | null>(null)
   const [saveError, setSaveError] = useState('')
   const locked = busy || testing
+  const connectionName=value.name.trim()||Array.from(value.model.trim()).slice(0,100).join('')
+  const hasOverrides=configuration?.has_headers||!!Object.keys(configuration?.request_parameters??{}).length
 
   function change<K extends keyof typeof value>(field: K, next: typeof value[K]) {
     setValue(old => ({...old, [field]:next}))
@@ -273,7 +275,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
       if (configuration) {
         await post(modelPath(purpose, `/${configuration.id}/test`), {stream:value.stream})
       } else {
-        await post(modelPath(purpose, '/test'), {...value, headers:parseHeaders(value.headers.trim()),
+        await post(modelPath(purpose, '/test'), {...value, name:connectionName, headers:parseHeaders(value.headers.trim()),
           request_parameters:parseRequestParameters(value.request_parameters)})
       }
       setResult({ok:true, message:'连接正常，模型已返回有效的 JSON 对象。'})
@@ -289,7 +291,7 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
     if (locked) return
     setSaveError('')
     const {headers, request_parameters, ...connection} = value
-    const payload: Record<string, unknown> = {...connection, make_default:makeDefault}
+    const payload: Record<string, unknown> = {...connection, name:connectionName, make_default:makeDefault}
     try {
       if (headers.trim()) payload.headers = parseHeaders(headers.trim())
     } catch {
@@ -314,25 +316,28 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
   return <Dialog title={configuration ? '编辑模型配置' : '添加模型配置'} onClose={onClose} busy={locked}>
     <form onSubmit={save}>
       <div className="modal-body model-configuration-form">
-        <label>配置名称<input required autoFocus maxLength={100} value={value.name}
-          disabled={locked} onChange={event=>change('name', event.target.value)}/></label>
-        <label>接口地址<input required type="url" maxLength={2048} value={value.base_url}
+        <label>接口地址<input required autoFocus type="url" maxLength={2048} value={value.base_url}
           placeholder="http://127.0.0.1:8317/v1" aria-describedby="model-base-help" disabled={locked}
           onChange={event=>change('base_url', event.target.value)}/></label>
-        <p className="ws-help" id="model-base-help">填写兼容 OpenAI Chat Completions 的接口地址，保留服务要求的路径。</p>
+        <p className="ws-help" id="model-base-help">使用兼容 OpenAI Chat Completions 的地址，保留服务路径。</p>
         <label>模型标识<input required maxLength={200} value={value.model} disabled={locked}
           onChange={event=>change('model', event.target.value)}/></label>
+        <label>配置名称<input maxLength={100} value={value.name} placeholder={connectionName||'留空使用模型标识'}
+          disabled={locked} onChange={event=>change('name', event.target.value)}/></label>
         <StreamMode stream={value.stream} onChange={stream=>change('stream', stream)} disabled={locked}/>
         <label>API 密钥<input type="password" autoComplete="new-password" maxLength={4096}
           placeholder={configuration ? '留空保持原密钥' : '无需鉴权时留空'}
           value={value.api_key} disabled={locked} onChange={event=>change('api_key', event.target.value)}/></label>
-        <label>自定义 Header<textarea rows={3} value={value.headers} aria-describedby="model-headers-help" disabled={locked}
+        <details className="model-extra" open={!!hasOverrides}>
+          <summary>自定义 Header 与请求参数{hasOverrides?'（已配置）':''}</summary>
+          <label>自定义 Header<textarea rows={3} value={value.headers} aria-describedby="model-headers-help" disabled={locked}
           placeholder={'{"X-API-Key":"your-key"}'} onChange={event=>change('headers', event.target.value)}/></label>
         <p className="ws-help" id="model-headers-help">{configuration ? '留空保留原 Header，填写 {} 可清空。' : '填写以字符串为值的 JSON 对象。'}</p>
         <label>自定义 JSON 请求参数<textarea rows={3} value={value.request_parameters} aria-describedby="model-request-parameters-help"
           disabled={locked} spellCheck={false} placeholder={'{"temperature": 0.2, "top_p": 0.9}'}
           onChange={event=>change('request_parameters', event.target.value)}/></label>
-        <p className="ws-help" id="model-request-parameters-help">可填写采样参数和供应商扩展字段，留空清除已保存的参数。stream 和 stream_options 由「响应方式」管理。</p>
+        <p className="ws-help" id="model-request-parameters-help">留空会清除已保存的请求参数。流式选项由「响应方式」管理。</p>
+        </details>
         <label className="ws-check"><input type="checkbox" checked={makeDefault} disabled={locked}
           onChange={event=>setMakeDefault(event.target.checked)}/>{diagnosis ? '设为默认诊断模型' : '设为默认 Playground 模型'}</label>
         <div className="ws-actions model-form-test">
@@ -342,7 +347,9 @@ function ModelConfigurationForm({purpose, first, configuration, defaults, onClos
           </button>
         </div>
         {result ? <p role={result.ok ? 'status' : 'alert'} className={result.ok ? 'muted' : 'error-inline'}>{result.message}</p> : null}
-        {diagnosis ? <RuntimeFields value={runtime} defaults={defaults} onChange={setRuntime} disabled={locked}/> : null}
+        {diagnosis?<details className="model-extra"><summary>运行参数</summary>
+          <RuntimeFields value={runtime} defaults={defaults} onChange={setRuntime} disabled={locked}/>
+        </details>:null}
         {saveError ? <p role="alert" className="error-inline">{saveError}</p> : null}
       </div>
       <footer><button type="button" className="secondary" onClick={onClose} disabled={locked}>取消</button>

@@ -43,6 +43,33 @@ it.each(['diagnosis','playground'] as const)('defaults to non-streaming and uses
   expect(post).toHaveBeenCalledWith('/model-configurations'+query,expect.objectContaining({stream:true,request_parameters:{}}))
 })
 
+it('uses the same default name for testing and saving an unnamed model',async()=>{
+  page('diagnosis',[])
+  await screen.findByText('暂无模型配置。')
+  fireEvent.click(button('添加模型配置'))
+  fireEvent.change(screen.getByLabelText('接口地址'),{target:{value:saved.base_url}})
+  fireEvent.change(screen.getByLabelText('模型标识'),{target:{value:'model-v4'}})
+  expect(screen.getByLabelText('配置名称').getAttribute('placeholder')).toBe('model-v4')
+  expect(screen.getByText('自定义 Header 与请求参数').closest('details')?.open).toBe(false)
+  fireEvent.click(button('测试连接'))
+  await screen.findByText(/连接正常/)
+  fireEvent.click(button('保存配置'))
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  for(const path of ['/model-configurations/test','/model-configurations']){
+    expect(post).toHaveBeenCalledWith(path,expect.objectContaining({name:'model-v4',model:'model-v4'}))
+  }
+})
+
+it('reveals existing overrides and preserves unedited headers and parameters',async()=>{
+  page('playground',[{...saved,has_headers:true,request_parameters:{temperature:0.4}}])
+  fireEvent.click(await screen.findByRole('button',{name:'编辑'}))
+  expect(screen.getByLabelText('自定义 JSON 请求参数').closest('details')?.open).toBe(true)
+  fireEvent.click(button('保存配置'))
+  await waitFor(()=>expect(put).toHaveBeenCalledWith('/model-configurations/saved?purpose=playground',
+    expect.objectContaining({request_parameters:{temperature:0.4}})))
+  expect(vi.mocked(put).mock.calls[0][1]).not.toHaveProperty('headers')
+})
+
 it('reopens a streaming connection and can try and save non-streaming without reading its key',async()=>{
   page('playground',[saved])
   fireEvent.click(await screen.findByRole('button',{name:'编辑'}))

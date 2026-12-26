@@ -4,8 +4,15 @@ import {useWorkspace} from '../../workspace'
 
 type TaskKind='diagnosis'|'improvement'
 
-export function copyName(name:string) {
-  return name.slice(0,95)+' · 副本'
+export function TaskNameField({custom,suggested,onChange}:{
+  custom:string|null; suggested:string; onChange:(name:string|null)=>void
+}) {
+  const {busy}=useWorkspace()
+  return <label className="ws-task-name-field">任务名称
+    <input value={custom??suggested} maxLength={100} placeholder={suggested} title={custom||suggested}
+      disabled={busy} onChange={event=>onChange(event.target.value)}
+      onBlur={()=>{if(!custom?.trim())onChange(null)}}/>
+  </label>
 }
 
 export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}) {
@@ -30,22 +37,19 @@ export function PromptLanguage({value,onChange}:{value:Language;onChange:(langua
     <legend>提示词语言</legend>
     {(['zh','en'] as const).map(language=><label className="ws-radio" key={language}>
       <input type="radio" name="prompt-language" value={language} checked={value===language} onChange={()=>onChange(language)}/>
-      <span>{language==='zh'?'中文':'English'}<small>{language==='zh'?'使用中文提示词，保留 Agent、API 等通用术语。':'使用英文提示词。'}</small></span>
+      <span>{language==='zh'?'中文':'English'}</span>
     </label>)}
   </fieldset>
 }
 
-export function TaskCreateHeader({kind,copy,back,description}:{
-  kind:TaskKind; copy:boolean; back?:string; description:string
+export function TaskCreateHeader({kind,copy,back}:{
+  kind:TaskKind; copy:boolean; back?:string
 }) {
   const diagnosis=kind==='diagnosis'
-  return <>
-    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>{diagnosis?'轨迹诊断':'改进建议'}</span></div>
-    <div className="ws-heading">
-      <div><h1>{copy?'复制':'新建'}{diagnosis?'诊断任务':'改进建议任务'}</h1><p>{description}</p></div>
+  return <div className="ws-heading">
+      <h1>{copy?'复制':'新建'}{diagnosis?'诊断任务':'改进建议任务'}</h1>
       <a className="secondary" href={back??'#/tasks'}><ArrowLeft size={15}/>{back?'返回调整选择':'返回分析任务'}</a>
-    </div>
-  </>
+  </div>
 }
 
 export function TaskSubmit({ready,canStart,onCreate,label}:{

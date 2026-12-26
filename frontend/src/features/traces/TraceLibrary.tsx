@@ -9,6 +9,7 @@ import {Dialog} from '../../components/Dialog'
 import LibraryTimeFilter from './LibraryTimeFilter'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
+import {HistoryDialog} from './TraceAnalysisHistory'
 import TraceFilePicker from './TraceFilePicker'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
@@ -51,6 +52,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const {go, version, refresh, busy} = useWorkspace()
   const search = params.get('search') ?? ''
   const [searchInput, setSearchInput] = useState(search)
+  const [historyTrace,setHistoryTrace]=useState<LibrarySelection|null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [outcomeEdit,setOutcomeEdit] = useState<{targets:OutcomeTarget[]; batch?:boolean}|null>(null)
   useEffect(() => setSearchInput(search), [search])
@@ -131,6 +133,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
         <button className="secondary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
         <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>
     </div>
+    {historyTrace?<HistoryDialog traceId={historyTrace.id} params={params} title={historyTrace.title} onClose={()=>setHistoryTrace(null)}/>:null}
     {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)}/> : null}
     <div className="ws-segments library-status-filters" aria-label="按分析状态筛选" role="group">
       {statusFilters.map(([value,label]) => {
@@ -194,16 +197,21 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="库内轨迹表格" tabIndex={0}><table className="ws-trace-table library-table">
         <thead><tr><th scope="col" aria-label="选择"/>
           <th scope="col">轨迹 / 来源</th><th scope="col">Agent</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
-          <th scope="col">最近关键步骤</th><th scope="col">人工复核结果</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
+          <th scope="col">关键步骤</th><th scope="col">人工复核</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
         <tbody>{rows.map(row => {
           const known = row.outcome !== 'unknown'
+          const source=row.source?sourceLabel(row.source):''
+          const repeated=source===row.title || source.replace(/\.[^.]+$/,'')===row.title
           return <tr key={row.id}>
             <td><input type="checkbox" aria-label={`选择 ${row.title}`} checked={ids.has(row.id)}
               disabled={selectionBusy}
               onChange={event => onSelect(event.target.checked ? [...selected, row] : selected.filter(item => item.id !== row.id))}/></td>
-            <td><a className="ws-trace-title" href={'#' + libraryPath(params, row.id)}>{row.title}</a>
-              <small>{formatLabel(row.input_format ?? '')} · {row.steps} {row.linear_error ? '条调用索引' : '条消息'}</small>
-              {row.source ? <small className="library-source" title={sourceLabel(row.source)}>{sourceLabel(row.source)}</small> : null}</td>
+            <td><a className="ws-trace-title" href={'#'+libraryPath(params,row.id)} title={row.title}>{row.title}</a>
+              <small className="library-source" title={source||undefined}>
+                {formatLabel(row.input_format??'')} · {row.steps} {row.linear_error?'条调用索引':'条消息'}
+                {source&&!repeated?' · '+source:null}
+              </small>
+            </td>
             <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
               {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
@@ -214,7 +222,9 @@ export default function TraceLibrary({params, selected, onSelect}: {
               : <Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge>}</td>
             <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
             <td>{row.review_decision ? <Badge value={row.review_decision}>{reviewStatus[row.review_decision]}</Badge> : '—'}</td>
-            <td>{row.task_count} 个</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>
+            <td>{row.task_count?<button type="button" className="text-button" aria-haspopup="dialog"
+              aria-label={`查看 ${row.title} 的 ${row.task_count} 个关联任务`} onClick={()=>setHistoryTrace(row)}>
+              {row.task_count} 个</button>:'—'}</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>
             <td><DeleteRecord id={row.id} name={row.title} kind="trace" compact
               blocked={traceDeletionBlock(row.task_count, ['queued', 'running'].includes(row.diagnosis))}
               onDeleted={() => removeSelection([row.id])}/></td>
