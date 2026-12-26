@@ -12,7 +12,7 @@ AgentDebugX-S 参与 Fast、Standard 和 Deep。新建任务时选择诊断等�
 
 ## 集成边界
 
-- DeepAgent、OTel GenAI 和 GDEClaw 经工作台适配层导入。每个 AgentDebugX-S 事件回指同一份轨迹中的消息步骤。已采集的父子关系和 Agent 名从来源记录提取。
+- [已注册的轨迹格式](trajectory-adapters.md#文件职责与注册校验)经工作台适配层导入。每个 AgentDebugX-S 事件回指同一份轨迹中的消息步骤。已采集的父子关系和 Agent 名从来源记录提取。
 - 多引擎使用任务保存的模型连接和运行参数，执行时读取该连接的 API Key 和自定义 Header。自定义 `Authorization` 优先于 API Key 生成的 Bearer 认证头。单次 AgentDebugX-S 输出同时受任务配置和上游阶段预算约束。各引擎共用工作台的模型请求并发上限。
 - 模型地址可配置为 Base URL 或完整的 `/chat/completions` 地址。两套引擎默认直连模型服务。需要继承服务器代理配置时，可在服务进程环境中设置 `DETECTOR_HTTP_TRUST_ENV=true`。
 - 英文逐字沿用上游提示词。中文按全局归因、区间排查、候选选择、分歧裁决和最终结论等阶段装配。中英文共享诊断流程、JSON 字段和值域，工具名、事件 ID 和证据原文保持原样。

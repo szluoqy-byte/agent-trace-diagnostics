@@ -159,7 +159,8 @@ def portable_view(data):
         span = call["span_id"]
         start, end = call["start_offset_us"], call["end_offset_us"]
         depth = depths[span] = depths.get(call["parent_id"], -1) + 1
-        calls.append({**call, "raw": {}, "depth": depth, "start_order": min(steps), "end_order": max(steps),
+        calls.append({"raw": {}, **call, "depth": depth, "start_order": min(steps, default=None),
+                      "end_order": max(steps, default=None),
                       "duration_us": end - start if end is not None and start is not None else None})
         for step in steps:
             mappings.append({"step": step, "span_id": span, "field": "content", "primary": step not in seen})

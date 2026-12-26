@@ -27,6 +27,8 @@ function renderUpload(source:string|null=null) {
           template:{file:'otel-genai-template.json',label:'OTel GenAI'}},
         {id:'gdeclaw',label:'GDEClaw',extensions:['.zip'],
           template:{file:'gdeclaw-template.zip',label:'GDEClaw ZIP'}},
+        {id:'langfuse',label:'Langfuse',extensions:['.json','.jsonl','.csv'],
+          template:{file:'langfuse-template.json',label:'Langfuse JSON'}},
       ],
     }, busy: false, version: 0,
     action: async work => work(), notify: vi.fn(), refresh: vi.fn(), go: vi.fn(), openSettings: vi.fn(),
@@ -63,6 +65,20 @@ it('accepts DeepAgent and OTel through the shared uploader', async () => {
   const [, request] = vi.mocked(api).mock.calls.find(([path]) => path === '/import/preview')!
   expect((request?.body as FormData).getAll('files')).toHaveLength(2)
   expect((screen.getByRole('button',{name:'保存草稿'}) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('offers a registered Langfuse template and previews an observation CSV', async () => {
+  vi.mocked(api).mockResolvedValue({id:'preview', files:[
+    {id:'0', name:'observations.csv', formats:['langfuse'], count:1, errors:[]},
+  ], rows:[{id:'one', file_id:'0', input_format:'langfuse', outcome:'unknown'}]})
+  renderUpload()
+  const input = screen.getByLabelText<HTMLInputElement>('选择轨迹文件')
+  expect(input.accept.split(',')).toEqual(expect.arrayContaining(['.csv','text/csv']))
+  expect(screen.getByRole('link',{name:'Langfuse JSON'}).getAttribute('href')).toBe('/templates/langfuse-template.json')
+  const file = new File(['id,traceId,type,input,output\na,t,GENERATION,hi,hello'], 'observations.csv', {type:'text/csv'})
+  fireEvent.change(input,{target:{files:[file]}})
+  expect(await screen.findByText('observations.csv')).toBeTruthy()
+  expect(screen.getByText('Langfuse')).toBeTruthy()
 })
 
 it('identifies an unsupported file and lets the user exclude it before saving', async () => {

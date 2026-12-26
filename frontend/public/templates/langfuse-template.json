@@ -1,0 +1,78 @@
+{
+  "trace": {
+    "id": "ebc4529e0ec349c79088cc086ee91e53",
+    "name": "订单配送查询",
+    "timestamp": "2026-06-18T09:00:00.000Z",
+    "sessionId": "example-session",
+    "input": {"question": "订单 A123 什么时候到？"},
+    "output": "订单 A123 预计明天下午送达。"
+  },
+  "observations": [
+    {
+      "id": "4bbe32fa94b19980",
+      "traceId": "ebc4529e0ec349c79088cc086ee91e53",
+      "parentObservationId": null,
+      "type": "AGENT",
+      "name": "订单助手",
+      "startTime": "2026-06-18T09:00:00.000Z",
+      "endTime": "2026-06-18T09:00:01.900Z",
+      "level": "DEFAULT",
+      "input": "订单 A123 什么时候到？",
+      "output": "订单 A123 预计明天下午送达。"
+    },
+    {
+      "id": "8bbb7687b216ef2f",
+      "traceId": "ebc4529e0ec349c79088cc086ee91e53",
+      "parentObservationId": "4bbe32fa94b19980",
+      "type": "GENERATION",
+      "name": "选择查询工具",
+      "startTime": "2026-06-18T09:00:00.100Z",
+      "endTime": "2026-06-18T09:00:00.600Z",
+      "model": "example-chat",
+      "modelParameters": {"temperature": 0.1},
+      "input": [
+        {"role": "system", "content": "根据物流查询结果回答用户。"},
+        {"role": "user", "content": "订单 A123 什么时候到？"}
+      ],
+      "output": {
+        "role": "assistant",
+        "tool_calls": [
+          {"id": "call_eta", "type": "function", "function": {"name": "lookup_eta", "arguments": "{\"order\":\"A123\"}"}}
+        ]
+      }
+    },
+    {
+      "id": "910b2aa055310794",
+      "traceId": "ebc4529e0ec349c79088cc086ee91e53",
+      "parentObservationId": "4bbe32fa94b19980",
+      "name": "lookup_eta",
+      "type": "TOOL",
+      "startTime": "2026-06-18T09:00:00.620Z",
+      "endTime": "2026-06-18T09:00:00.900Z",
+      "input": {"order": "A123"},
+      "output": {"eta": "明天下午"}
+    },
+    {
+      "id": "f98859a86a1fcb23",
+      "traceId": "ebc4529e0ec349c79088cc086ee91e53",
+      "parentObservationId": "4bbe32fa94b19980",
+      "name": "生成答复",
+      "type": "GENERATION",
+      "startTime": "2026-06-18T09:00:00.920Z",
+      "endTime": "2026-06-18T09:00:01.800Z",
+      "model": "example-chat",
+      "modelParameters": {"temperature": 0.1},
+      "input": [
+        {"role": "system", "content": "根据物流查询结果回答用户。"},
+        {"role": "user", "content": "订单 A123 什么时候到？"},
+        {"role": "assistant", "tool_calls": [
+          {"id": "call_eta", "type": "function", "function": {"name": "lookup_eta", "arguments": "{\"order\":\"A123\"}"}}
+        ]},
+        {"role": "tool", "tool_call_id": "call_eta", "content": "{\"eta\":\"明天下午\"}"}
+      ],
+      "output": {"role": "assistant", "content": "订单 A123 预计明天下午送达。"},
+      "usageDetails": {"input": 92, "output": 14}
+    }
+  ],
+  "scores": []
+}

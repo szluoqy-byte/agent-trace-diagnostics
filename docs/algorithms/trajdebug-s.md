@@ -40,6 +40,8 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 **改造 · 压缩视图回查与关键步骤约束。** 兼容消息保留 `compress_role` 和 `judgable` 提示。Stage B 的引文回查在本引擎按焦点距离与压缩标记还原当时可见的视图，例如历史 OTel 工具结果优先使用 `th3`。报告投影和人工复核共用 `can_attribute`，排除用户消息及明确不可判定的步骤。规则仅用于本引擎，沿用原有模型输出和阶段缓存。[报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) · [引文回归](../../backend/tests/test_citation_views.py) · [引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
+Langfuse 复用[公共观测映射](shared.md#各来源的诊断正文)，无额外模型调用。Stage A 前通过 `to_unified` 核对消息数与步骤顺序。采集的历史消息只作上下文，工具执行结果单独成步。[回归验证](../../backend/tests/test_langfuse.py)
+
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额外模型调用。Stage A 之前按统一步骤传入异常、结束信号与重试引用，采集报错可进入可判定候选。核对 `to_unified` 的正文、步骤号与原始 span 映射，保留后续压缩与引用核验流程。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [各来源的诊断正文](shared.md#各来源的诊断正文)。** 在 Stage A 前核对统一正文、运行时输入的首次可见步骤和证据编号，后续检测和归因阶段保持原逻辑。 无额外模型调用。[样本验证](../diagnostic-content-review.md)

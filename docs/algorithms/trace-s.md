@@ -36,6 +36,7 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 | 证据来源 | 读取与核验 |
 | --- | --- |
+| [Langfuse](../../backend/tracelens/trajectories/adapters/langfuse_adapter.py) | `langfuse-tool-evidence-v1` 在评估前从 `TOOL` 观测提取执行证据，模型提出的工具请求不计作已执行。优先核对根 Agent 的交付。无法确定串行历史时禁止用最后完成的模型调用推断交付。无额外模型请求。[验证](../../backend/tests/test_langfuse.py) |
 | [通用调用](../../backend/tracelens/trajectories/quality_evidence.py) | 新格式提供 `AdapterSource.calls` 即可复用默认逻辑。根 Agent 显式交付优先，否则核对同一作用域的最后一次模型输出。工具后续活动可以否决模型输出。优先使用可比较的时间，缺失时使用映射步骤的起止顺序。仅有消息、未采集调用时不推断工具证据。 |
 | [DeepAgent](../../backend/tracelens/trajectories/span_quality.py) | 复用[工具返回关联](shared.md#deepagent-证据处理)，排除空工具网关，关联可核对的工具返回。解码序列化 parts，空列表、纯步骤标志和游离子 Agent 输出不构成主任务交付。 |
 | [OTel GenAI](../../backend/tracelens/trajectories/span_quality.py) | 从 GenAI 属性读取工具调用及结果，按最近用户输入、消息索引与 span 引用核对回复所属轮次。与 DeepAgent 一样，异常 HTTP 状态与错误类型记录在 execution，缺失的结果仍按缺失处理，根 Agent 明确失败时停止回退。 |

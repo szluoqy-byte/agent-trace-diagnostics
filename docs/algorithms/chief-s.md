@@ -35,6 +35,8 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 **改造 · 执行历史转换。** 子任务划分前，[`to_chief`](../../backend/tracelens/diagnosis/engines/chief/runner.py) 从可见任务、消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成执行历史，不再经过 TrajDebug 的 Unified 校验。优先使用来源标明的 Agent，无归属时按角色及观测类型区分 Agent 动作、工具与其他观测。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)
 
+Langfuse 复用[公共观测映射](shared.md#各来源的诊断正文)，无额外模型调用。子任务划分前通过 `to_chief` 核对历史顺序和父调用关系。父调用只记录了最终输出时，不把早先的子步骤指向未来的答复。[回归验证](../../backend/tests/test_langfuse.py)
+
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 span 类型和已采集的父步骤。检查每步正文、角色及父步骤引用，分段和归因逻辑保持不变。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [各来源的诊断正文](shared.md#各来源的诊断正文)。** 在子任务划分前核对 history 的 content、顺序与所属角色，工具结果不可提前出现在请求步骤。 无额外模型调用。[样本验证](../diagnostic-content-review.md)

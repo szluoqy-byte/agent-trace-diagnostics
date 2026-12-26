@@ -15,7 +15,10 @@ def trace_with_source_summary(trace, *, for_export=False):
     data = trace["data"]
     if source := data.get("adapter_source"):
         adapter = reader_for(data)
-        has_calls = bool(source.get("calls") or (adapter and (adapter.normalize or adapter.execution)))
+        has_calls = bool(source.get("calls"))
+        if not has_calls and adapter and (adapter.normalize or adapter.execution):
+            # A reader can handle both a summary-only export and a full capture.
+            has_calls = bool(execution_trace(data, hydrate=False).as_view()["calls"])
         summary = {"version": source["version"], "has_calls": has_calls}
         return {**trace, "data": {**data, "adapter_source": summary}}
     if (gdeclaw := data.get("gdeclaw")) and not for_export:

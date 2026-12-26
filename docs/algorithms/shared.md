@@ -33,15 +33,17 @@ flowchart LR
 
 ## 1. 轨迹接入与来源映射
 
-**适用范围为四个引擎。** DeepAgent、OTel GenAI、GDEClaw 和两种 AMS 来源导入统一的轨迹模型，并保存原始 span 或会话事件。轨迹模型保留诊断步骤号、采集来源及可用的 Agent 和父子关系。调用视图服务于时序展示和过程评估。需要回查证据时，步骤号与调用编号通过来源映射关联。 [接入契约](../../backend/tracelens/trajectories/ingest.py) · [轨迹模型](../../backend/tracelens/trajectories/models.py) · [调用视图](../../backend/tracelens/trajectories/execution_view.py)
+**适用范围为四个引擎。** DeepAgent、OTel GenAI、Langfuse、GDEClaw 和两种 AMS 来源导入统一的轨迹模型，并保存原始 span 或会话事件。轨迹模型保留诊断步骤号、采集来源及可用的 Agent 和父子关系。调用视图服务于时序展示和过程评估。需要回查证据时，步骤号与调用编号通过来源映射关联。 [接入契约](../../backend/tracelens/trajectories/ingest.py) · [轨迹模型](../../backend/tracelens/trajectories/models.py) · [调用视图](../../backend/tracelens/trajectories/execution_view.py)
 
 **新增 · 执行事实与步骤映射，覆盖四个引擎。** [统一执行模型](../trajectory-dsl.md)在来源读取时构建，不额外调用模型。Span、Event 与原生 Link 描述执行关系，步骤引用单独关联原始记录和字段。DeepAgent 的后续工具观察保留声明与观察两处来源，GDEClaw 的事件保留序号和记录位置。失败引擎沿用可验证的消息投影，来源适配器为原生引擎提供必要的关系和证据地址。成功评估读取调用事实，不需要先构造失败诊断输入。
 
-**新增 · 失败诊断可用性检查，适用三个失败引擎。** 在任务入队及失败引擎转换前检查业务快照和串行历史。无法可靠还原的 OTel 调用可入库、核对和按次调试，调用索引不能进入归因提示词。已知业务成功时走过程证据路径。检查本身无模型请求。[队列回归](../../backend/tests/test_enqueue_eligibility.py) · [引擎边界](../../backend/tests/test_diagnosis_boundaries.py)
+**新增 · 失败诊断可用性检查，适用三个失败引擎。** 在任务入队及失败引擎转换前检查业务快照和串行历史。无法可靠还原的 OTel 和 Langfuse 调用可入库、核对和按次调试，调用索引不能进入归因提示词。已知业务成功时走过程证据路径。检查本身无模型请求。[队列回归](../../backend/tests/test_enqueue_eligibility.py) · [引擎边界](../../backend/tests/test_diagnosis_boundaries.py)
 
 **来源能力注册，覆盖 TrajDebug-S、AgentDebugX-S、CHIEF-S 和 TRACE-S。** 每个格式在[一个脚本](../../backend/tracelens/trajectories/adapters/)中声明识别、转换和读取能力。启动时[注册表](../../backend/tracelens/trajectories/registry.py)校验声明。文件解码后、任务分流前，导入按内容选择适配器。分析时按已存格式 ID 读取。三个失败引擎在转换各自输入前共用一次 `prepare_failure` 投影，`diagnosis_sources` 提供与步骤对应的来源事实。TRACE-S 使用 `quality` 读取交付及工具证据，`quality_profile` 标识取证版本。注册与分派均不调用模型。验证时比对消息正文、步骤号、父步骤、原文位置及过程证据，保持现有投影版本和缓存语义。[接入契约](../trajectory-adapters.md) · [单文件扩展验证](../../backend/tests/test_adapter_registry.py)
 
 **GDEClaw 归档读取。** ZIP 原样保存，索引记录事件位置与引用。失败诊断、TRACE-S 和 Playground 使用同一个归档读取器，按各自用途读取需要的正文。消息中的 `_trajectory_block_ref` 可从归档还原为原位的内容块，并沿用引用唯一匹配、大小限制和缺失标记。四个引擎精简已识别采集封装中的性能字段，并共享工具报文的去重规则。耗时、首 Token 时间、速率、请求次数和 Token 用量可从步骤按需查看。工具业务入参和返回值中的同名字段仍可举证。执行状态、退出码和调用先后关系用于归因及恢复核验。 [归档读取](../../backend/tracelens/trajectories/gdeclaw/reader.py) · [消息块展开](../../backend/tracelens/trajectories/gdeclaw/blobs.py) · [性能指标](../../backend/tracelens/trajectories/gdeclaw/performance.py) · [工具证据归并](../../backend/tracelens/trajectories/gdeclaw/events.py)
+
+**新增 · Langfuse 观测映射，覆盖四个引擎。** [适配器](../../backend/tracelens/trajectories/adapters/langfuse_adapter.py)在导入后、任务分流前按轨迹关联观测，无模型调用。调用详情保留采集时间和父子关系，评估器及其子调用不进入引擎输入。三个失败引擎只接收能还原串行历史的消息。并行模型调用、未选定的多个候选和缺少有效正文时保留回查能力。TRACE-S 另从实际工具调用和交付提取证据。业务结果由使用者标注。[四路输入验证](../../backend/tests/test_langfuse.py)
 
 **新增 · AMS 消息与工具映射，覆盖四个引擎。** 在适配器识别导出结构后、任务分流前执行，无模型请求。三个失败引擎读同一份消息，AgentDebugX-S 和 CHIEF-S 另取父步骤及角色等事实。TRACE-S 按工具的真实入参与返回核验执行效率和异常恢复，保留非零退出码。未采集返回正文或已标截断的调用不作为完整效率证据。最终文本取最后一次助手回复，并沿用交付校验。两类格式都不把历史推理、重复的工具输出、Token 统计或节点控制字段追加到诊断正文。[消息转换与证据读取](../../backend/tracelens/trajectories/protocols/ams.py) · [接入回归](../../backend/tests/test_ams.py) · [四引擎输入验证](../../backend/tests/test_ams_integration.py)
 
@@ -51,6 +53,7 @@ flowchart LR
 
 | 来源 | 送入统一消息前的处理 |
 | --- | --- |
+| Langfuse | 按请求快照补充首次可见的上下文，保留实际完成的模型调用和工具返回。相同的根调用答复与模型回复只记一次，主引用指向模型调用。按调用 ID 区分内容相同的工具返回。请求历史中的工具消息只补上下文。 |
 | AMS_NOCCowork | 独立保留系统上下文、用户消息、助手文本和工具请求。并行工具按返回时间写入结果步骤，引用对应工具块。 |
 | AMS_TroubleshootingAgent | 按会话关联同一工作流内的节点快照，从 `inputs.message` 补回缺失的用户消息。问答恢复沿用原工具结果，避免重复计算用户轮次。 |
 | DeepAgent v3 | 按已完成的相邻请求比较有序前缀，保留策略切换和上下文改写。本轮选用工具的参数约束随请求提供。空的普通基础设施记录缩短为带身份和关系的摘要。 |

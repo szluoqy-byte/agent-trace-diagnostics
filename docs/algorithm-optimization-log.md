@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### Langfuse 轨迹接入（2026-12-26）
+
+- Stage A 前由 [Langfuse 适配器](../backend/tracelens/trajectories/adapters/langfuse_adapter.py)按观测合并输入快照、模型答复和工具返回，排除评分及评估器调用。无法还原串行历史时限制失败归因。TrajDebug-S 阶段、提示词与调用次数保持不变。
+- [输入与引用回归](../backend/tests/test_langfuse.py)覆盖单条、会话与表格导出。另用 [Langfuse 上游的 11 份观测样本](https://github.com/langfuse/langfuse/tree/c2cd4f9fa09437cfc9c0557622ea969b1822da67/packages/shared/src/server/transcript/__tests__/fixtures/trace)核对 77 条观测、28 个回放请求和逐条下载的原件。使用本地模拟模型，流式与非流式各完成一次混合任务，核对三路失败诊断、TRACE-S 成功评估和报告导出。既有 5 种格式的 7 条模板轨迹与 `851aad2` 对照，160 项结果一致。未调用真实模型评测准确率。
+- 若出现观测串轨、答案泄漏或步骤引用错位，暂停该格式的新导入，保留存量读取和原件下载。修复后以原件重建投影，与已保存的步骤和来源核对再恢复。
+
 ### 轨迹适配器拆分与输入一致性核验（2026-12-26）
 
 - Stage A 前，[注册表](../backend/tracelens/trajectories/registry.py)按入库格式选择诊断投影和来源映射。[每个格式的入口](trajectory-adapters.md#文件职责与注册校验)集中声明读取能力。TrajDebug-S 的消息顺序、引用规则、提示词和模型调用次数保持不变。

@@ -37,6 +37,8 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 **改造 · 原生事件转换。** Detect 前，[`to_agentdebugx`](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) 从可见消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成事件，不再经过 TrajDebug 的 Unified 校验。来源声明的事件类别优先，缺失时按消息角色映射。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)
 
+Langfuse 复用[公共观测映射](shared.md#各来源的诊断正文)，无额外模型调用。Detect 前通过 `to_agentdebugx` 核对事件正文、所属 Agent 和工具观测 ID，确保可回查实际执行记录。[回归验证](../../backend/tests/test_langfuse.py)
+
 DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源适配器按 span 类型区分模型返回、Agent 步骤、工具结果与其他观测。通用消息中的 `tool` 角色也承载网关和检查记录，不能据此推断发生了工具执行。验证事件类型、原始父步骤和正文映射。 [回归验证](../../backend/tests/test_deepagent.py)
 
 **改造 · [各来源的诊断正文](shared.md#各来源的诊断正文)。** 在 Detect 前核对每个事件的 input 或 output 与统一正文逐步一致，保留原事件类型及父事件关系。 无额外模型调用。[样本验证](../diagnostic-content-review.md)

@@ -92,13 +92,15 @@ class CapturedCall(Contract):
     parent_id: str | None = None
     title: str = Field(min_length=1)
     kind: str = Field(min_length=1)
-    steps: list[int] = Field(min_length=1)
+    # Container spans and observations without a body can have no message of their own.
+    steps: list[int]
     start_offset_us: int | None = Field(default=None, ge=0)
     end_offset_us: int | None = Field(default=None, ge=0)
     status_code: int | str | None = None
     finish_reason: str | None = None
     input: JsonValue = None
     output: JsonValue = None
+    raw: dict[str, JsonValue] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class AdapterSource(Contract):
@@ -113,7 +115,7 @@ class OriginalFile(Contract):
     """Import-only bytes. Only the server-side upload preview serializes them."""
     model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
 
-    extension: Literal["json", "jsonl", "zip", "bin"]
+    extension: Literal["json", "jsonl", "csv", "zip", "bin"]
     content: bytes = Field(repr=False)
 
 

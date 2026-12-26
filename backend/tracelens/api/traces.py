@@ -136,7 +136,7 @@ def attach_trace_routes(app, store, settings):
                 original = stored_original(data)
             except FileNotFoundError as exc:
                 raise HTTPException(404, str(exc)) from None
-        media = {"json": "application/json", "jsonl": "application/x-ndjson",
+        media = {"json": "application/json", "jsonl": "application/x-ndjson", "csv": "text/csv",
                  "zip": "application/zip", "bin": "application/octet-stream"}
         filename = f"trace-{quote(trace_id, safe='')}.{original.extension}"
         return Response(original.content, media_type=media[original.extension],

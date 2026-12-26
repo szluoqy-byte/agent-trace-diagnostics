@@ -16,7 +16,7 @@ from tracelens.trajectories.models import AdapterSource
 
 TEMPLATES = ROOT / "frontend" / "public" / "templates"
 FILES = ["ams-noc-cowork-template.json", "ams-troubleshooting-template.json", "deepagent-template.json",
-         "otel-genai-template.json", "gdeclaw-template.zip"]
+         "otel-genai-template.json", "gdeclaw-template.zip", "langfuse-template.json"]
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_all_templates_roundtrip_after_restart_without_changing_detail_or_model_
         assert "original_file" not in stored["data"] and "original_file" not in trace.input_json()
         assert fingerprint(trace) == stored["hash"]
     with reloaded.app.state.store.connect() as db:
-        assert db.execute("SELECT count(*) FROM trace_originals").fetchone()[0] == 4
+        assert db.execute("SELECT count(*) FROM trace_originals").fetchone()[0] == len(FILES) - 1
         assert db.execute("SELECT count(*) FROM gdeclaw_archives").fetchone()[0] == 1
 
 

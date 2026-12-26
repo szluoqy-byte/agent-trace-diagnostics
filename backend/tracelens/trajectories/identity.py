@@ -49,7 +49,10 @@ def _capture(data: dict):
     covered = {step for call in calls for step in call["steps"]}
     messages = [(m["role"], m.get("name", ""), m["content"]) for m in map(_fields, data["messages"])
                 if m["step"] not in covered]
-    captured = [{key: value for key, value in call.items() if key != "steps"} for call in calls]
+    # Older portable sources predate optional native fields. Empty raw data is
+    # omitted on serialization and must likewise be absent from the in-memory key.
+    captured = [{key: value for key, value in call.items() if key != "steps" and (key != "raw" or value)}
+                for call in calls]
     return (data["task_id"], data.get("task_description", ""), messages, captured,
             source.get("payload", {}), source.get("time_origin_unix_us"))
 

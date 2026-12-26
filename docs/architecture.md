@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    Source["DeepAgent / OTel GenAI / GDEClaw ZIP / AMS / 扩展格式"]
+    Source["DeepAgent / OTel GenAI / Langfuse / GDEClaw ZIP / AMS / 扩展格式"]
     Model["OpenAI 兼容模型服务"]
 
     subgraph Tianluo["天罗智能轨迹诊断"]
@@ -38,10 +38,10 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    Modules["adapters/ 每种格式一个脚本<br/>DeepAgent · OTel GenAI · GDEClaw · 两种 AMS · 扩展格式"]
+    Modules["adapters/ 每种格式一个脚本<br/>DeepAgent · OTel GenAI · Langfuse · GDEClaw · 两种 AMS · 扩展格式"]
     Modules --> Registry["启动发现并校验 ADAPTER<br/>按格式 ID 建立只读注册表"]
     Registry -->|名称、扩展名与模板| UI["轨迹库与新建任务"]
-    UI --> Upload["文件或 JSON 记录"]
+    UI --> Upload["JSON / JSONL、CSV 或归档"]
     Registry -->|识别与转换| Import["按文件、会话或追踪 ID 归组"]
     Upload --> Import
     Import --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
@@ -67,15 +67,16 @@ flowchart TB
 ```
 
 - **一个格式，一个入口。** 每个[适配器脚本](../backend/tracelens/trajectories/adapters/)负责识别、分组、转换和能力声明。服务启动时由[注册表](../backend/tracelens/trajectories/registry.py)统一发现和校验。导入按内容选择适配器，读取按入库时的稳定 ID 分派。这样新增格式时，页面、任务路由与诊断引擎可继续使用通用契约。详见[接入新格式](trajectory-adapters.md)。
+- **Langfuse 轨迹与观测。** [Langfuse 适配器](../backend/tracelens/trajectories/adapters/langfuse_adapter.py)在同一文件内按 trace ID 归组，用观测 ID 保留调用、父子关系和时间。没有独立消息的容器仍可展开查看。请求历史与模型答复、工具返回合并为可引用的步骤，评估器子树、评分和评论留在原件中，避免将评测信息引入诊断。
 - **共用读取与历史兼容。** 两种 AMS 共用消息和工具映射，调用的时间与父子顺序由[时序模块](../backend/tracelens/trajectories/span_layout.py)统一处理。GDEClaw 的[归档读取模块](../backend/tracelens/trajectories/gdeclaw/)供多个视图与引擎复用。旧数据库的来源字段、指纹算法及[原生报文接口](../backend/tracelens/api/trace_sources.py)保持兼容，让已经生成的报告和附件链接在服务升级后仍可回查。
 - **执行事实与诊断正文分开。** 平台按 OTel GenAI 语义组织调用和事件，保留原始时钟、父子关系、跨调用链接及证据位置。执行模型按需构建，沿用已有的持久化记录及报告步骤地址。失败诊断复用已验证的消息投影，按首次可见时间加入上下文。仅 TrajDebug-S 需要 Unified。成功评估可直接读取调用证据。详见[统一执行模型](trajectory-dsl.md)。
 - **可诊断性与业务结果分开。** 业务结果来自验收。并行分支或采集缺口可能使失败归因无法建立可靠历史。此时仍可核对独立调用、有请求的原始记录可用于调试。成功评估只使用可核验的证据。
 - **身份与版本分开。** 按采集证据去重，业务结果和算法投影独立演进。旧记录补建来源索引，保持任务及报告关联。GDEClaw 原始 ZIP 共享存储，各用途分别读取所需正文。
-- **原始轨迹下载。** 轨迹库与任务详情按同一轨迹 ID 读取[原始文件或已保存的采集记录](../backend/tracelens/trajectories/originals.py)。单条上传的文件独立存放在工作区数据库，随轨迹删除，避免每次读取诊断输入或详情都加载文件。批量 JSON / JSONL 按会话或追踪 ID 拆分，避免下载其他轨迹的记录。GDEClaw 继续共享完整 ZIP，保留附件和原始引用。文件副本不参与去重、诊断与报告投影。
+- **原始轨迹下载。** 轨迹库与任务详情按同一轨迹 ID 读取[原始文件或已保存的采集记录](../backend/tracelens/trajectories/originals.py)。单条上传的文件独立存放在工作区数据库，随轨迹删除，避免每次读取诊断输入或详情都加载文件。批量 JSON、JSONL 和 CSV 按会话或追踪 ID 拆分，避免下载其他轨迹的记录。GDEClaw 继续共享完整 ZIP，保留附件和原始引用。文件副本不参与去重、诊断与报告投影。
 
 ## 从导入到结论
 
-1. **接入与归库。** 轨迹库是默认入口，用户可直接导入 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL 和 GDEClaw ZIP。适配层保留原始 span、消息或会话事件，并按采集完整性生成诊断消息或仅供查看的调用索引。GDEClaw 按会话序号还原事件，每条记录都映射到诊断步骤，调用视图再按生命周期聚合这些事件。GDEClaw 索引记录调用、事件和可回查的正文位置。完整 ZIP 按内容标识原样保存，同一归档中的会话共享副本。无法还原的位置在读取时标记，原始引用和未关联文件可在 ZIP 中核验。采集时间存在时用于显示调用时序。步骤与原文的映射让用户可以从诊断结论回到执行记录。同一轨迹归库去重，可被多个任务引用。缺少业务结果的轨迹可先入库，在分析前补齐业务结果。
+1. **接入与归库。** 轨迹库是默认入口，用户可直接导入 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL、[Langfuse 导出文件](trajectory-adapters.md#langfuse-导出轨迹)和 GDEClaw ZIP。适配层保留原始 span、消息或会话事件，并按采集完整性生成诊断消息或仅供查看的调用索引。GDEClaw 按会话序号还原事件，每条记录都映射到诊断步骤，调用视图再按生命周期聚合这些事件。GDEClaw 索引记录调用、事件和可回查的正文位置。完整 ZIP 按内容标识原样保存，同一归档中的会话共享副本。无法还原的位置在读取时标记，原始引用和未关联文件可在 ZIP 中核验。采集时间存在时用于显示调用时序。步骤与原文的映射让用户可以从诊断结论回到执行记录。同一轨迹归库去重，可被多个任务引用。缺少业务结果的轨迹可先入库，在分析前补齐业务结果。
    DeepAgent 以解压后的独立导出文件为边界。原始 span 支撑原文核查与 Playground 回放，诊断输入按完成顺序保留步骤，页面按父子关系和调用开始时间组织。工具结果只在来源可核对时关联，工作台与 TRACE-S 共用关联规则，避免将策略检查和网关转发计作执行。详见[公共证据处理](algorithms/shared.md#deepagent-证据处理)。
 
    AMS 两种导出格式使用独立接入适配器，按底层会话归库。工作流节点适配器先关联初始化、中断和恢复记录，补齐只出现在节点输入中的用户轮次。两条路径共用消息、工具及原文位置映射。外层节点状态仅描述执行进度，业务验收由用户补充。详见 [AMS 接入边界](trajectory-adapters.md#ams-会话导入)。
@@ -148,7 +149,7 @@ API、后台队列、诊断子进程和模型客户端把运行元数据写到�
 
 ### Playground 调试边界
 
-轨迹详情与 Playground 按轨迹和调用标识共用请求还原接口。选中诊断步骤时通过主来源定位调用，请求和原始输出始终取自同一次调用。DeepAgent 从模型 span 读取，OTel GenAI 按输入消息中工具返回与文本的先后关系还原。当指定调用的消息无法还原时保留该调用供核查，避免带入其他请求。存在未选定分支时，工作台要求先选具体调用，不会将调用索引带入调试。
+轨迹详情与 Playground 按轨迹和调用标识共用请求还原接口。选中诊断步骤时通过主来源定位调用，请求和原始输出始终取自同一次调用。Langfuse 从所选模型观测的输入和独立记录的模型参数重建请求。DeepAgent 从模型 span 读取，OTel GenAI 按输入消息中工具返回与文本的先后关系还原。当指定调用的消息无法还原时保留该调用供核查，避免带入其他请求。存在未选定分支时，工作台要求先选具体调用，不会将调用索引带入调试。
 
 GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的消息快照重建。消息引用须定位到同一轨迹中更早且唯一的已采集消息。会话压缩、历史裁剪和工具结果以各次调用快照中的实际内容为准。分字段采集的系统指令与快照开头的系统消息相同时复用已记录的消息。GDEClaw 消息引用无法还原或条数少于采集声明时，工作台标记采集不完整并留空调试请求，用户可查看已采集的原始报文后手动填写。
 

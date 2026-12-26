@@ -41,7 +41,7 @@ export function useTrajectoryFormats() {
   const {config} = useWorkspace()
   const formats = config?.trajectory_formats ?? []
   const extensions = new Set(formats.flatMap(format=>format.extensions))
-  const mimeTypes = {'.json':'application/json','.jsonl':'application/x-ndjson','.zip':'application/zip'}
+  const mimeTypes = {'.json':'application/json','.jsonl':'application/x-ndjson','.csv':'text/csv','.zip':'application/zip'}
   const uploadAccept = [...extensions, ...Object.entries(mimeTypes)
     .filter(([ext])=>extensions.has(ext)).map(([,mime])=>mime)].join(',')
   const uploadDescription = formats.map(({label,extensions})=>{
