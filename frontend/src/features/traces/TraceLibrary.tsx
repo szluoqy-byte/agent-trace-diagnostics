@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {openInspection} from '../inspections/inspections'
 import {openImprovement} from '../improvements/improvements'
-import {Play, Sparkles, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
+import {ListChecks, Play, Sparkles, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
 import {playgroundLink} from '../playground/replayRequest'
 import {api, dateLabel} from '../../api'
 import {sourceLabel} from '../../branding'
@@ -176,6 +177,8 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <strong aria-live="polite">已选 {selected.length} 条</strong>
       {reuseBlock ? <span>{selected.length>libraryLimit?'每次最多选择 500 条轨迹':'启动诊断前，'+reuseBlock}</span> : null}
       <div className="ws-actions">
+        <button type="button" className="primary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
+          onClick={()=>openInspection(selected.map(row=>row.id))}><ListChecks size={15}/>新建智能质检任务</button>
         <button className="primary small" disabled={selectionBusy || !selected.length || !!reuseBlock} onClick={() =>
           openLibraryTask(params, currentSelection)}>
           <Play size={14}/>新建诊断任务
@@ -214,6 +217,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
             </td>
             <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
+              {row.outcome_deviation || row.business_analysis ? <small title="智能质检会跳过这条轨迹">已有业务分析</small> : null}
               {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
                 title={isAnalyzing(row.diagnosis) ? '分析结束后可修改业务结果' : undefined}
                 onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small> : null}</td>

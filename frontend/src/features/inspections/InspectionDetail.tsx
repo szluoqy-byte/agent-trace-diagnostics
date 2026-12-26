@@ -1,0 +1,166 @@
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft, Play, RotateCcw, Search} from 'lucide-react'
+import {post} from '../../api'
+import {Dialog} from '../../components/Dialog'
+import {Badge,reviewStatus,useResource,useWorkspace} from '../../workspace'
+import type {Evidence,Trace} from '../../types'
+import {TaskActions} from '../tasks/TaskControls'
+import {displayTaskName} from '../tasks/taskNames'
+import DiagnosisModelField,{useDiagnosisModels} from '../tasks/DiagnosisModelField'
+import {businessOutcomes,isAnalyzing} from '../traces/libraryState'
+import ExecutionTrace from '../traces/ExecutionTrace'
+import InspectionReport,{InspectionBadge} from './InspectionReport'
+import {apiPath,inspectionPath,taskLabels,verdicts,type InspectionItem,type InspectionTask} from './inspections'
+import './inspection.css'
+
+const poll=(task:InspectionTask)=>isAnalyzing(task.status)?2200:0
+
+function Start({task,onClose}:{task:InspectionTask;onClose:()=>void}) {
+  const {busy,action}=useWorkspace()
+  const [id,setId]=useState(task.model_connection_id??'')
+  const remaining=task.items.filter(item=>!item.skipped&&!item.current_business_analysis).length
+  const models=useDiagnosisModels(id,remaining>0)
+  const [error,setError]=useState('')
+  async function start(){
+    if(remaining&&!models.selected)return
+    const body=remaining?{model_connection_id:models.selected?.id}:{skip_only:true}
+    const result=await action(()=>post(apiPath(task.id)+'/start',body),undefined,setError)
+    if(result)onClose()
+  }
+  return <Dialog title="启动智能质检" onClose={onClose} busy={busy}>
+    <div className="modal-body review-form">
+      {remaining?<><DiagnosisModelField options={models} label="质检模型" disabled={busy} onChange={setId}/>
+        <p>当前待质检 {remaining} 条。将向所选模型发送待检轨迹的任务要求、业务结果和执行记录节选。已跳过的轨迹和后来补充了业务分析的轨迹均不会发送。</p></>:
+        <p>待检轨迹均已补充业务分析。可以将其全部标为已跳过并完成任务，无需调用模型。</p>}
+      {error?<p className="error-inline" role="alert">{error}</p>:null}
+    </div>
+    <footer><button className="secondary" onClick={onClose} disabled={busy}>取消</button>
+      <button className="primary" disabled={busy||remaining>0&&!models.selected} onClick={()=>void start()}>{remaining?'开始质检':'跳过并完成'}</button></footer>
+  </Dialog>
+}
+
+function Source({taskId,item,selection,onBack}:{
+  taskId:string;item:InspectionItem;selection:Evidence|null;onBack:()=>void
+}) {
+  const {version,refresh}=useWorkspace()
+  const {data,error}=useResource<{trace:Trace}>(apiPath(taskId)+'/traces/'+encodeURIComponent(item.trace_id),version)
+  return <div className="trace-detail-screen">
+    <header className="trace-detail-header">
+      <div className="ws-heading">
+        <div><h1>{item.title}</h1><p>质检证据{selection?.step!=null?' · 步骤 #'+selection.step:''}</p></div>
+        <button className="secondary" onClick={onBack}><ArrowLeft size={15}/>返回智能质检</button>
+      </div>
+    </header>
+    <div className="trace-detail-panes"><div className="trace-detail-pane">
+      {data?<ExecutionTrace trace={data.trace} selection={selection} criticalStep={null}/>:
+        error?<p role="alert">{error} <button className="text-button" onClick={refresh}>重新加载</button></p>:'正在读取轨迹…'}
+    </div></div>
+  </div>
+}
+
+const isPending=(item:InspectionItem)=>!item.review&&['risk','insufficient'].includes(item.result?.inspection.status??'')
+function matches(item:InspectionItem, filter:string) {
+  if(filter==='pending')return isPending(item)
+  if(filter==='skipped')return item.skipped
+  if(filter==='failed')return item.status==='failed'
+  return filter==='all'||item.result?.inspection.status===filter
+}
+
+function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchParams}) {
+  const {busy,go,action}=useWorkspace()
+  const [starting,setStarting]=useState(false)
+  const [source,setSource]=useState<{item:InspectionItem;selection:Evidence|null}|null>(null)
+  const [search,setSearch]=useState('')
+  const [business,setBusiness]=useState('')
+  const [notes,setNotes]=useState<Record<string,string>>({})
+  const selected=useRef<HTMLButtonElement>(null)
+  const {id,name,counts,status}=task
+  const active=isAnalyzing(status)
+  const draft=status==='draft'
+  const filters=[
+    ['all','全部',counts.total],['pending','待复核',counts.review_pending],
+    ['risk',verdicts.risk,counts.risk],['insufficient',verdicts.insufficient,counts.insufficient],
+    ['clear',verdicts.clear,counts.clear],['skipped','已跳过',counts.skipped],
+    ['failed','质检失败',counts.failed],
+  ] as const
+  const filter=filters.find(([key])=>key===params.get('filter')&&(key!=='failed'||counts.failed))?.[0]??'all'
+  const query=search.trim().toLowerCase()
+  const items=task.items.filter(row=>matches(row,filter)&&(!business||row.outcome===business)
+    &&(!query||[row.title,row.trace_id,row.agent_name].some(text=>text?.toLowerCase().includes(query))))
+  const item=items.find(row=>row.trace_id===params.get('trace'))??items[0]
+  useEffect(()=>{selected.current?.scrollIntoView?.({block:'nearest'})},[item?.trace_id,source])
+  function update(key:string,trace?:string) {
+    const q=new URLSearchParams()
+    if(key!=='all')q.set('filter',key)
+    if(trace)q.set('trace',trace)
+    go(inspectionPath(id,q),true)
+  }
+  return <>
+    {source?<Source taskId={id} item={source.item} selection={source.selection} onBack={()=>setSource(null)}/>:null}
+    <div className="inspection-workspace" hidden={!!source}>
+      <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>智能质检</div>
+      <div className="ws-heading">
+        <div>
+          <div className="ws-heading-title ws-task-title"><h1 title={name}>{displayTaskName(name)}</h1>
+            <Badge value={status}>{taskLabels[status]}</Badge></div>
+          <p>纳入 {counts.included} 条 · 跳过 {counts.skipped} 条
+            {active?' · 已处理 '+(counts.completed+counts.failed)+' / '+counts.included+' 条':''}
+            {task.model?' · '+task.model:''}{' · '+(task.prompt_language==='zh'?'中文':'English')}
+            {task.config?.engine?<> · <span>质检版本 {task.config.engine}</span></>:null}</p>
+        </div>
+        <div className="ws-actions">
+          {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动质检</button>:null}
+          {counts.failed>0&&!active?<button className="secondary" disabled={busy}
+            onClick={()=>void action(()=>post(apiPath(id)+'/retry'),'已重新检查失败项的质检范围')}>
+            <RotateCcw size={15}/>重试失败项</button>:null}
+          <TaskActions kind="inspection" id={id} name={name} blocked={active?'质检正在处理，结束后可删除。':undefined}
+            exportUrl={draft?undefined:'/api'+apiPath(id)+'/export'}/>
+        </div>
+      </div>
+      <div className="ws-tabs inspection-filters" role="group" aria-label="按质检结果筛选">
+        {filters.map(([key,label,n])=>key==='failed'&&!n||draft&&key!=='all'&&key!=='skipped'?null:
+          <button key={key} aria-pressed={filter===key} onClick={()=>{setSearch('');setBusiness('');update(key)}}>
+            {label} <span>{n}</span></button>)}
+      </div>
+      <div className="inspection-layout">
+        <aside className="ws-surface inspection-queue">
+          <div className="ws-filters">
+            <label><Search size={16}/><input type="search" value={search} onChange={e=>setSearch(e.target.value)}
+              placeholder="搜索轨迹或 Agent" aria-label="搜索轨迹或 Agent"/></label>
+            <select value={business} onChange={e=>setBusiness(e.target.value)} aria-label="按创建时的业务结果筛选">
+              <option value="">全部业务结果</option>
+              {Object.entries(businessOutcomes).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+            </select>
+          </div>
+          <div className="inspection-rows" role="group" aria-label="质检轨迹">
+            {items.map(row=><button key={row.trace_id} aria-pressed={item===row} ref={item===row?selected:null}
+              onClick={()=>update(filter,row.trace_id)}>
+              <span><strong title={row.title}>{row.title}</strong>
+                <small>{row.agent_name||'未识别 Agent'} · {businessOutcomes[row.outcome]}
+                  {row.review?' · '+reviewStatus[row.review.decision]:isPending(row)?' · 待复核':''}</small>
+              </span>
+              <InspectionBadge item={row}/>
+            </button>)}
+          </div>
+        </aside>
+        {item?<InspectionReport key={item.trace_id} item={item} taskId={id} onView={selection=>setSource({item,selection:selection??null})}
+          notes={notes[item.trace_id]??''} setNotes={value=>setNotes(previous=>({...previous,[item.trace_id]:value}))}/>:
+          <div className="ws-surface empty" role="status">
+            <p>{filter==='pending'&&!counts.review_pending?'暂无待复核的质检结果。':'没有符合条件的轨迹。'}</p>
+            <button className="text-button" onClick={()=>{setSearch('');setBusiness('');update('all')}}>查看全部轨迹</button>
+          </div>}
+      </div>
+    </div>
+    {starting?<Start task={task} onClose={()=>setStarting(false)}/>:null}
+  </>
+}
+
+export default function InspectionDetail({id,params}:{id:string;params:URLSearchParams}) {
+  const {refresh,version}=useWorkspace()
+  const {data,error}=useResource<InspectionTask>(apiPath(id),version,poll)
+  return <>
+    {error?<div className="ws-actions" role="alert"><p className="error-inline">{error}</p>
+      <button className="text-button" onClick={refresh}>重新加载</button><a href="#/tasks">返回分析任务</a></div>:null}
+    {data?<InspectionQueue task={data} params={params}/>:!error?<p role="status">正在读取质检结果…</p>:null}
+  </>
+}

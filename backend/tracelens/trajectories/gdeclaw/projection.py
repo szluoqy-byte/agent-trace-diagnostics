@@ -94,6 +94,28 @@ def selected_fields(kind):
     return fields
 
 
+def projected_tool_results(trace, steps):
+    """Reopen selected result fields using exactly the projection's normalization and limits."""
+    if not trace.gdeclaw:
+        return
+    with read_gdeclaw(trace.gdeclaw.model_dump()) as reader:
+        for step in steps:
+            message = trace.messages[step]
+            number = message.source_step.removeprefix("gdeclaw:")
+            if not number.isdecimal() or reader.order.get(int(number)) != step:
+                continue
+            number = int(number)
+            kind = reader.records[number - 1]["type"]
+            if kind != "tool.completed" or message.role != "tool":
+                continue
+            capture, links = prepare_record(reader, number, selected_fields(kind), True, {}, {})
+            if any(link["status"] != "resolved" for link in links):
+                continue
+            for path, text in evidence_blocks(capture, {}, {}, None, message.name):
+                if path in {"/data/response", "/data/output", "/data/result"}:
+                    yield step, path, text
+
+
 def repeated_message_ranges(reused):
     """Group consecutive occurrences that point to consecutive source messages."""
     ranges = []

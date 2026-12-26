@@ -29,7 +29,8 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
       <a href={jobId ? current : back}>{jobId ? '查看当前分析' : '返回轨迹库'}</a></> : '正在读取轨迹与分析结果…'}
   </div>
 
-  const {trace,job,latest,selected,task_count} = data
+  const {job,latest,selected,task_count} = data
+  const trace = jobId ? {...data.trace, data:{...data.trace.data,business_analysis:job?.business_input?.business_analysis}} : data.trace
   const pinned = !!jobId && jobId !== data.current_job_id
   const running = isAnalyzing(latest?.status)
   const showingPrevious = !jobId && !!job && !!latest && latest.job_id !== job.id
@@ -80,7 +81,8 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
       <Play size={14} aria-hidden="true"/>{job?.business_outdated ? '按最新结果新建任务' : job?.status === 'completed' ? '新建分析任务' : '启动分析'}
     </button></>}/>
     {editingOutcome ? <TraceOutcomeDialog targets={[{id,title:trace.data.title,outcome:trace.data.outcome,
-      outcome_deviation:trace.data.outcome_deviation,business_revision:trace.data.business_revision ?? 0,
+      outcome_deviation:trace.data.outcome_deviation,business_analysis:trace.data.business_analysis,
+      business_revision:trace.data.business_revision ?? 0,
       has_result:job?.status === 'completed'}]}
       onClose={() => setEditingOutcome(false)}/> : null}
   </>

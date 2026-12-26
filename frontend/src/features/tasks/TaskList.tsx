@@ -6,6 +6,7 @@ import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
 import Pagination from '../../components/Pagination'
 import TableSelection from '../../components/TableSelection'
 import {improvementPath, statusLabels, type ImprovementStatus} from '../improvements/improvements'
+import {taskLabels} from '../inspections/inspections'
 import {patternTaskPath} from '../patterns/patterns'
 import {dateLabel} from '../../api'
 import {Badge,useResource,useWorkspace} from '../../workspace'
@@ -15,12 +16,12 @@ let lastFilters={search:'',status:'all',kind:'all'}
 
 function needsAttention(task:AnalysisTask) {
   return ['partial','failed','insufficient','pending'].includes(task.status) ||
-    (task.kind??'diagnosis')==='diagnosis' && (task.counts.failed>0 || task.counts.review_pending>0)
+    (task.kind==null || task.kind==='diagnosis' || task.kind==='inspection') && (task.counts.failed>0 || task.counts.review_pending>0)
 }
 
 function taskContext(task:AnalysisTask) {
   if(task.kind==='failure_patterns')return '历史失败模式'
-  const kind=task.kind==='improvement'?'改进建议':'轨迹诊断'
+  const kind=task.kind==='inspection'?'智能质检':task.kind==='improvement'?'改进建议':'轨迹诊断'
   const agent=(task.agent_count??0)>1?`${task.agent_count} 个 Agent`:task.agent_names||task.agent
   return [task.name.includes(kind)?null:kind,agent && !task.name.includes(agent)?agent:null,task.version].filter(Boolean).join(' · ')
 }
@@ -32,9 +33,14 @@ function TaskResult({task,href}:{task:AnalysisTask;href:string}) {
   const improvement=task.kind==='improvement'
   const active=status==='running'||status==='queued'
   const done=(improvement?task.processed:counts.completed)??0
-  const total=(improvement?task.agent_count:task.input_count)??0
+  const total=(improvement?task.agent_count:task.kind==='inspection'?counts.included:task.input_count)??0
   const progress=active?<><span>已完成 {done} / {total} {improvement?'组':'条'}</span>
-    <progress aria-label={task.name+(improvement?'生成进度':'诊断进度')} max={total||1} value={done}/></>:null
+    <progress aria-label={task.name+(improvement?'生成进度':task.kind==='inspection'?'质检进度':'诊断进度')} max={total||1} value={done}/></>:null
+  if(task.kind==='inspection')return <>{progress}<div className="task-next">
+    {counts.failed>0?<a href={href+'?filter=failed'}>{counts.failed} 条质检失败</a>:null}
+    {counts.review_pending>0?<a href={href+'?filter=pending'}>{counts.review_pending} 条待复核</a>:null}
+    {!active&&!counts.review_pending&&!counts.failed?<span>发现风险 {counts.risk} 条 · 已复核 {counts.reviewed} 条</span>:null}
+  </div></>
   if(active&&(!counts.failed&&!counts.review_pending||improvement))return progress
   if(improvement)return <span>{task.suggestions??0} 条建议</span>
   if(!counts.failed&&!counts.pending&&!counts.review_pending){
@@ -81,6 +87,7 @@ export default function TaskList(){
     })
   }
   return <><div className="ws-heading"><h1>分析任务</h1><div className="ws-actions">
+    <a className="primary" href="#/tasks/inspections/new"><Plus size={16}/>新建智能质检任务</a>
     <a className="primary" href="#/tasks/new"><Plus size={16}/>新建诊断任务</a>
     <a className="primary" href="#/tasks/improvements/new"><Plus size={16}/>新建改进建议任务</a></div></div>
   <div className="ws-toolbar">
@@ -92,6 +99,7 @@ export default function TaskList(){
     <div className="ws-actions">
       <select aria-label="任务类型" value={kind} onChange={event=>updateFilters({kind:event.target.value})}>
         <option value="all">全部任务类型</option>
+        <option value="inspection">智能质检</option>
         <option value="diagnosis">轨迹诊断</option>
         <option value="improvement">改进建议</option>
       </select>
@@ -114,26 +122,26 @@ export default function TaskList(){
         <tbody>{currentPage.map(t=>{
           const pattern=t.kind==='failure_patterns'
           const improvement=t.kind==='improvement'
-          const href=pattern?patternTaskPath(t.id):improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
+          const href=pattern?patternTaskPath(t.id):t.kind==='inspection'?'#/tasks/inspections/'+t.id:improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
           const label=taskContext(t)
           return <tr key={t.id}><td><div className="ws-task-start">
             <input type="checkbox" aria-label={`选择任务 ${t.name}`} checked={selectedIds.has(t.id)} disabled={busy} onChange={event=>selectTasks([t.id],event.target.checked)}/>
             <div><a className="ws-task-name" href={href} title={t.name}>{displayTaskName(t.name,improvement)}</a>{label?<small title={t.agent_names||label}>{label}</small>:null}</div>
           </div></td>
-          <td data-label="轨迹数">{t.input_count} 条{improvement&&t.included!=null&&t.included!==t.input_count?<small>纳入 {t.included} 条</small>:null}</td>
-          <td data-label="状态"><Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:undefined}</Badge>
+          <td data-label="轨迹数">{t.input_count} 条{t.kind==='inspection'&&t.counts.skipped>0?<small>跳过 {t.counts.skipped} 条</small>:null}{improvement&&t.included!=null&&t.included!==t.input_count?<small>纳入 {t.included} 条</small>:null}</td>
+          <td data-label="状态"><Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:t.kind==='inspection'?taskLabels[t.status as keyof typeof taskLabels]:undefined}</Badge>
           </td>
           <td data-label="进度与待办"><TaskResult task={t} href={href}/></td>
           <td className="muted" data-label="创建时间">{dateLabel(t.created_at)}</td>
           <td><div className="ws-actions"><a href={href}>查看</a>
-            {!pattern?<CopyTask id={t.id} kind={improvement?'improvement':'diagnosis'} name={t.name}/>:null}
+            {t.kind!=='failure_patterns'?<CopyTask id={t.id} kind={t.kind??'diagnosis'} name={t.name}/>:null}
             <DeleteRecord id={t.id} name={t.name} kind={t.kind??'diagnosis'} compact onDeleted={()=>selectTasks([t.id],false)}/>
           </div></td></tr>
         })}</tbody>
       </table>
       {!filtered.length && !error ? <div className="empty" role="status">
         {tasks?.length ? <><h3>没有符合筛选条件的任务</h3><p>调整搜索关键词或清除筛选条件后重试。</p></> :
-          tasks ? <><h3>暂无分析任务</h3><p>可新建诊断任务，或基于已诊断的轨迹生成改进建议。</p></> : <p>正在加载分析任务…</p>}
+          tasks ? <><h3>暂无分析任务</h3><p>可先对轨迹进行智能质检，或在明确业务结果后新建诊断任务。</p></> : <p>正在加载分析任务…</p>}
       </div> : null}
     </div>
     {tasks?.length ? <Pagination entity="任务" unit="个" page={page} pages={pages} pageSize={pageSize} total={filtered.length} onPage={setPage} onSize={size=>{setPageSize(size);setPage(1)}}/> : null}

@@ -3,7 +3,9 @@ import {ArrowLeft, ChevronDown, Copy, Download} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
 
-type TaskKind='diagnosis'|'improvement'
+type TaskKind='diagnosis'|'improvement'|'inspection'
+const creationPaths={diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
+const taskTitles={diagnosis:'诊断任务',improvement:'改进建议任务',inspection:'智能质检任务'}
 
 export function TaskNameField({custom,suggested,onChange}:{
   custom:string|null; suggested:string; onChange:(name:string|null)=>void
@@ -17,7 +19,7 @@ export function TaskNameField({custom,suggested,onChange}:{
 }
 
 export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}) {
-  const base=kind==='improvement'?'#/tasks/improvements/new':'#/tasks/new'
+  const base=creationPaths[kind]
   return <a className={name?'ws-copy':'secondary'} aria-label={name?'复制 '+name:undefined}
     href={base+'?source='+encodeURIComponent(id)}><Copy size={name?13:15}/>复制任务</a>
 }
@@ -76,10 +78,9 @@ export function PromptLanguage({value,onChange}:{value:Language;onChange:(langua
 export function TaskCreateHeader({kind,copy,back}:{
   kind:TaskKind; copy:boolean; back?:string
 }) {
-  const diagnosis=kind==='diagnosis'
   return <div className="ws-heading">
-      <h1>{copy?'复制':'新建'}{diagnosis?'诊断任务':'改进建议任务'}</h1>
-      <a className="secondary" href={back??'#/tasks'}><ArrowLeft size={15}/>{back?'返回调整选择':'返回分析任务'}</a>
+      <h1>{copy?'复制':'新建'}{taskTitles[kind]}</h1>
+      <a className="secondary" href={back??'#/tasks'}><ArrowLeft size={15}/>{back?.startsWith('#/tasks/inspections/')?'返回智能质检':back?'返回调整选择':'返回分析任务'}</a>
   </div>
 }
 

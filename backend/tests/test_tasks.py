@@ -447,6 +447,65 @@ def test_upload_applies_acceptance_deviation_to_newly_labeled_trajectories(tmp_p
     assert client.post('/api/tasks', json={**labelled, 'unknown_outcome_deviation':'不同的说明'}).status_code == 409
 
 
+def test_business_analysis_preserves_unknown_status_and_capture(tmp_path, deepagent_template):
+    app, client, _ = setup(tmp_path, 0)
+    files = {'files': ('trace.json', json.dumps(deepagent_template), 'application/json')}
+    [trace_id] = client.post('/api/import', files=files).json()['trace_ids']
+    path = f'/api/trace-library/{trace_id}/outcome'
+    value = '业务方已核验发票，到账待查'
+    body = {'outcome':'unknown', 'business_analysis':'  ' + value + '  ', 'expected_business_analysis':''}
+    assert client.patch(path, json={**body, 'business_analysis':'字'*5001}).status_code == 422
+    assert client.patch(path, json=body).json() == {'outcome':'unknown'}
+    assert client.patch(path, json={**body, 'business_analysis':'并发更新'}).status_code == 409
+    row, = client.get('/api/trace-library').json()['items']
+    assert row['business_analysis'] == value and row['outcome'] == 'unknown'
+    assert not row['outcome_deviation']
+    assert value not in client.get('/api/traces').text
+    assert value not in client.get('/api/trace-library?selection=true').text
+    assert client.get('/api/trace-library', params={'search':value}).json()['total'] == 0
+    assert value not in client.get(f'/api/traces/{trace_id}/execution').text
+    assert json.loads(client.get(f'/api/traces/{trace_id}/original').content) == deepagent_template
+    assert client.post('/api/import', files=files).json()['trace_ids'] == [trace_id]
+    # Do not send a previously recorded note to failure diagnosis without individual confirmation.
+    assert client.patch('/api/trace-library/outcomes', json={'ids':[trace_id], 'outcome':'failed'}).json()['skipped']
+    assert client.post('/api/import', files=files, data={'outcome':'failed'}).json()['outcome_conflicts'] == [trace_id]
+    assert app.state.store.trace(trace_id)['data']['business_analysis'] == value
+    assert client.patch(path, json={'outcome':'failed', 'business_analysis':value}).status_code == 422
+    assert client.patch(path, json={'outcome':'failed', 'outcome_deviation':value}).status_code == 200
+    assert client.patch(path, json={'outcome':'unknown', 'business_analysis':'尚待确认'}).status_code == 409
+    saved = app.state.store.trace(trace_id)['data']
+    assert saved['outcome_deviation'] == value and not saved.get('business_analysis')
+
+
+def test_success_analysis_edits_do_not_invalidate_or_rewrite_diagnosis(tmp_path):
+    app, client, _ = setup(tmp_path, 0)
+    store = app.state.store
+    trace = demo_trace().model_copy(update={'outcome':'succeeded'})
+    trace_id = store.add_trace(trace)['id']
+    path = f'/api/trace-library/{trace_id}/outcome'
+    first = create(client, [trace_id], start=True)
+    first_job = store.run_rows(first['run_id'])[0]['job_id']
+    store.update(first_job, status='completed', result={'analysis_kind':'process_quality'})
+    body = {'outcome':'succeeded','business_analysis':'已核对业务回执'}
+    assert client.patch(path, json=body).status_code == 200
+    assert not store.job_business_outdated(first_job)
+    assert not store.task_inputs(first['task_id'], frozen=True)[0]['data'].get('business_analysis')
+    assert store.add_trace(trace.model_copy(update={'business_analysis':'另一份分析'}))['id'] == trace_id
+    assert trace.input_json() == trace.model_copy(update={'business_analysis':'只供业务核验'}).input_json()
+
+    second = create(client, [trace_id], start=True)
+    second_job = store.run_rows(second['run_id'])[0]['job_id']
+    assert client.patch(path, json={**body, 'business_analysis':''}).status_code == 409
+    store.update(second_job, status='completed', result={'analysis_kind':'process_quality'})
+    assert client.patch(path, json={**body, 'business_analysis':''}).status_code == 200
+    assert not store.trace(trace_id)['data'].get('business_analysis')
+    assert not store.job_business_outdated(second_job)
+    assert store.task_inputs(second['task_id'], frozen=True)[0]['data']['business_analysis'] == body['business_analysis']
+    assert store.job(second_job)['business_input']['business_analysis'] == body['business_analysis']
+    assert client.patch(path, json={'outcome':'failed', 'outcome_deviation':'金额不符'}).status_code == 200
+    assert store.job_business_outdated(second_job)
+
+
 def test_library_import_time_filters_pages_and_cross_page_selection(tmp_path):
     app,client,ids = setup(tmp_path, 14)
     dates = ['2026-11-22T15:59:59.999999+00:00','2026-11-22T16:00:00+00:00']

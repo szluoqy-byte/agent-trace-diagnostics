@@ -13,6 +13,7 @@ from tracelens.storage.trace_identity import SCHEMA as SOURCE_SCHEMA, backfill_s
 from tracelens.storage.business_results import job_input_sql, outdated_business_sql
 from tracelens.model_runtime.connections import ModelConnections
 from tracelens.storage.task_improvements import TaskImprovementStore
+from tracelens.storage.inspections import InspectionStore
 from tracelens.storage.tasks import TaskStore
 from tracelens.storage.patterns import PatternStore
 from tracelens.diagnosis.engines.trajdebug.report import attribution_fields
@@ -22,7 +23,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
+class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, DeletionStore):
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         self.model_connections = ModelConnections(directory)
@@ -68,6 +69,7 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
         self.migrate_run_business_inputs()
         self.migrate_patterns()
         self.migrate_task_improvements()
+        self.migrate_inspections()
         self.migrate_attribution()
         self.migrate_agent_identity()
 
@@ -245,7 +247,9 @@ class Store(TaskStore, TaskImprovementStore, PatternStore, DeletionStore):
             jobs = db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),)).rowcount
             feedback = db.execute("UPDATE feedback_runs SET status='failed', error='单条改进建议已停止生成', updated_at=? WHERE status IN ('queued','running')", (now(),)).rowcount
             improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致建议生成中断，可重试' WHERE status='running'").rowcount
-        return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements}
+            inspections = db.execute("UPDATE inspection_items SET status='failed', error='服务重启导致质检中断，可重试' WHERE status='running'").rowcount
+        return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements,
+                "recovered_inspections": inspections}
 
     def claim(self):
         with self.connect() as db:

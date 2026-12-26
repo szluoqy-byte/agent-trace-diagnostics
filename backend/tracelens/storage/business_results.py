@@ -2,11 +2,12 @@
 
 
 def business_snapshot_sql(data):
-    return f"""json_object(
+    # Preserve business notes for readers without changing the process-quality inputs.
+    return f"""json_patch(json_object(
         'outcome', json_extract({data},'$.outcome'),
         'outcome_deviation', COALESCE(json_extract({data},'$.outcome_deviation'),''),
         'business_revision', COALESCE(json_extract({data},'$.business_revision'),0)
-    )"""
+    ),json_object('business_analysis',NULLIF(json_extract({data},'$.business_analysis'),'')))"""
 
 
 def job_input_sql(data, frozen):
@@ -24,4 +25,9 @@ def outdated_business_sql(snapshot, data):
 
 def with_analysis_business(trace, job):
     snapshot = job.get("business_input")
-    return {**trace, "data": {**trace["data"], **snapshot}} if snapshot else trace
+    if not snapshot:
+        return trace
+    data = dict(trace["data"])
+    # Jobs predating this optional field must never inherit the library's latest note.
+    data.pop("business_analysis", None)
+    return {**trace, "data": {**data, **snapshot}}

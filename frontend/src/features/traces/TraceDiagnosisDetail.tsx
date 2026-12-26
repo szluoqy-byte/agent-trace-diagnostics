@@ -118,7 +118,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
         : '本报告依据之前的验收说明生成。'}
       可按当前业务结果新建分析任务。
     </div> : null}
-    {blocked ? <p className="ws-warning">该轨迹缺少业务结果，补齐后可启动分析。</p> : null}
+    {blocked ? <p className="ws-warning">业务结果尚未判定，确认成功或失败后可启动轨迹诊断。</p> : null}
     {running ? <progress className="diagnosis-progress" max={100} value={state?.progress ?? 0} aria-label="诊断进度"/> : null}
     <div className="trace-detail-tools">
       <details className="trace-detail-more">

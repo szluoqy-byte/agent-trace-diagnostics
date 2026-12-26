@@ -28,9 +28,10 @@ export function HistoryDialog({traceId,params,selectedId,title,onClose}:Props & 
     <h3>关联任务</h3>
     <ul>{data.tasks.map(task=>{
       const pattern=task.kind==='failure_patterns', improvement=task.kind==='improvement'
-      const href=pattern?patternTaskPath(task.id):improvement?'#/tasks/improvements/'+task.id:'#/tasks/'+encodeURIComponent(task.id)
+      const inspection=task.kind==='inspection'
+      const href=inspection?'#/tasks/inspections/'+encodeURIComponent(task.id)+'?trace='+encodeURIComponent(traceId):pattern?patternTaskPath(task.id):improvement?'#/tasks/improvements/'+task.id:'#/tasks/'+encodeURIComponent(task.id)
       return <li key={task.id}><div className="trace-history-title">
-        <small>{pattern?'历史失败模式':improvement?'改进建议':'轨迹诊断'}</small>
+        <small>{inspection?'智能质检':pattern?'历史失败模式':improvement?'改进建议':'轨迹诊断'}</small>
         <a href={href} title={task.name} onClick={onClose}>{displayTaskName(task.name,improvement)}</a>
       </div></li>
     })}</ul>
@@ -41,7 +42,7 @@ export function HistoryDialog({traceId,params,selectedId,title,onClose}:Props & 
       {title?<strong>{title}</strong>:null}
       {title?tasks:null}
       {loading?<p className="muted">正在读取分析记录…</p>:error?<p className="error-inline" role="alert">{error}</p>:
-        !data?.diagnoses.length?<p className="muted">这条轨迹暂无分析记录。</p>:<>
+        !data?.diagnoses.length?<p className="muted">这条轨迹暂无诊断记录。</p>:<>
           {title?<h3>分析记录</h3>:null}
           <ul>{data.diagnoses.map(record=>
             <li key={record.job_id}>

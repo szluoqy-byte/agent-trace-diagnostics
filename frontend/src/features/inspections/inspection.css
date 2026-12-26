@@ -1,0 +1,88 @@
+.inspection-range .ws-table-scroll { max-height: 36dvh; }
+.inspection-range table { table-layout: fixed; }
+.inspection-range :is(th,td):nth-child(2) { width: 145px; }
+.inspection-range :is(th,td):last-child { width: 150px; }
+.inspection-range th { position: sticky; top: 0; z-index: 1; }
+.inspection-range td { overflow-wrap: anywhere; }
+.inspection-range summary { cursor: pointer; color: #546580; }
+.inspection-range details p { white-space: pre-wrap; margin-top: 8px; }
+.inspection-settings .ws-info { margin-bottom: 16px; }
+.ws-layout>.ws-main:has(.ws-fit-route>.inspection-workspace:not([hidden])) { max-width: 1920px; }
+.inspection-workspace:not([hidden]),.inspection-report,.inspection-queue {
+  display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0;
+}
+.inspection-workspace .ws-breadcrumb { margin-bottom: 12px; font-size: 14px; }
+.inspection-workspace .ws-badge { font-size: 13px; padding: 4px 9px; }
+.inspection-workspace .ws-badge.unknown { color: #56647c; }
+.inspection-workspace :is(.primary,.secondary) { font-size: 14px; min-height: 40px; }
+.inspection-workspace .ws-heading > .ws-actions { flex: none; }
+.inspection-workspace .ws-heading p { color: #62718c; font-size: 14px; }
+.inspection-filters { margin: 0 0 22px; gap: 28px; }
+.inspection-filters button { font-size: 16px; color: #4f5c74; padding: 14px 5px; }
+.inspection-filters button:hover { color: var(--accent); }
+.inspection-filters button[aria-pressed=true] { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); }
+.inspection-filters span { font-variant-numeric: tabular-nums; margin-left: 3px; }
+.inspection-layout {
+  display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(340px,30%) minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr); gap: 18px; font-size: clamp(16px,.89vw,18px);
+}
+.inspection-layout :is(.inspection-rows,.inspection-scroll) {
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0;
+}
+.inspection-queue .ws-filters { display: grid; margin: 0; padding: 18px; border-bottom: 1px solid var(--border); }
+.inspection-queue .ws-filters label { display: flex; align-items: center; position: relative; }
+.inspection-queue .ws-filters svg { position: absolute; left: 11px; color: #586884; }
+.inspection-queue .ws-filters :is(input,select) { width: 100%; min-width: 0; height: 42px; font-size: 15px; }
+.inspection-queue .ws-filters input { padding-left: 34px; }
+.inspection-rows button {
+  display: flex; align-items: center; justify-content: space-between; text-align: left; width: 100%;
+  gap: 14px; padding: 22px 18px; background: #fff; color: #25334c;
+  border: 0; border-bottom: 1px solid var(--border); outline-offset: -3px;
+}
+.inspection-rows button:hover { background: #f6f8fc; }
+.inspection-rows button[aria-pressed=true] { background: var(--accent-soft); box-shadow: inset 4px 0 var(--accent); }
+.inspection-rows button>span:first-child { min-width: 0; }
+.inspection-rows :is(strong,small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inspection-rows small { margin-top: 7px; font-size: 14px; color: #536482; }
+.inspection-badge { flex: none; font-size: 14px; line-height: 1.4; padding: 4px 8px; border-radius: 5px; font-weight: 550; }
+.inspection-badge.clear { color: #136945; background: #e2f7eb; }
+.inspection-badge.risk { color: #b52c36; background: #ffebed; }
+.inspection-badge.insufficient { color: #984409; background: #fff0d9; }
+.inspection-report { overflow-wrap: anywhere; --inspection-pad: clamp(22px,1.4vw,32px); }
+.inspection-scroll { padding: var(--inspection-pad); flex: 1; }
+.inspection-scroll :is(header,.inspection-outcome,.inspection-coverage),.inspection-review>div,
+.inspection-skipped h3,.inspection-review>p:first-child { display: flex; align-items: center; gap: 12px; }
+.inspection-scroll header,.inspection-outcome { justify-content: space-between; }
+.inspection-scroll header h2,.inspection-scroll h3,.inspection-scroll h4 { margin: 0; line-height: 1.6; }
+.inspection-scroll header h2 { font-size: 1.37em; }
+.inspection-scroll h3 { font-size: 1.08em; }
+.inspection-report .text-button { display: inline-flex; gap: 6px; align-items: center; font-size: 15px; flex: none; }
+.inspection-outcome { background: #f2f5fb; padding: 15px 17px; margin: 20px 0; border-radius: 6px; }
+.inspection-outcome .ws-actions { margin-left: auto; gap: 17px; }
+.inspection-coverage { flex-wrap: wrap; margin-top: 18px; }
+.inspection-coverage span,.inspection-review time { font-size: 14px; color: #5d6c84; }
+.inspection-coverage .limited { color: #984409; }
+.inspection-report .inspection-notice { margin: 14px 0; background: #fffaee; color: #84520f; padding: 12px; line-height: 1.7; }
+.inspection-check { margin: 18px 0 28px; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; }
+.inspection-check:last-child { margin-bottom: 0; }
+.inspection-check>svg { margin-top: 3px; }
+.inspection-check.clear>svg,.inspection-skipped h3 svg { color: var(--green); }
+.inspection-check.insufficient>svg { color: #c2640e; }
+.inspection-check.risk>svg { color: #c53a47; }
+.inspection-check h4 { display: inline; font-size: 1.04em; }
+.inspection-check div>span { margin-left: 12px; font-size: 14px; color: #5a6a85; }
+.inspection-report .inspection-check p,.inspection-skipped p { margin: 7px 0; font-size: 1em; line-height: 1.75; }
+.inspection-verify strong { margin-right: 4px; color: #455472; }
+.inspection-check .inspection-note { white-space: pre-line; color: #455472; }
+.inspection-check.insufficient .inspection-verify strong { color: #984409; }
+.inspection-report blockquote { margin: 10px 0 0; padding: 4px 12px; border-left: 3px solid #d7dfef; line-height: 1.7; color: #455472; }
+.inspection-check code { margin-left: 12px; font-size: .92em; white-space: pre-wrap; background: #f4f6fa; padding: 3px 6px; border-radius: 4px; }
+.inspection-check blockquote small { margin-left: 10px; color: #85470a; font-weight: 600; }
+.inspection-check code mark { color: #5b3400; background: #ffe4a5; border-radius: 2px; }
+.inspection-report .inspection-notes { white-space: pre-wrap; max-height: 18dvh; overflow: auto; }
+.inspection-review { padding: 16px 0 22px; margin-inline: var(--inspection-pad); border-top: 1px solid var(--border); }
+.inspection-review p { font-size: 14px; line-height: 1.6; color: #56647c; }
+.inspection-review>*+* { margin-top: 12px; }
+.inspection-review textarea { flex: 1; padding: 10px 12px; border: 1px solid #cfd7e7; border-radius: 5px; resize: vertical; max-height: 18dvh; line-height: 1.6; }
+.inspection-review .text-button { margin-left: auto; }
+.inspection-layout .empty { padding: 60px; }

@@ -70,6 +70,10 @@ class DeletionStore:
             if db.execute("SELECT 1 FROM task_improvements WHERE id=? AND status IN ('queued','running')",
                           (task_id,)).fetchone():
                 raise ValueError('改进建议正在排队或生成，请完成后再删除。')
+        elif task['kind'] == 'inspection':
+            if db.execute("SELECT 1 FROM inspection_items WHERE task_id=? AND status IN ('queued','running')",
+                          (task_id,)).fetchone():
+                raise ValueError('智能质检正在排队或运行，请完成后再删除。')
         elif task['kind'] == 'failure_patterns':
             run_ids = 'SELECT id FROM pattern_runs WHERE task_id=?'
             db.execute(f'DELETE FROM pattern_reviews WHERE run_id IN ({run_ids})', (task_id,))

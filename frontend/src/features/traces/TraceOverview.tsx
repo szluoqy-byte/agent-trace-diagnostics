@@ -170,9 +170,12 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
       {trace.data.linear_error ? <section><h3>诊断范围</h3><p>{trace.data.linear_error}</p>
         <p>可在执行记录中查看各分支。业务成功时可评估有明确证据的调用。</p></section>
         : showExecution ? <section><h3>业务验收</h3><p>{trace.data.outcome==='unknown'
-        ? '对照任务要求和执行输出，补充业务结果后即可分析。执行中的报错不一定代表任务失败。'
+        ? '可对照任务要求和执行输出补充业务结果。执行中的报错不一定代表任务失败。'
         : '已记录业务结果，可从轨迹库发起分析。'}</p></section> : null}
       {acceptance?.trim() ? <section><h3>{analyzedAcceptance!=null ? '分析时的验收说明' : '业务验收说明'}</h3><p><Brief text={acceptance} limit={200}/></p></section> : null}
+      {trace.data.business_analysis?.trim() ? <section><h3>业务结果分析</h3>
+        <p className="trace-context-description"><Brief text={trace.data.business_analysis} limit={240}/></p>
+      </section> : null}
     </aside>
   </div>
 }

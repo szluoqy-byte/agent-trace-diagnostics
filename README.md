@@ -1,6 +1,6 @@
 # 天罗智能轨迹诊断
 
-面向 Agent 的轨迹诊断工作台。业务失败轨迹按 Fast、Standard、Deep 选择诊断引擎，支持中文和英文提示词。业务成功轨迹由 TRACE-S 评估执行效率与异常恢复。 [各引擎算法架构](docs/architecture.md#算法架构)
+面向 Agent 的轨迹诊断工作台。智能质检从缺少业务分析的轨迹中筛查风险和证据缺口，支持结果未知的轨迹。业务失败轨迹按 Fast、Standard、Deep 选择诊断引擎，支持中文和英文提示词。业务成功轨迹由 TRACE-S 评估执行效率与异常恢复。 [各引擎算法架构](docs/architecture.md#算法架构)
 
 用户从**轨迹库 → 导入并补齐业务结果 → 创建分析任务 → 查看证据与复核**完成诊断。任务详情保留当前分析结果和配置，多引擎结论可在单条轨迹详情对照。 [系统架构](docs/architecture.md)
 
@@ -56,9 +56,11 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 在轨迹库或分析任务中打开单条轨迹，进入「执行记录 → 下载原始轨迹」。批量 JSON、JSONL 和 CSV 按当前轨迹导出，GDEClaw 下载含附件的完整 ZIP。历史记录的可下载内容取决于导入时保留的原文，详见[下载说明](docs/trajectory-adapters.md#原始轨迹下载)。
 
+在轨迹库勾选轨迹，点击「新建智能质检任务」。已有失败偏差说明、成功或未知轨迹的业务结果分析时，系统自动跳过整条轨迹。仅有成败标签的轨迹仍可检查。先核对范围，再启动任务。在「待复核」中查看风险和证据缺口，点击步骤回查原文。复核保留原业务判定。详见[智能质检用户旅程](docs/user-journey.md#从轨迹库发起智能质检)和[证据核验规则](docs/algorithms/inspection.md)。
+
 在轨迹库跨任务勾选轨迹，或在「分析任务」新建独立的改进建议任务。系统按 Agent 对所有纳入的诊断结论分批归组，再选取代表证据生成改进和回归验证建议。报告可以从每个问题跳转至关联轨迹，另列建议实际引用的原文。轨迹库与任务轨迹列表支持按自动识别的入口 Agent 搜索。历史失败模式分析仍可查看和导出。
 
-1. 点击「新建分析任务」，上传 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL、[Langfuse JSON、JSONL 和 CSV](docs/trajectory-adapters.md#langfuse-导出轨迹) 或 GDEClaw ZIP。也可从轨迹库选择已有轨迹。
+1. 点击「新建诊断任务」，上传 DeepAgent、OTel GenAI、AMS_NOCCowork、AMS_TroubleshootingAgent 的 JSON / JSONL、[Langfuse JSON、JSONL 和 CSV](docs/trajectory-adapters.md#langfuse-导出轨迹) 或 GDEClaw ZIP。也可从轨迹库选择已有轨迹。
 2. 检查逐文件校验结果，排除错误文件，补齐未知业务结果。上传不调用模型，可保存草稿，或创建并开始分析。不同格式可混合使用。
 3. 在任务详情查看业务结果、诊断进度和人工复核。轨迹默认每页 10 条，可切换 20 / 50 条；跨页保留勾选，表头只全选本页，更改筛选会回到第一页并清空勾选。
 4. 在单条详情的「综合分析」查看总览和各引擎结果，点击关键失败步骤跳转原文。支持在筛选范围内跨页切换上一条 / 下一条，返回时定位到当前轨迹所在页。
@@ -102,7 +104,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 }
 ```
 
-离线路径保留原生 `judgable`、`compress_role` 和 `metadata.extra.agent_framework_description`。工作台新建任务时需要补齐未知的业务结果。人工标注独立用于评估。
+离线路径保留原生 `judgable`、`compress_role` 和 `metadata.extra.agent_framework_description`。工作台新建诊断任务时需要补齐未知的业务结果。人工标注独立用于评估。
 
 收到打包的 DeepAgent 文件时，先在本地解压，再选择独立文件导入。ZIP 入口仅用于 GDEClaw。
 
@@ -110,7 +112,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 导入 GDEClaw 时上传 ZIP 归档。事件 JSONL 可以放在 ZIP 根目录，也可以放在外层会话目录（如 `0000/events.jsonl`）。解析器优先从事件文件同目录的 `_blobs/` 查找正文，未提供该目录的文件时使用 ZIP 根目录的 `_blobs/`。事件文件以带 `root_session_id` 的 `session.header` 开始，适配器按 `seq` 建立诊断步骤和调用索引，并记录 JSON 或 Gzip JSON blob 的来源。按文件名定位，带有截断标记的引用需能唯一匹配，`events_template.jsonl` 的脱敏模板还支持已知类型别名。每个 ZIP 按内容标识保存一次。导入时保存索引及任务目标，诊断运行和报文查看按需解析正文。诊断输入保留原步骤编号并去重重复内容，历史报告保留生成时的输入和证据位置。无法还原的位置有缺失标记，原始引用和无对应位置的文件可在 ZIP 中核验。
 
-已入库的历史 GDEClaw JSONL 可继续查看和分析。单个 GDEClaw ZIP 的解压总量上限为 40 MiB。每批 GDEClaw ZIP 的原始归档、事件数据和索引合计默认最多 1 GiB，可通过 `TRACELENS_GDECLAW_IMPORT_MAX_MIB` 配置。分析前需补齐独立的业务结果。
+已入库的历史 GDEClaw JSONL 可继续查看和分析。单个 GDEClaw ZIP 的解压总量上限为 40 MiB。每批 GDEClaw ZIP 的原始归档、事件数据和索引合计默认最多 1 GiB，可通过 `TRACELENS_GDECLAW_IMPORT_MAX_MIB` 配置。诊断前需补齐独立的业务结果。
 
 已保存 ZIP 的轨迹可在「调用列表」或「诊断步骤」打开「查看完整报文」。该视图按事件展开可关联的 blob 和同一会话中的原始消息引用，包含工具定义、模型配置等调用摘要之外的字段。原始事件与 ZIP 下载保留采集时的数据。GDEClaw 的模型调用可以带入 Playground，按调用还原已采集的消息、工具定义和配置，并预览、下载原始请求和响应。按采集字段重建或无法直接带入的内容会单独标识。
 
@@ -198,5 +200,7 @@ cd ..
 工作台新增 `analysis_tasks`、`task_traces`、`analysis_runs`、`run_items` 和 `run_attempts`。轨迹继续按内容去重存储，成员关系按任务保存；不同任务分析同一轨迹会创建独立作业。失败重试追加本轮请求，原诊断产物、建议与复核完整保留。
 
 已有轨迹和诊断首次启动时自动归入“历史轨迹 · 已有数据”，迁移幂等且不会重新推断。已有执行配置以原报告为准；未运行项使用迁移时保存的系统配置，界面明确标注。每次启动分析保存当次模型、接口和参数，轮次内重试沿用该连接。页面添加的配置由服务端保存于数据目录中的 `model-connections.sqlite3`，文件权限为 `0600`。密钥不会出现在诊断数据库、报告或配置接口响应中。
+
+智能质检使用 `/api/inspection-tasks`，复用任务列表和轨迹关联。范围快照、逐条执行结果和复核历史分别保存在 `inspection_tasks`、`inspection_items` 与 `inspection_reviews`，启动时自动建表。
 
 上传校验暂存在本地 SQLite，24 小时后失效；单文件最多 10MB、每次最多 20MB、每任务最多 500 条。创建前的所有校验通过后才写入任务。新增 API 为 `/api/import/preview`、`/api/import/samples/preview`、`/api/tasks` 及其 `/runs`、`/traces`、`/actions`、`/export`；原轨迹、诊断、复核与单条导出接口保留兼容。

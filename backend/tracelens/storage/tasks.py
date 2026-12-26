@@ -230,6 +230,7 @@ class TaskStore:
                               + f'''SELECT t.*,saved.result,review.data AS review,
                 {outdated_business_sql('saved.business_input', 'source.data')} AS saved_outdated,
                 COALESCE(json_extract(source.data,'$.outcome_deviation'),'') AS outcome_deviation,
+                COALESCE(json_extract(source.data,'$.business_analysis'),'') AS business_analysis,
                 COALESCE(json_extract(source.data,'$.business_revision'),0) AS business_revision,
                 (SELECT COUNT(*) FROM task_traces WHERE trace_id=t.id) AS task_count
                 FROM page t JOIN traces source ON source.id=t.id
@@ -271,11 +272,13 @@ class TaskStore:
             return {'latest':diagnoses.get(row['latest_id']), 'selected':diagnoses.get(selected_id),
                     'current_job_id':row['result_id'] or row['latest_id'], 'task_count':row['task_count']}
 
-    def fill_trace_outcome(self, trace_id, outcome, outcome_deviation=None, expected_revision=None):
+    def fill_trace_outcome(self, trace_id, outcome, outcome_deviation=None, expected_revision=None, *,
+                           business_analysis=None, expected_business_analysis=None):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             self._fill_trace_outcome(db, trace_id, outcome, outcome_deviation, edit_existing=True,
-                                     expected_revision=expected_revision)
+                                     expected_revision=expected_revision, business_analysis=business_analysis,
+                                     expected_business_analysis=expected_business_analysis)
 
     def fill_trace_outcomes(self, trace_ids, outcome, outcome_deviation=None):
         updated, skipped = [], []
@@ -294,21 +297,39 @@ class TaskStore:
         return {'updated_ids':updated, 'skipped':skipped}
 
     @staticmethod
-    def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False, expected_revision=None):
+    def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False,
+                            expected_revision=None, business_analysis=None, expected_business_analysis=None):
         row = db.execute('SELECT hash,data FROM traces WHERE id=?', (trace_id,)).fetchone()
         if row is None:
             raise LookupError('轨迹不存在')
         trace = Trajectory.model_validate_json(row['data'])
         if expected_revision is not None and expected_revision != trace.business_revision:
             raise ValueError('业务结果已被修改，请刷新页面后再编辑。')
+        if expected_business_analysis is not None and expected_business_analysis != trace.business_analysis:
+            raise ValueError('业务结果分析已被修改，请刷新页面后再编辑。')
+        if outcome == 'unknown' and trace.outcome != 'unknown':
+            raise ValueError('已填写的业务结果不能改回未知。')
         if not edit_existing and trace.outcome == outcome:
             return False
         if not edit_existing and trace.outcome != 'unknown':
             raise ValueError('此轨迹已填写业务结果，请刷新后查看。')
-        deviation = '' if outcome == 'succeeded' else (
-            trace.outcome_deviation if outcome_deviation is None else outcome_deviation)
+        if outcome == 'failed':
+            if trace.business_analysis and (not edit_existing or outcome_deviation is None):
+                raise ValueError('该轨迹已有业务结果分析，请单条核对偏差说明后再标记失败。')
+            deviation = trace.outcome_deviation if outcome_deviation is None else outcome_deviation
+            analysis = ''
+            if trace.outcome == outcome:
+                return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, deviation)
+        else:
+            deviation = ''
+            analysis = trace.business_analysis if business_analysis is None else business_analysis
         if trace.outcome == outcome:
-            return TaskStore._update_outcome_deviation(db, trace_id, trace.outcome_deviation, deviation)
+            if analysis == trace.business_analysis:
+                return False
+            TaskStore._assert_business_editable(db, trace_id)
+            # Editing the business team's note alone does not invalidate a TRACE-S assessment.
+            db.execute("UPDATE traces SET data=json_set(data,'$.business_analysis',?) WHERE id=?", (analysis, trace_id))
+            return True
         TaskStore._assert_business_editable(db, trace_id)
         digest = row['hash']
         if not has_source(trace):
@@ -319,9 +340,9 @@ class TaskStore:
                           (digest, trace_id, digest, trace_id)).fetchone():
                 raise ValueError('相同轨迹已按目标业务结果入库，请在轨迹库核对重复记录。')
             db.execute('INSERT OR IGNORE INTO trace_import_aliases VALUES (?,?)', (row['hash'], trace_id))
-        db.execute("""UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?,
+        db.execute("""UPDATE traces SET hash=?,data=json_set(data,'$.outcome',?,'$.outcome_deviation',?,'$.business_analysis',?,
                         '$.business_revision',?) WHERE id=?""",
-                   (digest, outcome, deviation, trace.business_revision + 1, trace_id))
+                   (digest, outcome, deviation, analysis, trace.business_revision + 1, trace_id))
         return True
 
     @staticmethod
@@ -329,6 +350,9 @@ class TaskStore:
         if db.execute("SELECT 1 FROM jobs WHERE trace_id=? AND status IN ('queued','running') LIMIT 1",
                       (trace_id,)).fetchone():
             raise ValueError('该轨迹正在排队或分析，请在分析结束后修改业务结果。')
+        if db.execute("SELECT 1 FROM inspection_items WHERE trace_id=? AND status='running' LIMIT 1",
+                      (trace_id,)).fetchone():
+            raise ValueError('该轨迹正在智能质检，请在质检结束后编辑业务结果。')
 
     @staticmethod
     def _update_outcome_deviation(db, trace_id, previous, value):
@@ -453,7 +477,11 @@ class TaskStore:
         if captured:
             if existing := matching_source(db, digest, trace):
                 if trace.outcome != 'unknown' and existing['outcome'] != trace.outcome:
-                    if existing['outcome'] == 'unknown':
+                    if (existing['outcome'] == 'unknown' and trace.outcome == 'failed' and conflicts is not None
+                            and db.execute("SELECT json_extract(data,'$.business_analysis') FROM traces WHERE id=?",
+                                           (existing['id'],)).fetchone()[0]):
+                        conflicts.append(existing['id'])
+                    elif existing['outcome'] == 'unknown':
                         TaskStore._fill_trace_outcome(db, existing['id'], trace.outcome, trace.outcome_deviation)
                     elif conflicts is None:
                         raise ValueError('重复轨迹的业务结果与轨迹库不一致，请核对后再创建任务。')

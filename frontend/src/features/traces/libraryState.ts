@@ -3,6 +3,7 @@ import type {DiagnosisMode, Job, Trace, TraceSummary} from '../../types'
 export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string; linear_error?:string|null}
 export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'dataset' | 'source' | 'steps'> & {
   outcome_deviation?: string
+  business_analysis?: string
   business_revision?: number
   diagnosis: string
   task_count: number
@@ -109,7 +110,7 @@ export function libraryResultPath(traceId:string, params:URLSearchParams, jobId?
   return libraryPath(query, traceId)
 }
 
-export function openLibraryTask(params: URLSearchParams, selection: LibrarySelection[]) {
+export function openLibraryTask(params: URLSearchParams, selection: LibrarySelection[], inspectionBack?:string) {
   const query = new URLSearchParams(libraryFilterQuery(params))
   for (const key of ['page', 'page_size']) {
     const value = params.get(key)
@@ -117,6 +118,6 @@ export function openLibraryTask(params: URLSearchParams, selection: LibrarySelec
   }
   query.set('from', 'library')
   const librarySelection = selection.map(({id, title, outcome, input_format, diagnosis}) => ({id, title, outcome, input_format, diagnosis}))
-  history.pushState({librarySelection}, '', `#/tasks/new?${query}`)
+  history.pushState({librarySelection,inspectionBack}, '', `#/tasks/new?${query}`)
   window.dispatchEvent(new Event('hashchange'))
 }

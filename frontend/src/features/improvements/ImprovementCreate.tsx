@@ -7,7 +7,7 @@ import {exclusions, fullScope, improvementPath, type Preview, type Improvement, 
 import OptionalText from '../../components/OptionalText'
 import {copyName,displayTaskName,improvementName} from '../tasks/taskNames'
 import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from '../tasks/TaskControls'
-import ImprovementPicker from './ImprovementPicker'
+import TracePicker from '../traces/TracePicker'
 import ScopeTable from './ScopeTable'
 
 function Range({preview}:{preview:Preview}) {
@@ -141,6 +141,6 @@ function CreateForm({original,selection,onCreated}:Props & {original:Improvement
         <p className="ws-help">保存时固定证据。启动后向模型发送任务说明、验收偏差、诊断摘要、原文节选和优化目标。{preview&&fullScope(preview.version)?'模型按批次分析。':null}</p>
       </aside>
     </div>
-    {picker?<ImprovementPicker onClose={()=>setPicker(false)} onConfirm={ids=>choose({trace_ids:ids})}/>:null}
+    {picker?<TracePicker kind="improvement" onClose={()=>setPicker(false)} onConfirm={ids=>choose({trace_ids:ids})}/>:null}
   </>
 }

@@ -4,16 +4,18 @@ import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
 import {dateLabel} from '../../api'
 import {reviewStatus,useResource,useWorkspace} from '../../workspace'
-import {libraryLimit,type LibraryPage} from '../traces/libraryState'
+import {businessOutcomes,libraryLimit,type LibraryPage} from './libraryState'
 
-export default function ImprovementPicker({onClose,onConfirm}:{
+export default function TracePicker({kind,initialIds,onClose,onConfirm}:{
+  kind:'improvement'|'inspection';initialIds?:string[]
   onClose:()=>void;onConfirm:(ids:string[])=>void
 }) {
   const {version,refresh}=useWorkspace()
   const [text,setText]=useState(''),[query,setQuery]=useState('')
   const [page,setPage]=useState(1),[size,setSize]=useState(10)
-  const [selected,setSelected]=useState(new Set<string>())
-  const path='/trace-library?business=failed&diagnosis=completed&search='+encodeURIComponent(query)
+  const [selected,setSelected]=useState(()=>new Set(initialIds))
+  const inspection=kind==='inspection'
+  const path='/trace-library?'+(inspection?'':'business=failed&diagnosis=completed&')+'search='+encodeURIComponent(query)
   const {data,error,loading}=useResource<LibraryPage>(path+'&page='+page+'&page_size='+size,version)
   const all=useSelectionRequest(path+'&selection=true')
   const ids=data?.items.map(row=>row.id)??[]
@@ -22,7 +24,7 @@ export default function ImprovementPicker({onClose,onConfirm}:{
     changes.forEach(id=>checked?next.add(id):next.delete(id))
     setSelected(next)
   }
-  return <Dialog title="选择已诊断的失败轨迹" className="wide imp-picker" onClose={onClose}>
+  return <Dialog title={inspection?'选择质检轨迹':'选择已诊断的失败轨迹'} className="wide imp-picker" onClose={onClose}>
     <div className="modal-body">
       <form className="ws-filters" onSubmit={e=>{
         e.preventDefault()
@@ -41,15 +43,15 @@ export default function ImprovementPicker({onClose,onConfirm}:{
       {error||all.error?<p role="alert" className="error-inline">{error||all.error} <button className="text-button" onClick={refresh}>刷新</button></p>:null}
       <div className="ws-surface ws-table-frame">
         <div className="ws-table-scroll" key={page+'-'+size+'-'+query}>
-          <table><thead><tr><th>轨迹</th><th>Agent</th><th>复核结果</th><th>入库时间</th></tr></thead>
+          <table><thead><tr><th>轨迹</th><th>Agent</th><th>{inspection?'业务结果':'复核结果'}</th><th>入库时间</th></tr></thead>
             <tbody>{data?.items.map(row=><tr key={row.id}>
               <td><label><input type="checkbox" checked={selected.has(row.id)} disabled={all.loading}
                 onChange={event=>toggle([row.id],event.target.checked)}/>{row.title}</label></td>
-              <td>{row.agent_name||'—'}</td><td>{row.review_decision?reviewStatus[row.review_decision]:'—'}</td>
+              <td>{row.agent_name||'—'}</td><td>{inspection?businessOutcomes[row.outcome as keyof typeof businessOutcomes]:row.review_decision?reviewStatus[row.review_decision]:'—'}</td>
               <td>{dateLabel(row.created_at)}</td>
             </tr>)}</tbody>
           </table>
-          {!error&&!ids.length?<div className="empty" role="status">{loading?'正在读取轨迹…':'未找到符合条件的轨迹，请调整搜索条件或先完成轨迹诊断。'}</div>:null}
+          {!error&&!ids.length?<div className="empty" role="status">{loading?'正在读取轨迹…':inspection?'未找到符合条件的轨迹，请调整搜索条件或先导入轨迹。':'未找到符合条件的轨迹，请调整搜索条件或先完成轨迹诊断。'}</div>:null}
         </div>
         <Pagination page={page} pages={Math.max(1,data?.pages??1)} total={data?.total??0} pageSize={size}
           loading={loading||all.loading} onPage={setPage} onSize={n=>{setSize(n);setPage(1)}}/>

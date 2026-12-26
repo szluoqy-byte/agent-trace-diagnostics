@@ -76,7 +76,7 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByText('轨迹诊断 · 审核助手 · v1')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'全部任务'}))
   const types=screen.getByRole('combobox',{name:'任务类型'})
-  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','轨迹诊断','改进建议'])
+  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','智能质检','轨迹诊断','改进建议'])
   const header=screen.getByRole('columnheader',{name:'任务 / Agent'})
   const footer=screen.getByRole('navigation',{name:'任务分页'})
   const reset=screen.getByRole('button',{name:'清除筛选'}) as HTMLButtonElement

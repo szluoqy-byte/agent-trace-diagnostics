@@ -126,6 +126,7 @@ class Trajectory(Contract):
     task_description: str = ""
     outcome: Literal["failed", "succeeded", "unknown"] = "unknown"
     outcome_deviation: OutcomeDeviation = ""
+    business_analysis: OutcomeDeviation = Field(default="", exclude_if=lambda v: not v)
     business_revision: int = Field(default=0, ge=0, exclude=True)
     messages: list[Message] = Field(min_length=1, max_length=20000)
     linear_error: str = Field(default="", exclude_if=lambda v: not v)
@@ -161,6 +162,8 @@ class Trajectory(Contract):
     def indices(self):
         if self.outcome_deviation and self.outcome != "failed":
             raise ValueError("仅业务失败的轨迹支持填写业务结果偏差分析")
+        if self.business_analysis and self.outcome == "failed":
+            raise ValueError("业务失败时请将分析填写在业务结果偏差分析中")
         if any(m.step != i for i, m in enumerate(self.messages)):
             raise ValueError("step 必须是从 0 开始的连续消息索引")
         if len({s.source_id for s in self.runtime_inputs}) != len(self.runtime_inputs):
@@ -187,7 +190,7 @@ class Trajectory(Contract):
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.
         # Outcome deviation is post-run metadata with its own report snapshot.
-        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "outcome_deviation"}
+        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "outcome_deviation", "business_analysis"}
         if fingerprint and self.adapter_source is not None:
             excluded.discard("input_format")
         else:

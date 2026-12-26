@@ -5,6 +5,7 @@ from tracelens.evaluation.demo import demo_report
 from tracelens.diagnosis.modes import LEGACY_DEFAULT_MODE
 from tracelens.diagnosis.orchestrator import diagnose_trace
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
+from tracelens.diagnosis.inspection import inspect_trace
 from tracelens.model_runtime.execution import active_execution, run_settings
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import CURRENT, log_event, log_exception, log_scope
@@ -52,7 +53,8 @@ class JobQueue:
 
     async def worker(self, slot):
         handlers = (("diagnosis", self.store.claim, self.diagnose_job),
-                    ("task_improvement", self.store.claim_task_improvement, self.task_improvement))
+                    ("task_improvement", self.store.claim_task_improvement, self.task_improvement),
+                    ("inspection", self.store.claim_inspection, self.inspect_job))
         with log_scope(worker_slot=slot):
             try:
                 while slot < self.worker_limit:
@@ -92,6 +94,34 @@ class JobQueue:
                 raise
             else:
                 log_event("job.finished", outcome=status, duration_ms=round((monotonic() - started) * 1000, 2))
+
+    async def inspect_job(self, job):
+        try:
+            saved = self.store.trace(job['trace_id'], with_archive=True)
+            # Do not mask a newer assessment by projecting the frozen outcome.
+            data = saved['data']
+            analysis = (data.get('outcome_deviation') or '').strip() or (data.get('business_analysis') or '').strip()
+            if analysis:
+                return self.store.finish_inspection(job, skipped_analysis=analysis)
+            execution = run_settings(self.store, self.settings, job['config'])
+            if not execution.ready:
+                raise ModelError('原质检模型不可用，请检查系统设置。')
+            trace = Trajectory.model_validate(with_analysis_business(saved, job)['data'])
+            if trace.kind == 'demo' and not self.settings.enable_validation_data:
+                raise ModelError('该历史轨迹不可执行质检。')
+            with log_scope(connection_id=job['config'].get('model_connection_id'),
+                           prompt_language=execution.prompt_language):
+                report = await inspect_trace(trace, execution)
+            return self.store.finish_inspection(job, result=report)
+        except asyncio.CancelledError:
+            self.store.finish_inspection(job, error='服务停止，质检已中断，可重试。')
+            raise
+        except Exception as exc:
+            # Validation exceptions can contain trace data. Only expose sanitized provider errors.
+            message = str(exc) if isinstance(exc, ModelError) else '智能质检失败，请检查服务日志后重试。'
+            self.store.finish_inspection(job, error=message)
+            log_exception('job.failed', exc, level='WARNING' if isinstance(exc, ModelError) else 'ERROR')
+            return 'failed'
 
     async def diagnose_job(self, job):
         async def progress(stage, value, partial):

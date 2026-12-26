@@ -14,7 +14,7 @@ import type {LibrarySelection} from '../traces/libraryState'
 import {useTrajectoryFormats,useResource,useWorkspace} from '../../workspace'
 import type {AnalysisTask,ImportPreview} from '../../workspace'
 
-type Props={source:string|null;library?:{items:LibrarySelection[];back:string;onCreated:()=>void}}
+type Props={source:string|null;library?:{items:LibrarySelection[];back:string;onCreated?:()=>void}}
 
 export default function TaskCreate(props:Props){
   const {data:original,error}=useResource<AnalysisTask>(props.source?`/tasks/${props.source}`:null)
@@ -92,7 +92,7 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
     const inputs=library?{trace_ids:library.items.map(row=>row.id),reject_active:true}:source?{source_task_id:source}:{preview_id:preview!.id,excluded_files:excluded,unknown_outcome:fallback,...(note ? {unknown_outcome_deviation:note} : {})}
     const result=await action(()=>post<{task_id:string;run_id:string|null}>('/tasks',{name,prompt_language:promptLanguage,diagnosis_mode:diagnosisMode,model_connection_id:models.selected?.id,
       ...inputs,start}),start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
-    if(result){library?.onCreated();go(`/tasks/${result.task_id}${result.run_id?'?run='+result.run_id:''}`)}
+    if(result){library?.onCreated?.();go(`/tasks/${result.task_id}${result.run_id?'?run='+result.run_id:''}`)}
   }
   const successOnly=total>0&&total===succeeded
   const missing=total-failed-succeeded

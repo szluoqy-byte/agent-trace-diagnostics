@@ -29,9 +29,9 @@ MODEL_FIELDS = ("base_url", "model", "prompt_language", "api_key", "headers", "r
 
 def evidence_digest(trace: Trajectory) -> str:
     """Hash the prepared run and evidence addresses, independently of import deduplication."""
-    # Keep source identities, recorded evidence and post-run acceptance context.
+    # Keep outcome_deviation for failure engines. TRACE-S never consumes business_analysis.
     # The archive manifest already includes its digest. Never copy the ZIP body.
-    excluded = {"annotation": True, "gdeclaw": {"archive": {"content_base64"}}}
+    excluded = {"annotation": True, "business_analysis": True, "gdeclaw": {"archive": {"content_base64"}}}
     digest = hashlib.sha256(trace.model_dump_json(exclude=excluded).encode())
     # In-memory citation maps deliberately do not appear in persisted messages.
     # Identical excerpts can point to different original fields and character ranges.

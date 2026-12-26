@@ -40,7 +40,18 @@ class TraceOutcomeBatch(TraceOutcome):
 
 
 class TraceOutcomeEdit(TraceOutcome):
+    outcome: Literal['failed','succeeded','unknown']
+    business_analysis: OutcomeDeviation | None = None
+    expected_business_analysis: OutcomeDeviation | None = None
     expected_revision: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_business_analysis(self):
+        if self.outcome == 'failed' and self.business_analysis:
+            raise ValueError('业务失败时请将分析填写在业务结果偏差分析中')
+        if self.outcome == 'unknown' and self.business_analysis is None:
+            raise ValueError('保留未知结果时请提供业务结果分析')
+        return self
 
 
 def attach_trace_routes(app, store, settings):
@@ -116,7 +127,8 @@ def attach_trace_routes(app, store, settings):
     def fill_trace_outcome(trace_id: str, body: TraceOutcomeEdit):
         try:
             write_or_conflict(lambda: store.fill_trace_outcome(
-                trace_id, body.outcome, body.outcome_deviation, body.expected_revision))
+                trace_id, body.outcome, body.outcome_deviation, body.expected_revision,
+                business_analysis=body.business_analysis, expected_business_analysis=body.expected_business_analysis))
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         return {'outcome':body.outcome}

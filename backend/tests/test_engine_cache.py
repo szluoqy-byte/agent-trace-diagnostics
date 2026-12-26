@@ -43,6 +43,14 @@ async def test_reuse_valid_engine_result_and_regenerate_without_a_cache_hit(tmp_
     entry = cache_path(engine, trace, settings)
     assert entry.is_file() and "test-secret" not in entry.read_text()
 
+    if engine == "trace":
+        assert "business_analysis" not in trace.model_dump()
+        trace.business_analysis = "PRIVATE_BUSINESS_NOTE"
+        assert cache_path(engine, trace, settings) == entry
+    else:
+        changed = trace.model_copy(update={"outcome_deviation": "Different acceptance criteria"})
+        assert cache_path(engine, changed, settings) != entry
+
     cached = await diagnose_trace(trace, settings, progress, mode=mode)
     assert len(calls) == requested
     assert {key: cached["usage"][key] for key in ("requests", "prompt_tokens", "completion_tokens", "cache_hits")} == {
@@ -54,6 +62,8 @@ async def test_reuse_valid_engine_result_and_regenerate_without_a_cache_hit(tmp_
 
     fresh = await diagnose_trace(trace, settings, progress, mode=mode, fresh_cache=True)
     assert fresh["usage"]["requests"] > 0 and len(calls) == 2 * requested
+    if engine == "trace":
+        assert "PRIVATE_BUSINESS_NOTE" not in str(calls) and "PRIVATE_BUSINESS_NOTE" not in entry.read_text()
     client = TestClient(create_app(settings))
     assert client.delete(f"/api/cache/{engine}").json()["files"] == 1
     assert client.get("/api/cache").json()[engine] == {"files": 0, "size_bytes": 0}
