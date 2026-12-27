@@ -94,9 +94,10 @@
 .quality-grid b {color:#526788;font-weight:500}
 .quality-grid td .text-button {font-size:14px;white-space:nowrap}
 .quality-row-table :is(th,td):first-child {text-align:center;width:62px}
-.quality-row-table th:nth-child(2) {width:27%}
-.quality-row-table th:nth-last-child(2),.quality-pair-table th:nth-child(n+3) {width:106px}
-.quality-row-table th:last-child {width:98px}
+.quality-row-table th:nth-child(2) {width:32%}
+.quality-row-table th:last-child,.quality-pair-table th:nth-child(n+3) {width:106px}
+.quality-open {border:0;background:transparent;text-align:left;padding:0;color:#334fa7;font:inherit;min-height:32px;max-width:100%;overflow-wrap:anywhere}
+.quality-open:hover {text-decoration:underline}
 .quality-pair-table th:nth-child(2) {width:150px}
 .quality-grid .quality-truncate {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;margin-top:3px}
 .quality-clamp {display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}

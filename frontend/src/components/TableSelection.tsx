@@ -1,29 +1,33 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {api} from '../api'
 
-export default function TableSelection({pageIds, selectedIds, total, onPage, onAll, disabled, loading}: {
-  pageIds: string[]
-  selectedIds: ReadonlySet<string>
-  total: number
-  onPage: (checked: boolean) => void
-  onAll: (checked: boolean) => void
-  disabled?: boolean
-  loading?: boolean
-}) {
-  const pageCount = pageIds.filter(id => selectedIds.has(id)).length
-  return <div className="ws-selection-scopes" role="group" aria-label="选择范围" aria-busy={loading || undefined}>
-    <SelectionCheckbox label="全选本页" count={pageCount} total={pageIds.length} disabled={disabled} onChange={onPage}/>
-    <SelectionCheckbox label="跨页全选" description="选择当前筛选结果的所有记录" count={selectedIds.size} total={total} disabled={disabled} onChange={onAll}/>
-  </div>
+export function PageSelection({pageIds,selectedIds,disabled,onPage}:{
+  pageIds:string[];selectedIds:ReadonlySet<string>;disabled?:boolean;onPage:(checked:boolean)=>void
+}){
+  const count=pageIds.filter(id=>selectedIds.has(id)).length
+  return <input type="checkbox" aria-label="全选本页" title="全选本页"
+    checked={pageIds.length>0&&count===pageIds.length} disabled={disabled||!pageIds.length}
+    ref={element=>{if(element)element.indeterminate=count>0&&count<pageIds.length}}
+    onChange={event=>onPage(event.target.checked)}/>
 }
 
-function SelectionCheckbox({label, description, count, total, disabled, onChange}: {
-  label: string; description?: string; count: number; total: number; disabled?: boolean; onChange: (checked: boolean) => void
-}) {
-  const checked = total > 0 && count === total
-  return <label title={description}><input type="checkbox" checked={checked} disabled={disabled || !total} aria-description={description}
-    ref={element => {if (element) element.indeterminate = count > 0 && !checked}}
-    onChange={event => onChange(event.target.checked)}/>{label}</label>
+export default function TableSelection({selectedIds,total,onAll,disabled,loading,children,unit='条',pageSize}:{
+  selectedIds:ReadonlySet<string>;total:number;onAll:(checked:boolean)=>void;disabled?:boolean
+  loading?:boolean;children?:ReactNode;unit?:string;pageSize:number
+}){
+  const count=selectedIds.size
+  if(!count)return null
+  return <div className="ws-selection" role="group" aria-label="已选操作" aria-busy={loading||undefined}>
+    <strong aria-live="polite">已选 {count} {unit}</strong>
+    {total>pageSize?<label title="选择当前筛选结果的所有记录">
+      <input type="checkbox" aria-label="跨页全选" checked={count===total} disabled={disabled}
+        ref={element=>{if(element)element.indeterminate=count<total}}
+        onChange={event=>onAll(event.target.checked)}/>
+      {loading?'正在选择…':'跨页全选（'+total+'）'}
+    </label>:null}
+    <button type="button" className="text-button" disabled={disabled} onClick={()=>onAll(false)}>取消选择</button>
+    {children}
+  </div>
 }
 
 export function useSelectionRequest(path: string) {

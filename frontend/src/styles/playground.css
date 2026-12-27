@@ -58,11 +58,6 @@
 .pg-toolbar :is(.primary,.secondary) { height:38px; padding-inline:18px; white-space:nowrap; flex:none; }
 .playground .icon-button { color:#657794; }
 .playground .icon-button:hover,.playground .icon-button[aria-pressed=true],.playground .icon-button[aria-expanded=true] { background:#eff2fc; color:var(--accent); }
-.pg-more { position:relative; }
-.pg-options { position:absolute; top:calc(100% + 5px); right:0; z-index:5; width:202px; padding:5px; border:1px solid var(--border); border-radius:9px; box-shadow:0 5px 20px #142b541a; background:white; }
-.pg-options button,.pg-options a { display:flex; align-items:center; width:100%; border:0; border-radius:5px; padding:10px; font-size:clamp(13px,.8vw,15px); gap:9px; color:#34435b; background:none; text-decoration:none; }
-.pg-options :is(button,a):hover { background:#f2f5fb; }
-.pg-options small { display:block; padding:8px 10px; line-height:1.6; border-top:1px solid var(--border); color:#657794; font-size:12px; }
 
 .pg-compare select,.pg-params input,.pg-search {
   min-width:0; max-width:100%; border:1px solid var(--border); border-radius:6px; background:white; padding:7px 9px;

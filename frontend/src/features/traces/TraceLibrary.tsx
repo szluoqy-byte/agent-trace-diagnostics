@@ -1,8 +1,9 @@
 import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {openInspection} from '../inspections/inspections'
+import {NewTask} from '../tasks/TaskControls'
 import {openQuality} from '../quality/navigation'
 import {openDiscovery} from '../improvements/improvements'
-import {ListChecks, Play, Sparkles, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
+import {ChartNoAxesCombined, Layers, Play, RefreshCw, Search, SlidersHorizontal, SquarePen, Upload} from 'lucide-react'
 import {playgroundLink} from '../playground/replayRequest'
 import {dateLabel} from '../../api'
 import {EditVersion,TraceImportDialog,type Imported} from './VersionEditor'
@@ -12,7 +13,8 @@ import {sourceLabel} from '../../branding'
 import DeleteRecord, {DeleteRecords, traceDeletionBlock} from '../../components/DeleteRecord'
 import LibraryTimeFilter from './LibraryTimeFilter'
 import Pagination from '../../components/Pagination'
-import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
+import ActionMenu from '../../components/ActionMenu'
+import TableSelection, {PageSelection, useSelectionRequest} from '../../components/TableSelection'
 import {HistoryDialog} from './TraceAnalysisHistory'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
@@ -22,7 +24,7 @@ import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} fr
 
 const VersionManager=lazy(()=>import('./VersionManager'))
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
-const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
+const statusFilters = [['','全部分析状态'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
 
 export default function TraceLibrary({params, selected, onSelect}: {
   params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[],filters?:string) => void
@@ -71,7 +73,8 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const agents=data?.agents??[]
   const agent=params.get('agent')||''
   const release=params.get('agent_version')
-  const scoped=agent&&release!==null
+  const extraCount=Number(!!filters.review)+Number(!!filters.input_format)
+  const [moreFilters,setMoreFilters]=useState(extraCount>0)
   function showImported(items:Imported[],retained:number){
     if(!items.length)return
     const next=new URLSearchParams()
@@ -98,10 +101,10 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const currentRows = new Map(rows.map(row => [row.id,row]))
   const currentSelection = selected.map(row => currentRows.get(row.id) ?? row)
   const hasUnknownSelection = currentSelection.some(row => row.outcome === 'unknown')
-  const reuseBlock = selected.length > libraryLimit ? '每次最多分析 500 条轨迹' :
-    hasUnknownSelection ? '请先补齐所选轨迹的业务结果' :
-    currentSelection.some(row => row.outcome === 'failed' && row.linear_error) ? '请取消选择无法还原对话顺序的失败轨迹' :
-      currentSelection.some(row => isAnalyzing(row.diagnosis)) ? '请取消选择仍在排队或分析中的轨迹' : ''
+  const overLimit=currentSelection.length>libraryLimit
+  const diagnosisBlock=hasUnknownSelection?'请先在「更多」中补充业务结果':
+    currentSelection.some(row=>row.outcome==='failed'&&row.linear_error)?'请取消选择无法还原对话顺序的失败轨迹':
+    currentSelection.some(row=>isAnalyzing(row.diagnosis))?'请取消选择仍在排队或分析中的轨迹':undefined
   const hasFilters = !!filterQuery
 
   function update(patch: Record<string, string|undefined>) {
@@ -134,100 +137,94 @@ export default function TraceLibrary({params, selected, onSelect}: {
 
   return <>
     <div className="ws-heading">
-      <div><h1>轨迹库</h1>{params.get('intent')==='improvement' ?
-        <p>选择已诊断的失败轨迹，然后点击「发现共性问题」。可跨任务、跨页选择。</p> : null}</div>
+      <div><div className="ws-heading-title"><h1>轨迹库</h1>
+        <button className="icon-button" title="刷新轨迹库" aria-label="刷新轨迹库" onClick={refresh}><RefreshCw size={16}/></button>
+      </div>{params.get('intent')==='improvement' ?
+        <p>选择已诊断的失败轨迹，然后选择「新建任务 → 发现共性问题」。可跨任务、跨页选择。</p> : null}</div>
       <div className="ws-actions">
-        {scoped?<><a href={releaseLink('issues',agent,release)} className="secondary">共性问题</a>
-          <a href={releaseLink('quality',agent,release)} className="secondary">质量跟踪</a></>:null}
         <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
         <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
-        <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>
+      </div>
     </div>
     {historyTrace?<HistoryDialog traceId={historyTrace.id} params={params} title={historyTrace.title} onClose={()=>setHistoryTrace(null)}/>:null}
     {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)} onImported={showImported}/> : null}
     {manage?<Suspense fallback={<p role="status">正在读取版本…</p>}><VersionManager agent={agent} agents={agents} onClose={()=>setManage(false)}
       onSaved={(key,value)=>{setManage(false);onSelect([]);go(releaseLink('library',key,value).slice(1))}}/></Suspense>:null}
     {editing?<EditVersion rows={editing} agents={agents} onClose={()=>setEditing(undefined)} onSaved={saved}/>:null}
-    <div className="library-versions">
-      <div className="ws-filters">
-        <VersionFilters agents={agents} agent={agent} version={release}
-          onChange={(key,value)=>update({agent:key,agent_version:value??undefined,page:''})}/>
-      </div>
-      <div className="ws-segments library-status-filters" aria-label="按分析状态筛选" role="group">
-      {statusFilters.map(([value,label]) => {
-        const active = filters.diagnosis === value || value === 'active' && isAnalyzing(filters.diagnosis)
-        return <button type="button" key={value} aria-pressed={active} className={active ? 'active' : undefined}
-          onClick={() => update({diagnosis:value, page:''})}>{label}</button>
-      })}
-    </div>
-    </div>
     <div className="ws-filters library-filters">
-      <LibraryTimeFilter time={time} onChange={update}/>
       <form className="library-search" onSubmit={event => {
         event.preventDefault()
         update({search: searchInput.trim(), page: ''})
       }}>
         <input type="search" aria-label="搜索轨迹" placeholder="标题、Agent、轨迹 ID 或来源" maxLength={200}
           value={searchInput} onChange={event => setSearchInput(event.target.value)}/>
-        <button className="secondary" type="submit"><Search size={15}/>搜索</button>
+        <button className="icon-button" type="submit" title="搜索" aria-label="搜索"><Search size={16}/></button>
       </form>
+      <VersionFilters agents={agents} agent={agent} version={release}
+        onChange={(key,value)=>update({agent:key,agent_version:value??undefined,page:''})}/>
+      <LibraryTimeFilter time={time} onChange={update}/>
+      <select aria-label="分析状态" value={isAnalyzing(filters.diagnosis)?'active':filters.diagnosis}
+        onChange={event=>update({diagnosis:event.target.value,page:''})}>
+        {statusFilters.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select>
       <select aria-label="业务结果" value={filters.business} onChange={event => update({business: event.target.value, page: ''})}>
         <option value="">全部业务结果</option>
         {Object.entries(businessOutcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-      <select aria-label="人工复核结果" value={filters.review} onChange={event=>update({review:event.target.value,page:''})}>
-        <option value="">全部复核结果</option><option value="human">已确认或已修改</option>
-        <option value="confirmed">已确认</option><option value="modified">已修改</option><option value="rejected">已驳回</option>
-      </select>
-      <select aria-label="输入格式" value={filters.input_format} onChange={event => update({input_format: event.target.value, page: ''})}>
-        <option value="">全部输入格式</option>
-        {['messages', ...formats.map(format=>format.id)].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
-      </select>
+      <button type="button" className="secondary library-filter-toggle" aria-expanded={moreFilters}
+        aria-controls="extra-filters" onClick={()=>setMoreFilters(!moreFilters)}>
+        <SlidersHorizontal size={15}/>更多筛选{extraCount?<span className="ws-segment-count">{extraCount}</span>:null}
+      </button>
       {hasFilters ? <button type="button" className="text-button" onClick={() => {
         setSearchInput('')
+        setMoreFilters(false)
         update({agent:'',agent_version:undefined,search:'',diagnosis:'',business:'',review:'',input_format:'',period:'',date_from:'',date_to:'',page:''})
       }}>清除筛选</button> : null}
     </div>
-    <div className="ws-selection">
-      <TableSelection pageIds={rows.map(row => row.id)} selectedIds={ids} total={data?.total ?? 0}
-        disabled={selectionBusy || !data} loading={allSelection.loading} onPage={togglePage}
-        onAll={checked => checked ? void allSelection.load<LibrarySelection>(onSelect) : onSelect([])}/>
-      <strong aria-live="polite">已选 {selected.length} 条</strong>
-      {reuseBlock ? <span>{selected.length>libraryLimit?'每次最多选择 500 条轨迹':'启动诊断前，'+reuseBlock}</span> : null}
-      <div className="ws-actions">
-        <button type="button" className="primary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
-          onClick={()=>openInspection(selected.map(row=>row.id))}><ListChecks size={15}/>新建智能质检任务</button>
-        <button className="primary small" disabled={selectionBusy || !selected.length || !!reuseBlock} onClick={() =>
-          openLibraryTask(params, currentSelection)}>
-          <Play size={14}/>新建诊断任务
-        </button>
-        <button type="button" className="primary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
-          onClick={()=>openDiscovery({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>发现共性问题</button>
-        {selected.length?<button type="button" className="secondary small" disabled={selectionBusy||selected.length>libraryLimit}
-          onClick={()=>openQuality(selected.map(row=>row.id))}>质量跟踪</button>:null}
-        <button type="button" className="secondary small" disabled={selectionBusy||!selected.length}
-          onClick={()=>setEditing(currentSelection)}>批量设置版本</button>
-        <button type="button" className="secondary small" disabled={selectionBusy || !hasUnknownSelection}
-          onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>批量补充业务结果</button>
-        <button type="button" className="secondary small" disabled={selectionBusy || selected.length !== 1}
-          title={selected.length === 1 ? undefined : '请选择一条轨迹'}
-          onClick={() => go(playgroundLink(selected[0].id).slice(1))}>在 Playground 调试</button>
-        <DeleteRecords records={selected.map(row => ({id:row.id,name:row.title}))} kind="trace" disabled={selectionBusy} onDeleted={removeSelection}/>
-      </div>
+    <div id="extra-filters" hidden={!moreFilters} className="ws-filters library-extra">
+      <label>人工复核结果<select value={filters.review} onChange={event=>update({review:event.target.value,page:''})}>
+        <option value="">全部复核结果</option><option value="human">已确认或已修改</option>
+        <option value="confirmed">已确认</option><option value="modified">已修改</option><option value="rejected">已驳回</option>
+      </select></label>
+      <label>输入格式<select value={filters.input_format} onChange={event => update({input_format:event.target.value,page:''})}>
+        <option value="">全部输入格式</option>
+        {['messages', ...formats.map(format=>format.id)].map(value => <option key={value} value={value}>{formatLabel(value)}</option>)}
+      </select></label>
     </div>
     {allSelection.error ? <p className="error-inline" role="alert">{allSelection.error}</p> : null}
     {error ? <p className="error-inline" role="alert">{error}</p> : null}
     <p className="ws-table-scroll-hint muted">横向滑动可查看其余列</p>
     <section className="ws-surface ws-table-frame" aria-label="库内轨迹" aria-busy={loading}>
+      <TableSelection selectedIds={ids} total={data?.total??0} pageSize={size} disabled={selectionBusy||!data} loading={allSelection.loading}
+        onAll={checked=>checked?void allSelection.load<LibrarySelection>(onSelect):onSelect([])}>
+        {overLimit?<span>每次最多分析 {libraryLimit} 条轨迹</span>:null}
+        <div className="ws-actions">
+          <ActionMenu label="更多批量操作" caption="更多" disabled={selectionBusy}>
+            {hasUnknownSelection?<button type="button" disabled={selectionBusy}
+              onClick={()=>setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={15}/>批量补充业务结果</button>:null}
+            <button type="button" disabled={selectionBusy} onClick={()=>setEditing(currentSelection)}><Layers size={15}/>批量设置版本</button>
+            <button type="button" disabled={selectionBusy||overLimit} onClick={()=>openQuality(currentSelection.map(row=>row.id))}>
+              <ChartNoAxesCombined size={15}/>质量跟踪</button>
+            <DeleteRecords records={currentSelection.map(row=>({id:row.id,name:row.title}))} kind="trace" disabled={selectionBusy} onDeleted={removeSelection}/>
+          </ActionMenu>
+          <NewTask disabled={selectionBusy||overLimit} diagnosisBlock={diagnosisBlock} fromSelection={{
+            inspection:()=>openInspection([...ids]),
+            diagnosis:()=>openLibraryTask(params,currentSelection),
+            discovery:()=>openDiscovery({trace_ids:[...ids]}),
+          }}/>
+        </div>
+      </TableSelection>
       <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="库内轨迹表格" tabIndex={0}><table className="ws-trace-table library-table">
-        <thead><tr><th scope="col" aria-label="选择"/>
+        <thead><tr><th scope="col" className="ws-select-cell">
+          <PageSelection pageIds={rows.map(row=>row.id)} selectedIds={ids} disabled={selectionBusy||!data} onPage={togglePage}/>
+        </th>
           <th scope="col">轨迹 / 来源</th><th scope="col">Agent / 版本</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
           <th scope="col">关键步骤</th><th scope="col">人工复核</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
         <tbody>{rows.map(row => {
           const known = row.outcome !== 'unknown'
           const source=row.source?sourceLabel(row.source):''
           const repeated=source===row.title || source.replace(/\.[^.]+$/,'')===row.title
-          return <tr key={row.id}>
+          return <tr key={row.id} aria-selected={ids.has(row.id)}>
             <td><input type="checkbox" aria-label={`选择 ${row.title}`} checked={ids.has(row.id)}
               disabled={selectionBusy}
               onChange={event => onSelect(event.target.checked ? [...selected, row] : selected.filter(item => item.id !== row.id))}/></td>
@@ -241,11 +238,12 @@ export default function TraceLibrary({params, selected, onSelect}: {
               <small><button className="text-button library-version" type="button" disabled={busy}
                 aria-label={'修改 '+row.title+' 的 Agent 版本'} title={row.agent_version||'设置 Agent 版本'}
                 onClick={()=>setEditing([row])}>{row.agent_version||unversioned}</button></small></td>
-            <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
+            <td>{known?<Badge value={row.outcome}>{businessOutcomes[row.outcome as KnownOutcome]}</Badge>:
+              <button type="button" className="text-button library-outcome" disabled={busy||isAnalyzing(row.diagnosis)}
+                aria-label="补充业务结果" title={isAnalyzing(row.diagnosis)?'分析结束后可修改业务结果':'补充业务结果'}
+                onClick={()=>setOutcomeEdit({targets:[row]})}>结果未知<SquarePen size={13}/></button>}
               {row.outcome_deviation || row.business_analysis ? <small title="智能质检会跳过这条轨迹">已有业务分析</small> : null}
-              {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}
-                title={isAnalyzing(row.diagnosis) ? '分析结束后可修改业务结果' : undefined}
-                onClick={() => setOutcomeEdit({targets:[row]})}>补充业务结果</button></small> : null}</td>
+            </td>
             <td>{row.outcome === 'failed' && row.linear_error
               ? <span title={row.linear_error}>无法归因</span>
               : <Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge>}</td>
@@ -254,9 +252,12 @@ export default function TraceLibrary({params, selected, onSelect}: {
             <td>{row.task_count?<button type="button" className="text-button" aria-haspopup="dialog"
               aria-label={`查看 ${row.title} 的 ${row.task_count} 个关联任务`} onClick={()=>setHistoryTrace(row)}>
               {row.task_count} 个</button>:'—'}</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>
-            <td><DeleteRecord id={row.id} name={row.title} kind="trace" compact
-              blocked={traceDeletionBlock(row.task_count, ['queued', 'running'].includes(row.diagnosis))}
-              onDeleted={() => removeSelection([row.id])}/></td>
+            <td><ActionMenu label={row.title+' 的更多操作'}>
+              <a href={playgroundLink(row.id)}><Play size={15}/>在 Playground 调试</a>
+              <DeleteRecord id={row.id} name={row.title} kind="trace"
+                blocked={traceDeletionBlock(row.task_count, isAnalyzing(row.diagnosis))}
+                onDeleted={() => removeSelection([row.id])}/>
+            </ActionMenu></td>
           </tr>
         })}</tbody>
       </table></div>

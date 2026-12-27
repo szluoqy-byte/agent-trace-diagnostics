@@ -2,6 +2,7 @@ import {lazy,Suspense,useEffect,useState} from 'react'
 import type {ReactNode} from 'react'
 import {ChevronDown,Download,Terminal} from 'lucide-react'
 import TraceReanalysis, {type AnalysisSource} from './TraceReanalysis'
+import ActionMenu from '../../components/ActionMenu'
 import {uiText} from '../../branding'
 import {playgroundLink} from '../playground/replayRequest'
 import {businessOutcomes,isAnalyzing,libraryDiagnosis} from './libraryState'
@@ -48,10 +49,10 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
   </div>
 }
 
-export default function TraceDiagnosisDetail({trace,job,header,actions,disclosures,activity,source,onReanalyzed,initialSelection,historyParams,readOnly=false,draft=false,evidenceOnly=false}: {
+export default function TraceDiagnosisDetail({trace,job,header,actions,moreActions,disclosures,activity,source,onReanalyzed,initialSelection,historyParams,readOnly=false,draft=false,evidenceOnly=false}: {
   trace:Trace; job:Job|null; header:(reportActions:ReactNode,jump:(evidence:Evidence)=>void)=>ReactNode
   source?:AnalysisSource; onReanalyzed?:()=>void
-  actions?:ReactNode; disclosures?:ReactNode; activity?:LibraryDiagnosis|null; initialSelection?:Evidence|null
+  actions?:ReactNode; moreActions?:ReactNode; disclosures?:ReactNode; activity?:LibraryDiagnosis|null; initialSelection?:Evidence|null
   historyParams?:URLSearchParams; readOnly?:boolean; draft?:boolean; evidenceOnly?:boolean
 }) {
   const {refresh,notify} = useWorkspace()
@@ -99,15 +100,24 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
 
   const canReanalyze = !historical && !outdated && !draft && !evidenceOnly && !blocked &&
     !(trace.data.outcome === 'failed' && trace.data.linear_error) && job?.mode === 'live' && job.status === 'completed'
+  const debug=trace.data.linear_error && (view!=='execution' || !replaySpan)
+    ? <button type="button" className="secondary small" onClick={()=>showCalls('model')}
+        title="从执行记录中选择已采集请求的模型调用"><Terminal size={14} aria-hidden="true"/>选择调用调试</button>
+    : <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
+        title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>
+  const hasMenu=!evidenceOnly && (job?.status==='completed'||!!moreActions)
   const reportActions = !evidenceOnly && <>
-    <button className="secondary" disabled={job?.status !== 'completed'}
-      onClick={() => {if (job) setDialog({kind:'export', jobId:job.id})}}>
-      <Download size={15} aria-hidden="true"/>{qualityJob ? '导出评估报告' : '导出诊断报告'}
-    </button>
     {running ? <span className="trace-analysis-status" role="status">
       {state?.status === 'queued' ? '已排队' : `分析中 · ${state?.progress ?? 0}%`}
     </span> : canReanalyze && source ? <TraceReanalysis key={job.id} jobId={job.id} title={trace.data.title}
       source={source} quality={!!qualityJob} onSubmitted={onReanalyzed}/> : null}
+    {hasMenu?<ActionMenu label="更多轨迹操作" caption="更多">
+      {job?.status==='completed'?<button type="button" onClick={()=>setDialog({kind:'export',jobId:job.id})}>
+        <Download size={15} aria-hidden="true"/>{qualityJob?'导出评估报告':'导出诊断报告'}
+      </button>:null}
+      {debug}
+      {moreActions}
+    </ActionMenu>:null}
   </>
 
   return <><TraceDetailLayout active={view} onChange={setView} header={<>
@@ -139,11 +149,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,disclosur
           ? <span>{uiText(state.stage) || libraryDiagnosis[state.status]}</span> : null}
         <div className="ws-actions">
           {actions}
-          {trace.data.linear_error && (view!=='execution' || !replaySpan)
-            ? <button type="button" className="secondary small" onClick={()=>showCalls('model')}
-                title="从执行记录中选择已采集请求的模型调用"><Terminal size={14} aria-hidden="true"/>选择调用调试</button>
-            : <a className="secondary small" href={playgroundLink(trace.id,view==='execution'?replaySpan:undefined)}
-                title={view==='execution'&&replaySpan?'带入当前模型调用':'优先带入最后一次模型调用'}><Terminal size={14} aria-hidden="true"/>在 Playground 调试</a>}
+          {!hasMenu?debug:null}
         </div>
       </div>
     </div>

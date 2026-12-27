@@ -44,9 +44,10 @@ export default function TraceReanalysis({jobId,title,source,quality,inline=false
 
   const analysis = quality ? '过程质量评估' : source.mode ? diagnosisDepthLabel(source.mode,true) : '轨迹诊断'
   return <>
-    <button type="button" className={inline ? 'text-button' : 'primary'} disabled={busy}
+    <button type="button" className={inline ? 'icon-button' : 'primary'} disabled={busy}
+      aria-label="重新分析本条" title={inline?'重新分析本条':undefined} aria-haspopup="dialog"
       onClick={() => {setError('');setOpen(true)}}>
-      {!inline && <RotateCcw size={16} aria-hidden="true"/>}重新分析本条
+      <RotateCcw size={16} aria-hidden="true"/>{!inline && '重新分析本条'}
     </button>
     {open && createPortal(<Dialog title="重新分析本条轨迹？" onClose={close} busy={busy} className="trace-reanalysis">
       <div className="modal-body">

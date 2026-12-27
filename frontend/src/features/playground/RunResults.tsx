@@ -1,7 +1,7 @@
 import {useDeferredValue, useState} from 'react'
 import {FileCode, GitCompareArrows, MessageSquarePlus, Play, RotateCcw} from 'lucide-react'
 import ReplyText from '../../components/ReplyText'
-import MoreActions from './MoreActions'
+import ActionMenu from '../../components/ActionMenu'
 import PlaygroundDiff from './PlaygroundDiff'
 import {display, historyLimit, responseLabels, type Packet, type PlaygroundModel, type Run, type TraceInput} from './replayRequest'
 
@@ -150,7 +150,7 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
         {comparing||canCompare?
           <button className="text-button" onClick={()=>setView(comparing?'result':canCompareOutputs?'output':'request')}>
             <GitCompareArrows size={15}/>{comparing?'返回结果':canCompareOutputs?'对比':'请求对比'}</button>:null}
-        {!comparing&&run?<MoreActions label="结果操作">
+        {!comparing&&run?<ActionMenu label="结果操作">
           {continueChat&&canContinue?<button disabled={running} onClick={()=>continueChat(reply)}><MessageSquarePlus size={15}/>继续对话</button>:null}
           <button onClick={()=>setView('request')}><GitCompareArrows size={15}/>请求对比</button>
           <button disabled={running} onClick={()=>restore(run)}><RotateCcw size={15}/>复用请求</button>
@@ -158,7 +158,7 @@ export default function RunResults({runs,source,input,dirty,model,running,waitin
           <button onClick={()=>showRunPacket(run,false)}><FileCode size={15}/>本次响应报文</button>
           {original?<button onClick={openOriginal}><FileCode size={15}/>原始输出报文</button>:null}
           <small>本页保留最近 {historyLimit} 次成功记录，刷新后清空</small>
-        </MoreActions>:!comparing&&original?<button className="icon-button" aria-label="原始输出报文" title="原始输出报文" onClick={openOriginal}><FileCode size={16}/></button>:null}
+        </ActionMenu>:!comparing&&original?<button className="icon-button" aria-label="原始输出报文" title="原始输出报文" onClick={openOriginal}><FileCode size={16}/></button>:null}
       </div>
     </div>
     {error?<p className="playground-panel-note error-inline" role="alert">{error}</p>:null}

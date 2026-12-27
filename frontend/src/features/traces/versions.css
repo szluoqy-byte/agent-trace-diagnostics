@@ -1,8 +1,4 @@
-.library-versions,.library-versions>.ws-filters,.version-toolbar,.version-shortcuts,.version-entry,.version-clear {display:flex;align-items:center;gap:12px}
-.library-versions {gap:24px;flex-shrink:0;flex-wrap:wrap;margin-bottom:10px}
-.library-versions>.ws-filters,.library-versions>.library-status-filters {margin:0;padding:0}
-.library-versions select {width:190px;min-width:0;text-overflow:ellipsis}
-.library-versions select:first-child {width:245px}
+.version-toolbar,.version-shortcuts,.version-entry,.version-clear {display:flex;align-items:center;gap:12px}
 .library-version {max-width:182px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
 .ws-dialog.trace-import-dialog.version-preview {width:min(810px,90vw)}
 .ws-dialog.version-dialog {width:590px}

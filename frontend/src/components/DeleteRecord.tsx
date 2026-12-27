@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {createPortal} from 'react-dom'
 import {Trash2} from 'lucide-react'
 import {api, post} from '../api'
 import {useWorkspace} from '../workspace'
@@ -15,11 +16,10 @@ const descriptions: Record<RecordKind, string> = {
   trace: '原始轨迹、独立诊断、改进建议和复核结果会一并删除。',
 }
 
-export default function DeleteRecord({id, name, kind, compact = false, blocked, onDeleted}: {
+export default function DeleteRecord({id, name, kind, blocked, onDeleted}: {
   id: string
   name: string
   kind: RecordKind
-  compact?: boolean
   blocked?: string
   onDeleted?: () => void
 }) {
@@ -44,11 +44,11 @@ export default function DeleteRecord({id, name, kind, compact = false, blocked, 
   }
 
   return <>
-    <button type="button" className={compact ? 'text-button ws-delete-link' : 'secondary ws-delete-link'}
+    <button type="button" className="secondary ws-delete-link"
       aria-label={`${title} ${name}`} onClick={() => {setError(''); setOpen(true)}}>
-      {compact ? '删除' : <><Trash2 size={15}/>{title}</>}
+      <Trash2 size={15}/>{title}
     </button>
-    {open ? <Dialog title={title} onClose={() => setOpen(false)} busy={busy}>
+    {open ? createPortal(<Dialog title={title} onClose={() => setOpen(false)} busy={busy}>
       <div className="modal-body ws-delete-body">
         {blocked ? <><strong>{name}</strong><p>{blocked}</p></> : <>
           <p>确定删除「{name}」吗？</p>
@@ -62,7 +62,7 @@ export default function DeleteRecord({id, name, kind, compact = false, blocked, 
           {busy ? '正在删除…' : '确认删除'}
         </button>}
       </footer>
-    </Dialog> : null}
+    </Dialog>, document.body) : null}
   </>
 }
 
@@ -107,7 +107,7 @@ export function DeleteRecords({records, kind, onDeleted, disabled}: {
   return <>
     <button type="button" className="secondary small ws-delete-link" disabled={busy || disabled || !records.length}
       onClick={() => {setTargets(records);setResult(null);setError('')}}><Trash2 size={14}/>{title}</button>
-    {targets ? <Dialog title={title} onClose={() => setTargets(null)} busy={busy}>
+    {targets ? createPortal(<Dialog title={title} onClose={() => setTargets(null)} busy={busy}>
       <div className="modal-body ws-delete-body">
         {result ? <>
           <p>已删除 {result.deleted_ids.length} {unit}{entity}，{result.skipped.length} {unit}未删除。</p>
@@ -127,6 +127,6 @@ export function DeleteRecords({records, kind, onDeleted, disabled}: {
           {busy ? '正在删除…' : '确认删除'}
         </button>}
       </footer>
-    </Dialog> : null}
+    </Dialog>, document.body) : null}
   </>
 }

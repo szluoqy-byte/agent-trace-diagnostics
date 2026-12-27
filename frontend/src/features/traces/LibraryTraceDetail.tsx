@@ -51,8 +51,6 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
       status={!jobId && job?.business_outdated && latest?.status === 'completed' ? 'outdated' : (jobId ? selected?.status : latest?.status) ?? 'pending'}
       context={context} actions={<div className="ws-detail-nav">
         <a className="secondary" href={back}><ArrowLeft size={15}/>返回轨迹库</a>
-        <DeleteRecord id={id} name={trace.data.title} kind="trace" blocked={traceDeletionBlock(task_count, running)}
-          onDeleted={() => {onDeleted(id); go(libraryPath(listParams), true)}}/>
         {reportActions}
       </div>}/>
     {showingPrevious ? <div className="ws-warning trace-result-source">
@@ -66,6 +64,8 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     source={selected?.run_id && selected.task_id && !running && !showingPrevious
       ? {taskName:selected.task_name ?? selected.task_id,model:selected.model,mode:selected.diagnosis_mode} : undefined}
     onReanalyzed={jobId ? () => go(libraryResultPath(id,listParams),true) : undefined}
+    moreActions={<DeleteRecord id={id} name={trace.data.title} kind="trace" blocked={traceDeletionBlock(task_count,running)}
+      onDeleted={()=>{onDeleted(id);go(libraryPath(listParams),true)}}/>}
     actions={jobId ? null : needsOutcome ? <button type="button" className="primary small" disabled={busy || running}
       onClick={() => setEditingOutcome(true)}>
       <SquarePen size={14} aria-hidden="true"/>补充业务结果

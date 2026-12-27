@@ -281,7 +281,7 @@ function currentReport(draft=businessDraft) {
 it('shows only business results in the main filters and moves skip history to the sidebar',async()=>{
   const {go}=show({task:currentReport()})
   const results=within(await screen.findByRole('group',{name:'按质检结果筛选'}))
-  expect(results.getAllByRole('button').map(b=>b.textContent)).toEqual(['全部 2','建议失败 1','建议成功 0','待补证 0'])
+  expect(results.getAllByRole('button').map(b=>b.textContent)).toEqual(['全部 2','建议失败 1'])
   expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
   const records=screen.getByLabelText('按处理记录筛选')
   expect(within(records).getAllByRole('option').map(o=>o.textContent)).toEqual(['全部处理记录','已跳过'])
@@ -298,6 +298,32 @@ it.each(['pending','ready'])('maps the old %s filter to all without losing the s
   expect(button(/全部 2/).getAttribute('aria-pressed')).toBe('true')
   expect(within(screen.getByRole('group',{name:'质检轨迹'})).getAllByRole('button')).toHaveLength(2)
   expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
+})
+
+it('restricts the task shortcut to unresolved evidence gaps and conflicts',async()=>{
+  const missing=currentReport({...businessDraft,outcome:'unknown',adoptable:false})
+  const gap=missing.items[1]
+  const conflict=currentReport({...businessDraft,conflict:true,adoptable:false}).items[1]
+  const items=[...missing.items,{...conflict,trace_id:'c',title:'核对冲突'},
+    {...gap,trace_id:'d',title:'已暂缓',review:{decision:'deferred'}},
+    {...gap,trace_id:'e',title:'业务记录已变更',outdated:true},
+    {...currentReport().items[1],trace_id:'f',title:'建议明确'}]
+  const counts={...missing.counts,total:6,included:5,assessed:5,suggested_unknown:3,suggested_failed:1,
+    review_pending:3,ready_to_adopt:1,conflicts:1,deferred:1}
+  show({task:{...missing,items,counts},record:'unresolved'})
+  const queue=within(await screen.findByRole('group',{name:'质检轨迹'}))
+  expect(queue.getAllByRole('button')).toHaveLength(2)
+  expect(queue.getByText('退款核查')).toBeTruthy()
+  expect(queue.getByText('核对冲突')).toBeTruthy()
+  expect((screen.getByLabelText('按处理记录筛选') as HTMLSelectElement).value).toBe('unresolved')
+})
+
+it('keeps pending legacy checks accessible without reopening reviewed risks',async()=>{
+  const items=[...report.items,{...risk,trace_id:'c',review:{decision:'confirmed'}}]
+  show({task:{...report,items,counts:{...report.counts,total:3,risk:2}},record:'unresolved'})
+  const queue=within(await screen.findByRole('group',{name:'质检轨迹'}))
+  expect(queue.getAllByRole('button')).toHaveLength(1)
+  expect(queue.getByText('退款核查')).toBeTruthy()
 })
 
 it('combines the original suggestion with the processing record and resumes on the same trace',async()=>{

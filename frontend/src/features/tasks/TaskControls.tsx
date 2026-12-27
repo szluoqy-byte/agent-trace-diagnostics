@@ -1,5 +1,6 @@
-import {useEffect, useRef, type ReactNode} from 'react'
-import {ArrowLeft, ChevronDown, Copy, Download} from 'lucide-react'
+import type {ReactNode} from 'react'
+import ActionMenu from '../../components/ActionMenu'
+import {ArrowLeft, Copy, Download, ListChecks, Plus, ScanSearch, Sparkles, Lightbulb} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
 
@@ -20,47 +21,46 @@ export function TaskNameField({custom,suggested,onChange}:{
 
 export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}) {
   const base=creationPaths[kind]
-  return <a className={name?'ws-copy':'secondary'} aria-label={name?'复制 '+name:undefined}
-    href={base+'?source='+encodeURIComponent(id)}><Copy size={name?13:15}/>复制任务</a>
+  return <a aria-label={name?'复制 '+name:undefined}
+    href={base+'?source='+encodeURIComponent(id)}><Copy size={15}/>复制任务</a>
 }
 
-function MoreTaskActions({children}:{children:ReactNode}) {
-  const menu=useRef<HTMLDetailsElement>(null)
-  useEffect(()=>{
-    const element=menu.current!
-    function dismiss(event:Event) {
-      if(element.open&&!element.contains(event.target as Node))element.open=false
-    }
-    document.addEventListener('pointerdown',dismiss)
-    document.addEventListener('focusin',dismiss)
-    return ()=>{
-      document.removeEventListener('pointerdown',dismiss)
-      document.removeEventListener('focusin',dismiss)
-    }
-  },[])
-  return <details className="ws-task-more" ref={menu} onKeyDown={event=>{
-    if(event.key==='Escape'&&!(event.target as HTMLElement).closest('dialog')){
-      event.currentTarget.open=false
-      event.currentTarget.querySelector('summary')?.focus()
-    }
-  }}>
-    <summary className="secondary">更多<ChevronDown size={15} aria-hidden="true"/></summary>
-    <div>{children}</div>
-  </details>
+const traceTasks=[
+  {kind:'inspection',label:'智能质检',Icon:ListChecks},
+  {kind:'diagnosis',label:'轨迹诊断',Icon:ScanSearch},
+  {kind:'discovery',label:'发现共性问题',Icon:Sparkles},
+] as const
+
+type SelectionActions=Record<typeof traceTasks[number]['kind'],()=>void>
+
+export function NewTask({fromSelection,diagnosisBlock,disabled}:{
+  fromSelection?:SelectionActions;diagnosisBlock?:string;disabled?:boolean
+}){
+  return <ActionMenu label="新建任务" primary disabled={disabled} caption={<><Plus size={16}/>新建任务</>}>
+    {traceTasks.map(({kind,label,Icon})=>{
+      if(!fromSelection)return <a key={kind} href={creationPaths[kind]}><Icon size={16}/>{label}</a>
+      const reason=kind==='diagnosis'?diagnosisBlock:undefined
+      return <button key={kind} type="button" onClick={fromSelection[kind]} disabled={disabled||!!reason}
+        aria-label={label} aria-description={reason}>
+        <Icon size={16}/><span>{label}{reason?<small>{reason}</small>:null}</span>
+      </button>
+    })}
+    {!fromSelection?<a href={creationPaths.improvement}><Lightbulb size={16}/>改进建议</a>:null}
+  </ActionMenu>
 }
 
 export function TaskActions({kind,id,name,blocked,exportUrl,primary}:{
   kind:TaskKind;id:string;name:string;blocked?:string;exportUrl?:string;primary?:ReactNode
 }) {
   const {go}=useWorkspace()
-  const copy=<CopyTask kind={kind} id={id}/>
-  const remove=<DeleteRecord id={id} name={name} kind={kind} blocked={blocked} onDeleted={()=>go('/tasks',true)}/>
   return <div className="ws-actions">
-    {!primary&&copy}
-    {exportUrl?<a className="secondary" href={exportUrl} download={kind==='improvement'||kind==='discovery'?kind+'-'+id+'.json':true}>
-      <Download size={15}/>导出当前分析</a>:null}
-    {primary?<MoreTaskActions>{copy}{remove}</MoreTaskActions>:remove}
     {primary}
+    <ActionMenu label="更多任务操作" caption="更多">
+      <CopyTask kind={kind} id={id}/>
+      {exportUrl?<a href={exportUrl} download={kind==='improvement'||kind==='discovery'?kind+'-'+id+'.json':true}>
+        <Download size={15}/>导出当前分析</a>:null}
+      <DeleteRecord id={id} name={name} kind={kind} blocked={blocked} onDeleted={()=>go('/tasks',true)}/>
+    </ActionMenu>
   </div>
 }
 

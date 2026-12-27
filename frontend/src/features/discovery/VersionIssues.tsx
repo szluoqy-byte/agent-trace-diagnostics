@@ -6,7 +6,7 @@ import {useVersionReport,VersionScope} from '../quality/VersionScope'
 import type {TrackedIssue,TrackingReport} from '../quality/quality'
 import {releaseLink} from '../traces/versions'
 import {isAnalyzing,libraryLimit} from '../traces/libraryState'
-import {IssueDetail,published} from './IssueBoard'
+import {IssueDetail,IssueTypeFilter,published} from './IssueBoard'
 import DiscoveryStart from './DiscoveryStart'
 import Ungrouped from './Ungrouped'
 import {adviceTitle,discoveryLink} from './navigation'
@@ -47,7 +47,7 @@ function Results({report,params,issues}:{report:TrackingReport;params:URLSearchP
   const assigned=rows.filter(r=>r.issues.length).length
   const common=issues.filter(i=>i.count>1),single=issues.filter(i=>i.count===1)
   const target=issues.find(i=>i.key===params.get('issue'))
-  const singles=target?target.count===1:params.get('view')==='single'||!common.length
+  const singles=!common.length||single.length>0&&(target?target.count===1:params.get('view')==='single')
   const shown=singles?single:common
   const active=target||shown[0]
   const ref=useRef<HTMLButtonElement>(null)
@@ -74,10 +74,9 @@ function Results({report,params,issues}:{report:TrackingReport;params:URLSearchP
     {params.has('issue')&&!target?<div className="release-origin" role="status">所选问题在当前版本没有有效证据，已显示其他问题。</div>:null}
     <div className="discovery-panels">
       <section className="ws-surface discovery-list" aria-label="当前版本问题">
-        <div className="discovery-filter"><div className="ws-segments" role="group" aria-label="问题类型">
-          <button className={!singles?'active':''} aria-pressed={!singles} onClick={()=>show(false)} disabled={!common.length}>共性问题 {common.length}</button>
-          <button className={singles?'active':''} aria-pressed={singles} onClick={()=>show(true)} disabled={!single.length}>单例 {single.length}</button>
-        </div></div>
+        <div className="discovery-filter">
+          <IssueTypeFilter common={common.length} single={single.length} singles={singles} onChange={show}/>
+        </div>
         <div className="discovery-scroll">
           {shown.map(i=><button key={i.key} className="discovery-choice" type="button" ref={active===i?ref:undefined}
             aria-pressed={active===i} onClick={()=>show(singles,i.key)}>
@@ -109,7 +108,8 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
       <div className="quality-title"><h1>共性问题</h1><button className="icon-button" aria-label="刷新共性问题"
         disabled={busy} onClick={refresh}><RefreshCw size={16}/></button></div>
       <div className="ws-actions">
-        {history.length?<select aria-label="发现记录" value="" className="version-history" onChange={e=>go('/issues/'+e.target.value)}>
+        {history.length===1?<a className="secondary" title={history[0].name} href={'#/issues/'+history[0].id}>发现记录</a>:
+        history.length>1?<select aria-label="发现记录" value="" className="version-history" onChange={e=>go('/issues/'+e.target.value)}>
           <option disabled value="">发现记录（{history.length}）</option>
           {history.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
         </select>:null}

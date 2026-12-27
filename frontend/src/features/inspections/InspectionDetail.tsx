@@ -60,11 +60,17 @@ function Source({taskId,item,selection,onBack}:{
   </div>
 }
 
-const recordLabels={adopted:'已采纳',deferred:'已暂缓',skipped:'已跳过'}
+const recordLabels={unresolved:'待核对',adopted:'已采纳',deferred:'已暂缓',skipped:'已跳过'}
 function recordOf(item:InspectionItem) {
   if(item.skipped)return 'skipped'
   if(item.review?.adoption)return 'adopted'
   if(item.review?.decision==='deferred')return 'deferred'
+  if(item.review?.decision||!item.result)return
+  const {assessment,status}=item.result.inspection
+  // Match the task summary's pending count after excluding ready-to-adopt suggestions.
+  if(assessment){
+    if(!item.outdated&&(assessment.conflict||assessment.outcome==='unknown'))return 'unresolved'
+  }else if(status==='risk'||status==='insufficient')return 'unresolved'
 }
 
 function rowContext(item:InspectionItem) {
@@ -150,11 +156,11 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
             exportUrl={draft?undefined:'/api'+apiPath(id)+'/export'}/>
         </div>
       </div>
-      <div className="ws-tabs inspection-filters" role="group" aria-label="按质检结果筛选">
+      {filters.length>1?<div className="ws-tabs inspection-filters" role="group" aria-label="按质检结果筛选">
         {filters.map(([key,label,n])=>
           <button key={key} aria-pressed={filter===key} onClick={()=>{setSearch('');setBusiness('');update(key)}}>
             {label} <span>{n}</span></button>)}
-      </div>
+      </div>:null}
       <div className="inspection-layout">
         <aside className="ws-surface inspection-queue">
           <div className="ws-filters">

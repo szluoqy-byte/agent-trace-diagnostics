@@ -61,7 +61,11 @@ it('confirms a new run for the whole task even when one visible trace is selecte
 it('limits the row action to its job, supports cancellation and keeps failures in the dialog',async()=>{
   openPage('/tasks/t?search=核查&page=1')
   const trigger=await screen.findByRole('button',{name:single})
-  expect(within(trigger.closest('tr')!).getByRole('button',{name:'查看详情'})).toBeTruthy()
+  const row=within(trigger.closest('tr')!)
+  expect(row.queryByRole('button',{name:'查看详情'})).toBeNull()
+  expect(screen.queryByRole('columnheader',{name:'操作'})).toBeNull()
+  expect(trigger.title).toBe(single)
+  expect(row.getByRole('link',{name:'退款核查'}).getAttribute('href')).toContain('#/tasks/t/traces/a')
   fireEvent.click(trigger)
   const dialog=within(screen.getByRole('dialog'))
   for (const text of ['退款核查','退款复查','标准诊断 · 原模型',/其他 2 条轨迹不变/])expect(dialog.getByText(text)).toBeTruthy()

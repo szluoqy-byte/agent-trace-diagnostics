@@ -32,6 +32,20 @@ async function editSaved(item:unknown) {
   return screen.findByLabelText<HTMLTextAreaElement>('自定义 Header')
 }
 
+it('keeps connection testing and editing visible while grouping infrequent configuration actions',async()=>{
+  page('diagnosis',[{...saved,is_default:false,request_parameters:{},runtime}])
+  const menu=await screen.findByRole('button',{name:'测试接口 的更多操作'})
+  expect(button('测试连接')).toBeTruthy()
+  expect(button('编辑')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'删除模型配置'})).toBeNull()
+  fireEvent.click(menu)
+  expect(button('设为默认')).toBeTruthy()
+  fireEvent.keyDown(button('删除模型配置'),{key:'Escape'})
+  expect(document.activeElement).toBe(menu)
+  expect(post).not.toHaveBeenCalled()
+  expect(put).not.toHaveBeenCalled()
+})
+
 it.each([false,true])('warns only when using HTTPS without verification (verify=%s)',async verify=>{
   page('diagnosis',[saved],verify)
   await editSaved(saved)

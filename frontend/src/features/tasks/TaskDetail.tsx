@@ -12,7 +12,7 @@ import {TaskActions} from './TaskControls'
 import TraceReanalysis, {taskAnalysisSource} from '../traces/TraceReanalysis'
 import {Dialog} from '../../components/Dialog'
 import Pagination from '../../components/Pagination'
-import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
+import TableSelection, {PageSelection, useSelectionRequest} from '../../components/TableSelection'
 import TaskReviewDialog from './TaskReviewDialog'
 import Tabs from '../../components/Tabs'
 import {Badge,diagnosisStatus,filterQuery,useTrajectoryFormats,listKey,listScroll,reviewStatus,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
@@ -250,32 +250,29 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
     onCompositionStart={()=>{composing.current=true}}
     onCompositionEnd={event=>{composing.current=false;query({search:event.currentTarget.value},true)}}
     onChange={event=>{setSearchValue(event.target.value);if(!composing.current)query({search:event.target.value},true)}}/><select aria-label="诊断状态" value={params.get('diagnosis')||'all'} onChange={e=>query({diagnosis:e.target.value},true)}><option value="all">全部诊断状态</option>{Object.entries(diagnosisStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><select aria-label="业务结果" value={params.get('business')||'all'} onChange={e=>query({business:e.target.value},true)}><option value="all">全部业务结果</option><option value="failed">业务失败</option><option value="succeeded">业务成功</option><option value="unknown">结果未知</option></select>{showDiagnosis?<select aria-label="复核状态" value={params.get('review')||'all'} onChange={e=>query({review:e.target.value},true)}><option value="all">全部复核状态</option><option value="pending">待复核</option>{Object.entries(reviewStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>:null}{filters?<button className="text-button" onClick={()=>{select([]);go(taskPath(task.id,new URLSearchParams({...(run?{run:runId}:{}),page_size:String(size)})),true)}}>清除筛选</button>:null}</div>
-  {run?<div className="ws-selection">
-    <TableSelection pageIds={pageIds} selectedIds={selectedIds} total={data?.total??0} loading={allSelection.loading}
-      disabled={selectionBusy||!data} onPage={selectPage}
-      onAll={checked=>checked?void allSelection.load<string>(select):select([])}/>
-    <strong aria-live="polite">已选 {selected.length} 条</strong>
-    {selected.length?<div className="ws-actions">
-      <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>
-      {showDiagnosis?<button className="secondary small" disabled={selectionBusy}
-        onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>从所选诊断发现问题</button>:null}
-      {showDiagnosis?<button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
-      <a className="secondary small" href={exportSelected} download>导出所选</a>
-    </div>:null}
-  </div>:null}
   </div></div>
   {allSelection.error?<p className="error-inline" role="alert">{allSelection.error}</p>:null}
   {error?<p className="error-inline" role="alert">{error}</p>:null}
   <p className="ws-table-scroll-hint muted">横向滑动可查看其余列</p>
   <section className="ws-surface ws-table-frame" aria-busy={!data&&!error}>
+    {run?<TableSelection selectedIds={selectedIds} total={data?.total??0} pageSize={size} loading={allSelection.loading}
+      disabled={selectionBusy||!data} onAll={checked=>checked?void allSelection.load<string>(select):select([])}>
+      <div className="ws-actions">
+        {showDiagnosis&&!readonly?<button className="primary small" disabled={selectionBusy} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
+        {showDiagnosis?<button className="secondary small" disabled={selectionBusy}
+          onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>从所选诊断发现问题</button>:null}
+        {!readonly?<button className="secondary small" disabled={selectionBusy} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>:null}
+        <a className="text-button" href={exportSelected} download>导出所选</a>
+      </div>
+    </TableSelection>:null}
     <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="任务轨迹表格" tabIndex={0}>
       <table className="ws-trace-table">
         <thead><tr>
-          <th aria-label="选择"/><th>轨迹 / 来源</th><th>Agent / 版本</th><th>业务结果</th><th>诊断状态</th>
+          <th className="ws-select-cell">{run?<PageSelection pageIds={pageIds} selectedIds={selectedIds}
+            disabled={selectionBusy||!data} onPage={selectPage}/>:null}</th><th>轨迹 / 来源</th><th>Agent / 版本</th><th>业务结果</th><th>诊断状态</th>
           {showDiagnosis?<><th>关键步骤</th><th>诊断结论</th><th>人工复核</th></>:null}
-          <th className="ws-trace-actions-column">操作</th>
         </tr></thead>
-        <tbody>{data?.items.map(r=><tr key={r.id} id={`row-${r.id}`} className={params.get('focus')===r.id?'ws-focused-row':''}>
+        <tbody>{data?.items.map(r=><tr key={r.id} aria-selected={selectedIds.has(r.id)} id={`row-${r.id}`} className={params.get('focus')===r.id?'ws-focused-row':''}>
           <td>{run?<input type="checkbox" aria-label={`选择轨迹 ${r.id}`} checked={selectedIds.has(r.id)} disabled={selectionBusy}
             onChange={e=>select(e.target.checked?[...selected,r.id]:selected.filter(id=>id!==r.id))}/>:null}</td>
           <td>
@@ -289,22 +286,22 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
           <td className="ws-agent-cell">{r.agent_name||<span className="muted">未识别</span>}<small>{r.agent_version||'未标注'}</small></td>
           <td><Badge value={r.outcome}>{r.outcome==='failed'?'业务失败':r.outcome==='succeeded'?'业务成功':'结果未知'}</Badge></td>
           <td>
-            <Badge value={r.diagnosis}>{r.analysis_kind==='process_quality'&&r.diagnosis==='completed'?'已评估':diagnosisStatus[r.diagnosis]}</Badge>
+            <div className="ws-diagnosis-state">
+              <Badge value={r.diagnosis}>{r.analysis_kind==='process_quality'&&r.diagnosis==='completed'?'已评估':diagnosisStatus[r.diagnosis]}</Badge>
+              {!readonly&&task.input_count>1&&r.job_id&&r.mode==='live'&&r.diagnosis==='completed'&&r.outcome!=='unknown'
+                ? <TraceReanalysis key={r.job_id} inline jobId={r.job_id} title={r.title} source={source}
+                    quality={r.analysis_kind==='process_quality'}/>
+                : null}
+            </div>
             {r.diagnosis==='running'||r.diagnosis==='queued'?<small>{uiText(r.stage)} · {r.progress??0}%</small>:
               r.error?<small className="ws-error" title={uiText(r.error)}>请求失败 · {r.attempts} 次尝试</small>:null}
           </td>
           {showDiagnosis?<DiagnosisCells row={r}/>:null}
-          <td><div className="ws-trace-actions">
-            <button className="text-button" onClick={()=>open(r)}>查看详情</button>
-            {!readonly&&task.input_count>1&&r.job_id&&r.mode==='live'&&r.diagnosis==='completed'&&r.outcome!=='unknown'
-              ? <TraceReanalysis key={r.job_id} inline jobId={r.job_id} title={r.title} source={source}
-                  quality={r.analysis_kind==='process_quality'}/>
-              : null}
-          </div></td>
         </tr>)}</tbody>
       </table>
     </div>
-    {!data||!data.items.length?<div className="empty">{data?'没有符合条件的轨迹，可清除筛选后再试。':error?<button className="secondary" onClick={refresh}>重新加载轨迹</button>:'正在读取轨迹列表…'}</div>:null}<Pagination page={data?.page??1} pages={data?.pages??1} pageSize={size} total={data?.total??0} onPage={n=>{if(!data||n===data.page)return;query({page:String(n)})}} onSize={n=>query({page_size:String(n),page:'1'})} loading={!data}/></section>
+    {!data||!data.items.length?<div className="empty">{data?'没有符合条件的轨迹，可清除筛选后再试。':error?<button className="secondary" onClick={refresh}>重新加载轨迹</button>:'正在读取轨迹列表…'}</div>:null}
+    <Pagination page={data?.page??1} pages={data?.pages??1} pageSize={size} total={data?.total??0} onPage={n=>{if(!data||n===data.page)return;query({page:String(n)})}} onSize={n=>query({page_size:String(n),page:'1'})} loading={!data}/></section>
   {batch?<Dialog title={batch.label} onClose={closeBatch} busy={busy}>
     <div className="modal-body">
       <p>{batch.ids?`处理已勾选的 ${batch.count} 条轨迹，包含跨页选择。`:`预计处理 ${batch.count} 条符合条件的轨迹，包含筛选范围以外的轨迹。`}</p>

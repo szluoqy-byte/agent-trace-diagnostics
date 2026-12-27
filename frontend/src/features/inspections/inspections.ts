@@ -61,7 +61,7 @@ export function inspectionResultFilters(counts:Counts) {
     for(const [key,label] of Object.entries(verdicts))results.push([key,label,counts[key]])
   }
   if(counts.failed>0)results.push(['failed','质检失败',counts.failed])
-  return results
+  return results.filter(([,,count])=>count>0)
 }
 export function adoptedCurrent(item:InspectionItem) {
   const saved=item.review?.adoption

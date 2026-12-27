@@ -224,7 +224,8 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 | `backend/tracelens/observability.py`、`log_query.py` | 统一运行日志的字段、关联标识、跨进程轮转和本机查询。 |
 | `backend/tracelens/workflows/`、`storage/` | 工作流管理队列、共性问题发现和建议生成。存储层管理 SQLite、任务、问题索引、报告及删除规则。 |
 | `backend/tracelens/_vendor/` | 保存固定的上游实现、许可证与完整性清单。工作台接入代码放在各引擎目录。 |
-| `frontend/src/features/` | 按轨迹、诊断、任务、智能质检、共性问题、质量跟踪、改进建议、模式分析、Playground 和设置组织页面、局部组件与测试。跨功能组件放在 `components/`，全局样式放在 `styles/`。 |
+| `frontend/src/features/` | 按轨迹、诊断、任务、智能质检、共性问题、质量跟踪、改进建议、模式分析、Playground 和设置组织页面、局部组件与测试。轨迹库与分析任务共用[新建任务菜单](../frontend/src/features/tasks/TaskControls.tsx)。轨迹库负责传递所选范围和诊断限制，分析任务页提供独立创建入口。 |
+| `frontend/src/components/` | [操作菜单](../frontend/src/components/ActionMenu.tsx)统一处理定位与键盘焦点。[表格选择](../frontend/src/components/TableSelection.tsx)区分本页和跨页范围，管理跨页请求与取消，供列表和轨迹选择器复用。全局样式放在 `frontend/src/styles/`。 |
 | `backend/tests/`、`backend/tracelens/evaluation/`、`scripts/` | 后端回归测试独立于业务代码。离线评估模块负责样例及评分，脚本保留启动和评估命令入口。 |
 
 新增轨迹格式按[接入契约](trajectory-adapters.md)提供一个适配器脚本，由[导入流程](../backend/tracelens/trajectories/ingest.py)调用。新增诊断引擎在 `diagnosis/engines/` 增加独立模块，由 [诊断编排](../backend/tracelens/diagnosis/orchestrator.py) 选择并执行。诊断等级与引擎顺序由 [等级配置](../backend/tracelens/diagnosis/modes.py) 定义，运行快照负责保存引擎版本。共享的证据定位、模型请求并发与任务状态仍由各自的公共模块管理。

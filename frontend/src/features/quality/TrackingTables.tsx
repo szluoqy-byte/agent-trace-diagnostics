@@ -142,6 +142,13 @@ function Actions({rows,report}:{rows:RecordRow[];report:TrackingReport}){
 }
 
 type WithOpen={open:(detail:Detail)=>void}
+function EvidenceButton({row,label,onClick}:{row:RecordRow;label:string;onClick:()=>void}){
+  return <button className="quality-open" type="button" title={label+' · '+row.title}
+    aria-label={label+' '+taskLabel(row)} aria-haspopup="dialog" onClick={onClick}>
+    <span className="quality-clamp">{taskLabel(row)}</span>
+  </button>
+}
+
 function Pairs({report,params,update,open}:Props & WithOpen){
   const {current,baseline,comparison}=report
   if(!baseline||!comparison)return <div className="quality-empty">选择对比基准后，可查看两个版本中相同用例的业务变化。</div>
@@ -163,13 +170,12 @@ function Pairs({report,params,update,open}:Props & WithOpen){
     </div>
     <div className="quality-table-scroll" key={issue+':'+selected}>
       {shown.length?<table className="quality-grid quality-pair-table">
-        <thead><tr><th>任务要求</th><th>配对依据</th><th>基准结果</th><th>当前结果</th><th>操作</th></tr></thead>
+        <thead><tr><th>任务要求</th><th>配对依据</th><th>基准结果</th><th>当前结果</th></tr></thead>
         <tbody>{shown.map(p=><tr key={p.row.id}>
-          <td><span className="quality-clamp" title={p.row.title}>{taskLabel(p.row)}</span></td>
+          <td><EvidenceButton row={p.row} label="并排查看" onClick={()=>open(p)}/></td>
           <td>{pairLabels[p.basis]}</td>
           <td className={'quality-status '+p.previous.outcome}>{businessOutcomes[p.previous.outcome]}</td>
           <td className={'quality-status '+p.row.outcome}>{businessOutcomes[p.row.outcome]}</td>
-          <td><button className="text-button" onClick={()=>open(p)}>并排查看</button></td>
         </tr>)}</tbody>
       </table>:<div className="quality-empty">没有符合条件的唯一配对。请核对用例编号或任务要求，重复、缺失或冲突的用例不会强行匹配。</div>}
     </div>
@@ -207,16 +213,14 @@ export function Records(props:Props & WithOpen){
         <button className="text-button" onClick={()=>update({issue:''})}>清除选择</button></div>:null}
       <div className="quality-table-scroll" key={[scope.agent_version,report.agent,issue?.key,outcome].join(':')}>
         {rows.length?<table className="quality-grid quality-row-table"><thead><tr>
-          <th>序号</th><th>任务要求</th><th>证据摘要</th><th>业务结果</th><th>操作</th></tr></thead>
+          <th>序号</th><th>任务要求</th><th>证据摘要</th><th>业务结果</th></tr></thead>
           <tbody>{rows.map((row,index)=>{
             const summary=topic(row,issue?.key)
             return <tr key={row.id}>
               <td>{index+1}</td>
-              <td><span className="quality-clamp" title={row.title}>{taskLabel(row)}</span>
-                </td>
+              <td><EvidenceButton row={row} label="查看证据" onClick={()=>open({row,fromBaseline})}/></td>
               <td><span className="quality-clamp" title={summary.detail}><b>{summary.source}</b> · {summary.detail}</span></td>
               <td className={'quality-status '+row.outcome}>{businessOutcomes[row.outcome]}</td>
-              <td><button className="text-button" onClick={()=>open({row,fromBaseline})}>查看证据</button></td>
             </tr>
           })}</tbody></table>:<div className="quality-empty">
             {scope.stats.total?'没有符合筛选条件的轨迹。':'当前范围没有轨迹。'}

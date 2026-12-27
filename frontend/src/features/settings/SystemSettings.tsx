@@ -1,6 +1,7 @@
 import {Fragment, useMemo, useState} from 'react'
 import type {FormEvent} from 'react'
-import {ArrowLeft, Plus} from 'lucide-react'
+import ActionMenu from '../../components/ActionMenu'
+import {ArrowLeft, Plus, Star, Trash2} from 'lucide-react'
 import {api, post, put} from '../../api'
 import {Dialog} from '../../components/Dialog'
 import Tabs from '../../components/Tabs'
@@ -151,14 +152,18 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
               <button className="secondary small" disabled={busy || !!testing} onClick={()=>void test(item.id)}>
                 {testing === item.id ? '正在测试…' : '测试连接'}
               </button>
-              {!item.is_default ? <button className="secondary small" disabled={busy || !!testing}
-                onClick={()=>void action(() => post(modelPath(purpose, `/${item.id}/default`)), '已更新默认模型')}>设为默认</button> : null}
               <button className="secondary small" disabled={busy || !!testing} onClick={()=>edit(item)}>
                 {environment ? '编辑运行参数' : '编辑'}
               </button>
-              {!environment ? <button className="text-button" disabled={busy || !!testing}
-                onClick={()=>{if(window.confirm(`确定删除模型配置“${item.name}”吗？`)) void action(
-                  ()=>api(modelPath(purpose, `/${item.id}`), {method:'DELETE'}), '已删除模型配置')}}>删除</button> : null}
+              {!item.is_default||!environment?<ActionMenu label={item.name+' 的更多操作'}>
+                {!item.is_default?<button type="button" disabled={busy||!!testing}
+                  onClick={()=>void action(()=>post(modelPath(purpose,`/${item.id}/default`)),'已更新默认模型')}>
+                  <Star size={15}/>设为默认</button>:null}
+                {!environment?<button type="button" className="ws-delete-link" disabled={busy||!!testing}
+                  onClick={()=>{if(window.confirm(`确定删除模型配置“${item.name}”吗？`)) void action(
+                    ()=>api(modelPath(purpose,`/${item.id}`),{method:'DELETE'}),'已删除模型配置')}}>
+                  <Trash2 size={15}/>删除模型配置</button>:null}
+              </ActionMenu>:null}
             </div>
           </li>
         })}

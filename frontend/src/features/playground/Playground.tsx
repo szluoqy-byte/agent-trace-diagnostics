@@ -4,7 +4,7 @@ import {api} from '../../api'
 import {Dialog} from '../../components/Dialog'
 import {useResource, useTrajectoryFormats, useWorkspace} from '../../workspace'
 import {CapturedPacket, PacketPreview} from './Packets'
-import MoreActions from './MoreActions'
+import ActionMenu from '../../components/ActionMenu'
 import RequestEditor, {ParametersForm} from './RequestEditor'
 import RunResults from './RunResults'
 import TracePicker from './TracePicker'
@@ -160,11 +160,11 @@ export default function Playground({traceId,initialSpan}:Props) {
             <button className="primary" disabled={!active||!parsed.value} aria-label="运行调试" title="运行调试 (Ctrl / ⌘ + Enter)" onClick={()=>void send('run')}>
               <Play size={14} fill="currentColor"/>运行
             </button>}
-          <MoreActions label="更多操作">
+          <ActionMenu label="更多操作">
             <button disabled={busy} onClick={()=>navigate('/playground')}><Plus size={15}/>空白调试</button>
             {traceId?<a href={'#/library/'+encodeURIComponent(traceId)}><ExternalLink size={15}/>查看原轨迹</a>:null}
             <button disabled={busy} onClick={openSettings}><Settings2 size={15}/>配置 Playground 模型</button>
-          </MoreActions>
+          </ActionMenu>
         </div>
         {modelError?<p className="error-inline" role="alert">{modelError} <button className="text-button" onClick={refresh}>重试加载</button></p>:
           models&&!items.length?<p className="ws-help">尚未配置 Playground 模型。 <button className="text-button" onClick={openSettings}>前往系统设置</button></p>:

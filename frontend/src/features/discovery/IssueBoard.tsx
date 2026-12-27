@@ -76,6 +76,16 @@ export function IssueDetail({issue,report,versionTotal}:{issue:Issue;report:Impr
   </section>
 }
 
+export function IssueTypeFilter({common,single,singles,onChange}:{
+  common:number;single:number;singles:boolean;onChange:(singles:boolean)=>void
+}){
+  if(!common||!single)return <strong>{common?'共性问题 '+common:single?'单例 '+single:'暂无问题'}</strong>
+  return <div className="ws-segments" role="group" aria-label="问题类型">
+    <button className={!singles?'active':''} aria-pressed={!singles} onClick={()=>onChange(false)}>共性问题 {common}</button>
+    <button className={singles?'active':''} aria-pressed={singles} onClick={()=>onChange(true)}>单例 {single}</button>
+  </div>
+}
+
 export default function IssueBoard({report,issues,params,update}:{
   report:Improvement;issues:Issue[];params:URLSearchParams;update:(changes:Record<string,string>)=>void
 }){
@@ -84,7 +94,7 @@ export default function IssueBoard({report,issues,params,update}:{
   const agent=agents.find(a=>a.key===params.get('agent'))
   const filtered=agent?issues.filter(i=>i.agent===agent):issues
   const common=filtered.filter(i=>i.cases.length>1),single=filtered.filter(i=>i.cases.length===1)
-  const singles=target?target.cases.length===1:params.get('view')==='single'||!common.length
+  const singles=!common.length||single.length>0&&(target?target.cases.length===1:params.get('view')==='single')
   const shown=singles?single:common
   const active=shown.find(i=>i===target)??shown[0]
   const selected=useRef<HTMLButtonElement>(null)
@@ -95,12 +105,8 @@ export default function IssueBoard({report,issues,params,update}:{
   return <div className="discovery-panels">
     <section className="ws-surface discovery-list" aria-label="问题列表">
       <div className="discovery-filter">
-        <div className="ws-segments" role="group" aria-label="问题范围">
-          <button className={!singles?'active':''} aria-pressed={!singles} disabled={!common.length}
-            onClick={()=>update({view:'',issue:''})}>共性问题 {common.length}</button>
-          <button className={singles?'active':''} aria-pressed={singles} disabled={!single.length}
-            onClick={()=>update({view:'single',issue:''})}>单例 {single.length}</button>
-        </div>
+        <IssueTypeFilter common={common.length} single={single.length} singles={singles}
+          onChange={showSingle=>update({view:showSingle?'single':'',issue:''})}/>
         {agents.length>1?<select aria-label="按 Agent 筛选问题" value={agent?.key??''}
           onChange={e=>update({agent:e.target.value,view:'',issue:''})}>
           <option value="">全部 Agent</option>

@@ -82,7 +82,7 @@ it('shows a regression directly and distinguishes missing coverage from zero occ
   expect(screen.getByText('未分析')).toBeTruthy()
   fireEvent.click(button('查看回退'))
   expect(button('成功转失败 1')).toBeTruthy()
-  fireEvent.click(button('并排查看'))
+  fireEvent.click(button(/^并排查看 /))
   const dialog=within(screen.getByRole('dialog'))
   expect(dialog.getByText('业务成功')).toBeTruthy()
   expect(dialog.getByText('业务失败')).toBeTruthy()
@@ -97,8 +97,17 @@ it('shows a regression directly and distinguishes missing coverage from zero occ
   expect(summaryText(r)).not.toContain('成功转失败')
 })
 
+it('opens the selected trace evidence from the task requirement',async()=>{
+  await show()
+  expect(screen.queryByRole('columnheader',{name:'操作'})).toBeNull()
+  fireEvent.click(button('查看证据 核对退款金额 a'))
+  expect(screen.getByRole('dialog',{name:'轨迹证据'})).toBeTruthy()
+  expect(post).not.toHaveBeenCalled()
+})
+
 it('edits an agent standard with revision checks without creating an inspection',async()=>{
   await show()
+  fireEvent.click(button('更多质量跟踪操作'))
   fireEvent.click(button('验收标准'))
   const field=await screen.findByDisplayValue('原要求')
   fireEvent.change(field,{target:{value:'以最终到账回执为准。'}})

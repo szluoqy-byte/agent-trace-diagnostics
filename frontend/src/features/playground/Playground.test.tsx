@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {api} from '../../api'
 import {WorkspaceContext} from '../../workspace'
 import Playground from './Playground'
@@ -128,7 +128,8 @@ it('keeps tool pairing and metadata across form, JSON and dry preview without ru
   fireEvent.change(json,{target:{value:JSON.stringify(expected)}})
   edit('Playground 模型','two')
   click('发送预览')
-  expect((await screen.findByLabelText('报文内容')).textContent).toContain('model-B')
+  const previewDialog=within(await screen.findByRole('dialog'))
+  expect(previewDialog.getByLabelText('报文内容').textContent).toContain('model-B')
   expect(preview).toHaveBeenCalledWith({parameters:expected,model_connection_id:'two'})
   expect(run).not.toHaveBeenCalled()
   click('关闭')

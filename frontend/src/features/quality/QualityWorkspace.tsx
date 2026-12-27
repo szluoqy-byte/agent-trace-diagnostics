@@ -1,5 +1,6 @@
 import {useState} from 'react'
-import {Info,RefreshCw} from 'lucide-react'
+import ActionMenu from '../../components/ActionMenu'
+import {BookOpen,ChartNoAxesCombined,Download,Info,RefreshCw} from 'lucide-react'
 import {useWorkspace} from '../../workspace'
 import {TraceImportDialog,type Imported} from '../traces/VersionEditor'
 import {agentName,releaseLink} from '../traces/versions'
@@ -71,10 +72,13 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
       <div className="quality-title"><h1>质量跟踪</h1><button className="icon-button" title="刷新质量跟踪" aria-label="刷新质量跟踪"
         onClick={refresh} disabled={busy}><RefreshCw size={16}/></button></div>
       <div className="ws-actions">
-        <button className="secondary" onClick={()=>setPanel('standard')}>验收标准</button>
-        <button className="secondary" disabled={empty} title="导出当前 Agent 范围的完整报告，含对比基准和证据摘要"
-          onClick={()=>exportReport(report)}>导出报告</button>
         <button className="primary" disabled={busy} onClick={()=>setPanel('import')}>{empty?'导入轨迹':'导入新版本轨迹'}</button>
+        <ActionMenu label="更多质量跟踪操作" caption="更多">
+          <button type="button" onClick={()=>setPanel('standard')}><BookOpen size={16}/>验收标准</button>
+          <button type="button" onClick={()=>setPanel('metrics')}><ChartNoAxesCombined size={16}/>查看指标</button>
+          <button type="button" disabled={empty} title="导出当前 Agent 范围的完整报告，含对比基准和证据摘要"
+            onClick={()=>exportReport(report)}><Download size={16}/>导出报告</button>
+        </ActionMenu>
       </div>
     </div>
     <VersionScope report={report} compare/>
@@ -88,7 +92,6 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
       {pairedRows(report).some(p=>p.key==='regressed')?<button className="text-button"
         onClick={()=>update({...clearFilters,tab:'pairs',transition:'regressed'})}>查看回退</button>:null}
       {empty?<a href="#/library">前往轨迹库</a>:null}
-      <button className="text-button" onClick={()=>setPanel('metrics')}>查看指标</button>
     </div>
     <div className="quality-panels">
       <IssueList report={report} params={params} update={update}/>
