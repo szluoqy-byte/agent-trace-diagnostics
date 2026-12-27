@@ -15,7 +15,8 @@ RANK = {'high': 0, 'medium': 1, 'low': 2}
 BATCH_SIZE = 20
 MAX_CASE_CHARS = 12000
 CATALOG_SIZE = 40
-FIELDS = ('id', 'step', 'quote', 'quote_kind', 'summary', 'category', 'source', 'task_description', 'outcome_deviation')
+FIELDS = ('id', 'step', 'quote', 'quote_kind', 'summary', 'diagnosis_path', 'category', 'source',
+          'task_description', 'outcome_deviation')
 
 PROMPT = {
     'zh': (
@@ -55,6 +56,7 @@ class Assignment(Contract):
     model_config = ConfigDict(str_strip_whitespace=True)
     group_id: str | None = None
     label: str | None = Field(default=None, min_length=1, max_length=100)
+    basis: str | None = Field(default=None, min_length=1, max_length=240)
     priority: Literal['high', 'medium', 'low']
     member_ids: list[str] = Field(min_length=1, max_length=BATCH_SIZE)
 
@@ -64,12 +66,14 @@ class Partition(Contract):
     unassigned_ids: list[str] = Field(default_factory=list, max_length=BATCH_SIZE)
 
 
-def validate_partition(data, payload):
+def validate_partition(data, payload, *, require_basis=False):
     answer = Partition.model_validate(data)
     known = {g['id']: g['label'] for g in payload['existing_groups']}
     labels = set(known.values())
     used = set()
     for group in answer.groups:
+        if require_basis and (len(group.member_ids) > 1 or group.group_id) and not group.basis:
+            return {}, ['basis']
         if group.group_id is None:
             if not group.label or group.label in labels:
                 return {}, ['partition']
@@ -137,32 +141,47 @@ def group_order(group, cases):
     return RANK[group['priority']], -len(group['member_ids']), -human, group['id']
 
 
-async def discover(model, name, cases, prior):
+async def discover(model, name, cases, prior, *, history=(), tested=None, rules=''):
     # Retries keep confirmed partitions, so a bad batch never changes the assignment
     # of successful cases or requires another request for them.
-    groups = {g['id']: {**g, 'member_ids': list(g['member_ids'])} for g in prior.get('groups', [])}
+    # Historical groups are candidates only. They never carry past counts, evidence
+    # or severity into this run. External identifiers stay outside the model payload.
+    groups = {g['id']: {**g, 'member_ids': [], 'representative_ids': [], 'priority': 'low'} for g in history}
+    groups.update({g['id']: {**g, 'member_ids': list(g['member_ids'])} for g in prior.get('groups', [])})
     unassigned = list(prior.get('unassigned_ids', []))
     resolved = set(unassigned).union(*(g['member_ids'] for g in groups.values()))
     remaining = [c for key, c in cases.items() if key not in resolved]
     failed, error = [], None
     for batch, duplicates in batches(remaining, model.settings.max_tokens):
         payload = {'agent': name, 'cases': batch, 'existing_groups': catalog(groups, batch)}
+        schema = SCHEMA.replace('"member_ids"', '"basis":"...","member_ids"') if rules else SCHEMA
         try:
-            result = await model.ask(PROMPT[model.language] + '\n' + SCHEMA % batch[0]['id'], payload,
-                                     lambda data: validate_partition(data, payload), 'grouping')
+            result = await model.ask(PROMPT[model.language] + rules + '\n' + schema % batch[0]['id'], payload,
+                                     lambda data: validate_partition(data, payload, require_basis=bool(rules)), 'grouping')
         except ModelError as exc:
             error = str(exc)
             failed.extend(key for c in batch for key in duplicates[c['id']])
             log_event('improvement.batch_failed', level='WARNING', stage='grouping', trace_count=len(batch))
             continue
+        if tested is not None:
+            examined = [groups[g['id']]['issue_key'] for g in payload['existing_groups']
+                        if groups[g['id']].get('issue_key')]
+            for case in batch:
+                for key in duplicates[case['id']]:
+                    tested[key] = examined
         unassigned.extend(key for ref in result['unassigned_ids'] for key in duplicates[ref])
         for item in result['groups']:
             group_id = item['group_id'] or f'G{len(groups) + 1}'
+            while not item['group_id'] and group_id in groups:
+                group_id = 'G' + str(int(group_id[1:]) + 1)
             group = groups.setdefault(group_id, {'id': group_id, 'label': item['label'], 'priority': item['priority'],
                                                  'member_ids': [], 'representative_ids': []})
             group['priority'] = min(group['priority'], item['priority'], key=RANK.get)
-            group['member_ids'].extend(key for ref in item['member_ids'] for key in duplicates[ref])
-    ordered = sorted(groups.values(), key=lambda g: group_order(g, cases))
+            members = [key for ref in item['member_ids'] for key in duplicates[ref]]
+            if rules and item.get('basis') and (item['group_id'] or len(members) > 1):
+                group.setdefault('basis', item['basis'])
+            group['member_ids'].extend(members)
+    ordered = sorted((g for g in groups.values() if g['member_ids']), key=lambda g: group_order(g, cases))
     log_event('improvement.grouped', trace_count=len(cases), failed_count=len(failed),
               completed_count=len(cases) - len(failed) - len(unassigned), invalid_count=len(unassigned))
     return ordered, unassigned, failed, error

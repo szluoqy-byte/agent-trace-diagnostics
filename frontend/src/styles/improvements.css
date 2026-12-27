@@ -59,3 +59,8 @@
   .imp-range .ws-page-numbers { display:none; }
   .imp-range .ws-pagination { flex-wrap:wrap; }
 }
+.imp-range .imp-versions {margin:0;font-size:14px}
+.imp-range .imp-versions .ws-actions {margin-left:auto;flex-wrap:wrap;min-width:0}
+.imp-range .imp-versions button {margin:0;white-space:normal;overflow-wrap:anywhere;text-align:left;height:auto;min-height:34px}
+.imp-picker .ws-filters select {max-width:220px;text-overflow:ellipsis}
+.imp-picker td {overflow-wrap:anywhere}

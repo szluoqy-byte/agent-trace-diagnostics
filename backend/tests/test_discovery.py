@@ -1,0 +1,314 @@
+"""Diagnosis → published problems → scoped advice and longitudinal tracking."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from test_improvement_groups_api import reply, payloads
+from test_improvement_tasks import diagnosed, finished
+from test_quality import report, set_version, sample
+from test_task_improvements import otel_trace
+from test_trajdebug import provider
+from tracelens.config import Settings
+from tracelens.main import create_app
+from tracelens.quality.standards import agent_key
+
+DISCOVER = '/api/discovery-tasks'
+ADVICE = '/api/improvement-tasks'
+
+
+def discovery_reply(payload):
+    result = reply(payload)
+    for group in result.get('groups', []):
+        group['basis'] = '多笔查询均只读取首行，退款明细映射需保留全部条目。'
+    return result
+
+
+@pytest.fixture
+def work(tmp_path, provider):
+    url, calls, state = provider
+    state['extra_request_reply'] = lambda _, raw: discovery_reply(json.loads(raw))
+    app = create_app(Settings(data_dir=tmp_path, base_url=url, model='analysis', max_retries=0))
+    return app, app.state.store, calls, state
+
+
+def prepare(client, path, scope, **extra):
+    response = client.post(path + '/preview', json=scope)
+    assert response.is_success, response.text
+    return {**scope, 'revision': response.json()['revision'], 'name': '退款场景',
+            'model_connection_id': 'environment', **extra}
+
+
+def create(client, path, scope, **extra):
+    response = client.post(path, json=prepare(client, path, scope, **extra))
+    assert response.is_success, response.text
+    return path + '/' + response.json()['id']
+
+
+def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
+    app, store, calls, _ = work
+    client = TestClient(app)
+    ids = [diagnosed(client, store, otel_trace(f'{n:032x}'), f'{name} #{n}')[0]
+           for n, name in enumerate(['超时未恢复', '超时未恢复', '未校验状态', '原因不明'], 1)]
+    success = sample(store, '正常', outcome='succeeded')
+    unknown = sample(store, '材料不足')
+    missing = sample(store, '无诊断', outcome='failed')
+    all_ids = [*ids, success, unknown, missing]
+    before = report(client)
+    assert not before['issues'] and sum(r['eligible'] for r in before['current']['rows']) == 4
+    path = create(client, DISCOVER, {'trace_ids': all_ids, 'source_run_id': None})
+    assert not calls and not report(client)['issues']
+    assert client.delete('/api/tasks/' + path.split('/')[-1]).status_code == 409
+    with TestClient(app) as client:
+        data = finished(client, path)
+        assert data['kind'] == 'discovery' and data['status'] == 'completed'
+        assert data['snapshot']['exclusions'] == {'succeeded': 1, 'unknown': 1, 'missing_diagnosis': 1}
+        assert len(calls) == 1 and 'cases' in payloads(calls)[0]
+        assert all('outcome_deviation' not in item for item in payloads(calls)[0]['cases'])
+        agent, = data['snapshot']['agents']
+        assert all('outcome_deviation' in item for item in agent['samples'])
+        grouped = data['results'][agent['key']]
+        assert grouped['unassigned_ids'] == ['E4'] and not grouped.get('suggestions')
+        matched = client.post(DISCOVER + '/preview', json={'trace_ids': ids[::-1]}).json()
+        assert matched['existing']['id'] == data['id'] and len(calls) == 1
+        assert not client.post(DISCOVER + '/preview', json={'trace_ids': ids[:2]}).json().get('existing')
+        common, single = grouped['groups']
+        assert common['basis'] and 'basis' not in single
+        assert common['member_ids'] == ['E1', 'E2'] and single['member_ids'] == ['E3']
+        task, = client.get('/api/tasks?kind=discovery').json()
+        assert (task['repeated'], task['singletons'], task['included']) == (1, 1, 4)
+        assert client.get(ADVICE + '/' + data['id']).status_code == 404
+        assert client.get(path + '/traces/' + ids[0]).json()['job']['read_only']
+        assert client.post(path + '/start', json={'restart': True, 'model_connection_id': 'environment'}).status_code == 409
+        watched = report(client, source='task:' + data['id'])
+        repeated, one = watched['issues']
+        assert (repeated['key'], repeated['count'], repeated['observed']) == (common['issue_key'], 2, 3)
+        assert (one['key'], one['count'], one['observed']) == (single['issue_key'], 1, 3)
+        assert not next(row for row in watched['current']['rows'] if row['id'] == ids[3])['issues']
+        scope = {'discovery_id': data['id'], 'issue_keys': [common['issue_key']]}
+        assert client.post(ADVICE + '/preview', json={**scope, 'trace_ids': ids}).status_code == 422
+        for invalid in [['G1'], [common['issue_key']] * 2]:
+            assert client.post(ADVICE + '/preview', json={**scope, 'issue_keys': invalid}).status_code == 409
+        advice_path = create(client, ADVICE, scope, goal='避免中断')
+        advice = finished(client, advice_path)
+        assert advice['status'] == 'completed' and advice['snapshot']['discovery_id'] == data['id']
+        assert advice['snapshot']['agents'][0]['discovery_count'] == 4
+        assert [r['trace_id'] for r in advice['snapshot']['records']] == ids[:2]
+        result = advice['results'][agent['key']]
+        assert result['groups'][0]['issue_key'] == common['issue_key']
+        assert result['suggestions'][0]['group_id'] == common['id']
+        assert result['suggestions'][0]['issue_key'] == common['issue_key']
+        assert len(calls) == 2 and 'cases' not in payloads(calls)[1]
+        assert len(payloads(calls)[1]['groups']) == 1 and common['issue_key'] not in json.dumps(payloads(calls))
+        assert payloads(calls)[1]['groups'][0]['basis'] == common['basis']
+        draft = create(client, ADVICE, {'discovery_id': data['id']}, start=False)
+        links = client.get(path).json()['advice']
+        assert links[common['issue_key']]['id'] == advice['id'] and links[common['issue_key']]['suggested']
+        assert links[single['issue_key']]['id'] == draft.split('/')[-1] and not links[single['issue_key']]['suggested']
+        assert report(client)['issues'][0]['advice']['id'] == advice['id']
+        assert client.post(advice_path + '/start', json={'restart': True, 'model_connection_id': 'environment'}).is_success
+        assert finished(client, advice_path)['status'] == 'completed'
+        assert len(calls) == 3 and all('cases' not in p for p in payloads(calls)[1:])
+        assert client.get(path).json()['results'] == data['results']
+
+
+def test_same_agent_recurrence_is_explicit_and_unmeasured_is_not_a_fix(work):
+    app, store, calls, _ = work
+    client = TestClient(app)
+    ids = [diagnosed(client, store, otel_trace(f'{n:032x}'), f'{name} #{n}')[0]
+           for n, name in enumerate(['未授权', '未授权', '未授权', '未校验', '重试失败'], 1)]
+    with TestClient(app) as client:
+        base = set_version(client, ids[:2], 'v1')
+        current = set_version(client, ids[2:4], 'v2')
+        set_version(client, ids[-1:], 'v3')
+        d1 = finished(client, create(client, DISCOVER, {'trace_ids': ids[:2]}))
+        issue, = report(client, agent_version=base)['issues']
+        key = issue['key']
+        follow = {'agent': 'all', 'label': '篡改名称', 'signal': key, 'follow': True}
+        assert client.put('/api/quality/follow', json={**follow, 'agent': '0' * 64}).status_code == 409
+        assert client.put('/api/quality/follow', json=follow).is_success
+        before = report(client, agent=issue['agent'], source='selection', trace_ids=ids[2:])['issues'][0]
+        assert before['label'] == '未授权' and before['followed'] and before['observed'] == 0
+        d2 = finished(client, create(client, DISCOVER, {'trace_ids': ids[2:4]}))
+        assert d2['id'] != d1['id'] and payloads(calls)[1]['existing_groups'] == [{'id': 'H1', 'label': '未授权'}]
+        item = report(client, agent_version=current, baseline=base)['issues'][0]
+        assert (item['count'], item['observed'], item['previous'], item['previous_observed']) == (1, 2, 2, 2)
+        assert item['key'] == key and item['discovery_id'] == d2['id']
+        finished(client, create(client, DISCOVER, {'trace_ids': ids[-1:]}))
+        after = report(client, source='selection', trace_ids=ids[-1:])['issues'][0]
+        assert after['count'] == 0 and after['observed'] == 1
+        assert client.put('/api/quality/follow', json={**follow, 'follow': False}).is_success
+        assert client.delete('/api/tasks/' + d2['id']).is_success
+        assert not report(client, agent_version=current)['issues']
+        assert report(client, agent_version=base)['issues'][0]['count'] == 2
+        assert not report(client, source='selection', trace_ids=ids[2:4])['issues']
+
+
+def test_stale_or_rejected_evidence_does_not_feed_new_advice_or_live_tracking(work):
+    app, store, calls, _ = work
+    client = TestClient(app)
+    tid, job, origin = diagnosed(client, store, otel_trace(), '未校验金额')
+    scope = {'trace_ids': [tid]}
+    body = prepare(client, DISCOVER, scope)
+    store.add_review(job, {'decision': 'modified', 'critical_step': 0, 'summary': '金额重复提交', 'category': '操作'})
+    assert client.post(DISCOVER, json=body).status_code == 409
+    with TestClient(app) as client:
+        path = create(client, DISCOVER, origin, start=False)
+        assert client.get(path).json()['status'] == 'draft' and not calls
+        assert client.post(path + '/start', json={'model_connection_id': 'environment'}).is_success
+        result = finished(client, path)
+        linked = client.get('/api/tasks/' + origin['source_task_id']).json()
+        assert linked['discovery'] == {'id': result['id'], 'name': result['name']}
+        assert payloads(calls)[0]['cases'][0]['summary'] == '金额重复提交'
+        assert report(client)['issues'][0]['count'] == 1
+        body = prepare(client, ADVICE, {'discovery_id': result['id']})
+        store.add_review(job, {'decision': 'rejected'})
+        assert client.post(ADVICE, json=body).status_code == 409
+        assert not report(client)['issues']
+        assert client.get(path + '/traces/' + tid).json()['job']['reviews'][0]['data']['decision'] == 'modified'
+        store.fill_trace_outcome(tid, 'failed', '用户更正了偏差', 0)
+        exclusion = client.post(DISCOVER + '/preview', json=origin).json()
+        assert exclusion['exclusions'] == {'business_outdated': 1}
+        assert len(calls) == 1
+
+
+def test_same_named_agents_never_share_a_catalog_or_members(work):
+    app, store, calls, _ = work
+    ids = []
+    for agent in ('agent-one', 'agent-two'):
+        tid = sample(store, agent, agent=agent, outcome='failed')
+        job = store.enqueue(tid, 'live')
+        store.update(job['id'], status='completed', result={'schema_version': 2,
+            'attribution': {'critical_step': 0, 'summary': '同样的表象'},
+            'evidence': [{'step': 0, 'quote': store.trace(tid)['data']['messages'][0]['content'], 'original_matched': True}]})
+        ids.append(tid)
+    with TestClient(app) as client:
+        for tid in ids:
+            finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        assert len(calls) == 2 and not any(p['existing_groups'] for p in payloads(calls))
+        issues = [issue for a in report(client)['agents'] for issue in report(client, agent=a['key'])['issues']]
+        assert len({i['key'] for i in issues}) == 2 and {i['label'] for i in issues} == {'同样的表象'}
+        assert {i['agent'] for i in issues} == {agent_key({'key': v}) for v in ('agent-one', 'agent-two')}
+        assert all(i['observed'] == i['count'] == 1 for i in issues)
+
+
+def test_partial_agent_is_not_published_until_its_membership_is_final(work, monkeypatch):
+    from tracelens.workflows.discovery import grouping
+    monkeypatch.setattr(grouping, 'BATCH_SIZE', 2)
+    app, store, calls, state = work
+
+    def reject_second_batch(_, raw):
+        data = json.loads(raw)
+        return 'invalid JSON' if data['existing_groups'] else discovery_reply(data)
+
+    state['extra_request_reply'] = reject_second_batch
+    with TestClient(app) as client:
+        ids = [diagnosed(client, store, otel_trace(f'{i:032x}'), f'漏掉字段 #{i}')[0] for i in range(1, 4)]
+        path = create(client, DISCOVER, {'trace_ids': ids})
+        partial = finished(client, path)
+        result, = partial['results'].values()
+        first, = result['groups']
+        assert partial['status'] == 'partial' and result['failed_ids'] == ['E3']
+        assert not report(client)['issues']
+        scope = {'discovery_id': partial['id'], 'issue_keys': [first['issue_key']]}
+        assert client.post(ADVICE + '/preview', json=scope).status_code == 409
+        state['extra_request_reply'] = lambda _, raw: discovery_reply(json.loads(raw))
+        before = len(calls)
+        assert client.post(path + '/retry').is_success
+        complete = finished(client, path)
+        batch, = payloads(calls[before:])
+        assert [c['id'] for c in batch['cases']] == ['E3']
+        issue, = report(client)['issues']
+        assert issue['key'] == first['issue_key'] and issue['count'] == 3
+        assert complete['status'] == 'completed'
+        assert client.post(ADVICE + '/preview', json=scope).json()['included'] == 3
+
+
+def test_a_deleted_source_cannot_start_a_draft_or_link_to_another_discovery(work):
+    app, store, calls, _ = work
+    with TestClient(app) as client:
+        tid = diagnosed(client, store, otel_trace(), '未核对付款状态')[0]
+        original = finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        draft = create(client, ADVICE, {'discovery_id': original['id']}, start=False)
+        second = finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        assert second['advice'] == {}
+        assert client.delete('/api/tasks/' + original['id']).is_success
+        assert not client.get(draft).json()['has_discovery']
+        assert client.post(draft + '/start', json={'model_connection_id': 'environment'}).status_code == 409
+        assert len(calls) == 2
+
+
+def test_discovery_context_matches_the_selected_diagnosis_and_original_steps():
+    from tracelens.workflows.discovery.scope import diagnosis_path
+
+    messages = [{'content': 'charge requested'}, {'content': 'network timeout'}, {'content': 'closed'}]
+    events = [{'event': event, 'evidence': {'step': step, 'quote': quote, 'original_matched': True}}
+              for step, event, quote in [(1, '超时', 'timeout'), (0, '请求', 'charge'),
+                                         (2, '已扣款', 'paid'), (3, '不存在', 'closed')]]
+    source = {'status': 'completed', 'critical_step': 1,
+              'diagnosis': {'module': '支付接口', 'causal_chain': events}}
+    report = {'synthesis': source}
+    assert diagnosis_path(report, messages, 1) == '支付接口 · #1 超时 → #0 请求'
+    assert not diagnosis_path(report, messages, 0)
+    events[0]['evidence']['original_matched'] = False
+    assert not diagnosis_path(report, messages, 1)
+    source['diagnosis'] = 'historical text'
+    assert not diagnosis_path(report, messages, 1)
+
+
+def test_new_and_historical_merges_need_an_explanation_but_singletons_do_not():
+    from tracelens.workflows.discovery.grouping import validate_partition
+
+    def check(group):
+        inputs = {'cases': [{'id': ref} for ref in group['member_ids']],
+                  'existing_groups': [{'id': 'H1', 'label': '历史组'}]}
+        return validate_partition({'groups': [group]}, inputs, require_basis=True)[1]
+
+    single = {'priority': 'medium', 'label': '不同机制', 'member_ids': ['E1']}
+    assert not check(single)
+    multiple = {**single, 'member_ids': ['E1', 'E2']}
+    assert check(multiple) == ['basis']
+    assert check({**single, 'group_id': 'H1', 'label': '历史组'}) == ['basis']
+    assert not check({**multiple, 'basis': '两条退款都在返回到账时间时误读了同一字段。'})
+
+
+def test_mixed_versions_require_a_choice_and_correcting_one_keeps_frozen_reports(work):
+    app, store, calls, _ = work
+    client = TestClient(app)
+    ids = [diagnosed(client, store, otel_trace(f'{n:032x}'), f'超时未恢复 #{n}')[0] for n in range(1, 4)]
+    set_version(client, ids[:2], 'alpha')
+    set_version(client, ids[2:], 'beta')
+    scope = {'trace_ids': ids}
+    mixed = client.post(DISCOVER + '/preview', json=scope).json()
+    assert mixed['agents'][0]['versions'] == ['alpha', 'beta']
+    response = client.post(DISCOVER, json=prepare(client, DISCOVER, scope))
+    assert response.status_code == 409 and '多个版本' in response.text and not calls
+    with TestClient(app) as client:
+        path = create(client, DISCOVER, {'trace_ids': ids[:2]})
+        original = finished(client, path)
+        assert original['snapshot']['agents'][0]['agent_version'] == 'alpha'
+        assert 'agent_version' not in json.dumps(payloads(calls))
+        issue, = report(client, agent_version='alpha')['issues']
+        assert issue['count'] == 2 and not issue['needs_refresh']
+        assert not report(client, agent_version='beta')['issues']
+        advice = {'discovery_id': original['id'], 'issue_keys': [issue['key']]}
+        draft = create(client, ADVICE, advice, start=False)
+        staged = prepare(client, DISCOVER, {'trace_ids': ids[1:2]})
+        set_version(client, ids[1:2], 'beta', 'alpha')
+        assert client.post(DISCOVER, json=staged).status_code == 409
+        assert client.post(ADVICE + '/preview', json=advice).status_code == 409
+        assert client.post(draft + '/start', json={'model_connection_id': 'environment'}).status_code == 409
+        old, = report(client, agent_version='alpha')['issues']
+        assert old['needs_refresh'] and old['count'] == 1 and old['advice'] is None
+        moved = report(client, agent_version='beta')
+        assert not moved['issues'] and len(moved['current']['rows']) == 2
+        assert all(r['eligible'] and r['job_id'] for r in moved['current']['rows'])
+        assert client.get(path).json()['snapshot'] == original['snapshot']
+        assert len(calls) == 1
+        # Re-publish using current membership. Historical matching can preserve the issue key.
+        second = finished(client, create(client, DISCOVER, {'trace_ids': ids[1:]}))
+        assert second['snapshot']['agents'][0]['agent_version'] == 'beta'
+        fresh, = report(client, agent_version='beta')['issues']
+        assert not fresh['needs_refresh'] and fresh['count'] == 2
+        assert fresh['discovery_id'] == second['id'] and fresh['advice'] is None

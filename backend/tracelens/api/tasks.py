@@ -7,9 +7,12 @@ from pydantic import Field, model_validator
 from tracelens.contracts import Contract
 from tracelens.api.improvements import register_improvements
 from tracelens.api.inspections import register_inspections
-from tracelens.trajectories.models import OutcomeDeviation, Trajectory, trajectory_format
+from tracelens.api.quality import register_quality
+from tracelens.quality.standards import agent_key
+from tracelens.trajectories.models import AgentVersion, OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
+from tracelens.storage.versions import task_versions
 from tracelens.trajectories.ingest import expanded_bytes, parse_upload, fingerprint
 from tracelens.trajectories.identity import has_source
 from tracelens.trajectories.registry import ImportExpansionLimit, adapter_for, workbench_format_error
@@ -22,6 +25,11 @@ from tracelens.trajectories.snapshots import trace_for_report
 from tracelens.storage.business_results import with_analysis_business
 
 
+class ConfirmImport(Contract):
+    preview_id: str = Field(min_length=1, max_length=100)
+    agent_versions: dict[str, AgentVersion] = Field(default_factory=dict, max_length=50)
+
+
 class TaskCreate(Contract):
     name: str = Field(min_length=1, max_length=100)
     agent: str = Field(default='', max_length=100)
@@ -31,6 +39,7 @@ class TaskCreate(Contract):
     diagnosis_mode: DiagnosisMode = DEFAULT_MODE
     model_connection_id: str | None = Field(default=None, min_length=1, max_length=100)
     preview_id: str | None = None
+    agent_versions: dict[str, AgentVersion] = Field(default_factory=dict, max_length=500)
     source_task_id: str | None = None
     trace_ids: list[str] | None = Field(default=None, min_length=1, max_length=500)
     inspection_task_id: str | None = Field(default=None, min_length=1, max_length=100)
@@ -43,6 +52,8 @@ class TaskCreate(Contract):
 
     @model_validator(mode="after")
     def check_deviation(self):
+        if self.agent_versions and not self.preview_id:
+            raise ValueError('仅新上传的轨迹可在此设置版本，已有轨迹请在轨迹库调整。')
         if self.inspection_task_id and not self.trace_ids:
             raise ValueError('从质检新建诊断时请选择已采纳的轨迹。')
         if self.unknown_outcome_deviation and (not self.preview_id or self.unknown_outcome != 'failed'):
@@ -125,10 +136,12 @@ def attach_task_routes(app, store, settings, job_view):
 
     register_improvements(router, store, settings, checked)
     register_inspections(router, store, settings, checked)
+    register_quality(router, store, checked)
 
     def inputs(task_id):
         return [dict(id=t['id'], **{k: t['data'][k] for k in ('title','task_id','source','kind','outcome','dataset')},
                      input_format=trajectory_format(t['data']), agent_name=(t['data'].get('agent_identity') or {}).get('name'),
+                     agent_version=t['data'].get('agent_version', ''),
                      steps=len(t['data']['messages']), diagnosis='pending', position=index) for index,t in enumerate(store.task_inputs(task_id))]
 
     def task_view(task):
@@ -138,7 +151,7 @@ def attach_task_routes(app, store, settings, job_view):
         totals = summary(rows)
         agents = dict.fromkeys(r['agent_name'] for r in rows if r.get('agent_name'))
         return {**{key: value for key, value in task.items() if key != 'draft_auto_feedback'},
-                'agent_names': ' '.join(agents), 'agent_count': len(agents),
+                'agent_names': ' '.join(agents), 'agent_count': len(agents), 'agent_versions': task_versions(rows),
                 'runs': [{**current, **totals, 'read_only': False}] if current else [],
                 'latest_run_id': current['id'] if current else None,
                 'input_count': len(rows), 'formats': sorted({r['input_format'] for r in rows}),
@@ -160,9 +173,11 @@ def attach_task_routes(app, store, settings, job_view):
                         trajectory.model_copy(update={'outcome': outcome})) for outcome in ('failed', 'succeeded')}
                 rows.append({'id': digest, 'file_id': file['id'], 'title': trajectory.title,
                              'task_id': trajectory.task_id, 'outcome': trajectory.outcome,
-                             'fingerprints': verdicts,
+                             'fingerprints': verdicts, 'agent_version': trajectory.agent_version,
+                             'agent': agent_key(value.get('agent_identity')),
+                             'agent_name': (value.get('agent_identity') or {}).get('name') or '未识别 Agent',
                              'steps': len(trajectory.messages), 'input_format': trajectory_format(value)})
-        return {'id': token, 'files': [{k:v for k,v in f.items() if k!='traces'} for f in files], 'rows': rows, 'duplicates': duplicates}
+        return {'id': token, 'agents': store.agent_catalog(), 'files': [{k:v for k,v in f.items() if k!='traces'} for f in files], 'rows': rows, 'duplicates': duplicates}
 
     @router.post('/import/preview')
     async def preview_import(files: list[UploadFile] = File(...)):
@@ -199,6 +214,47 @@ def attach_task_routes(app, store, settings, job_view):
                   trace_count=count, request_bytes=total, invalid_file_count=invalid)
         return stage_preview(results)
 
+    def confirmed_traces(token, versions, excluded=(), *, official=False):
+        files = store.preview(token)
+        if files is None:
+            raise HTTPException(409, '上传校验已过期，请重新选择文件')
+        if not set(excluded) <= {f['id'] for f in files}:
+            raise HTTPException(422, '排除的文件不存在')
+        seen = {}
+        for file in files:
+            if file['id'] in excluded:
+                continue
+            if file['errors']:
+                raise HTTPException(422, '请修正或排除有格式错误的文件')
+            for value in file['traces']:
+                if trajectory_format(value) == 'messages' and not (
+                        official and settings.enable_validation_data and file['id'] == 'official'):
+                    raise HTTPException(422, workbench_format_error())
+                trace = Trajectory.model_validate(value)
+                try:
+                    adapter = adapter_for(trace)
+                    if adapter and adapter.validate_import:
+                        adapter.validate_import(trace)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                key = fingerprint(trace)
+                trace.agent_version = versions.get(key, trace.agent_version)
+                if key in seen and seen[key] != trace.agent_version:
+                    raise HTTPException(409, '重复轨迹指定了不同的 Agent 版本，请核对后重试。')
+                seen[key] = trace.agent_version
+                yield trace
+        if versions.keys() - seen.keys():
+            raise HTTPException(422, '版本设置包含本次导入范围外的轨迹，请重新选择文件。')
+
+    @router.post('/import/confirm')
+    def confirm_import(body: ConfirmImport):
+        traces = list(confirmed_traces(body.preview_id, body.agent_versions))
+        if not 1 <= len(traces) <= 50:
+            raise HTTPException(422, '每次可导入 1 至 50 条轨迹')
+        result = checked(lambda: store.import_traces(traces, details=True))
+        log_event("trace.imported", trace_count=len(traces))
+        return result
+
     @router.post('/import/samples/preview')
     def preview_samples():
         if not settings.enable_validation_data:
@@ -210,9 +266,9 @@ def attach_task_routes(app, store, settings, job_view):
         return stage_preview([{'id':'official','name':'公开评测数据','errors':[], 'count':len(traces), 'formats':['messages'], 'traces':[t.preview_data() for t in traces]}])
 
     @router.get('/tasks')
-    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'improvement', 'inspection', 'all']='diagnosis'):
+    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'discovery', 'improvement', 'inspection', 'all']='diagnosis'):
         result = []
-        summaries = store.improvement_summaries() if kind in ('improvement', 'all') else {}
+        summaries = store.improvement_summaries() if kind in ('improvement', 'discovery', 'all') else {}
         inspections = store.inspection_summaries() if kind in ('inspection', 'all') else {}
         for task in store.tasks(kind):
             if task['kind'] == 'inspection':
@@ -220,7 +276,7 @@ def attach_task_routes(app, store, settings, job_view):
                     result.append({**{k: v for k, v in task.items() if k not in ('diagnosis_mode', 'draft_auto_feedback')},
                                    **info})
                 continue
-            if task['kind'] == 'improvement':
+            if task['kind'] in ('improvement', 'discovery'):
                 if info := summaries.get(task['id']):
                     result.append({**task, **info, 'counts': {}, 'runs': []})
                 continue
@@ -238,7 +294,12 @@ def attach_task_routes(app, store, settings, job_view):
 
     @router.get('/tasks/{task_id}')
     def task(task_id: str):
-        return task_view(require_task(task_id))
+        detail = task_view(require_task(task_id))
+        if detail['latest_run_id']:
+            discovery = store.discovery_for_run(detail['latest_run_id'])
+            if discovery:
+                detail['discovery'] = discovery
+        return detail
 
     @router.delete('/tasks/{task_id}')
     def delete_task(task_id: str):
@@ -274,40 +335,21 @@ def attach_task_routes(app, store, settings, job_view):
             raise HTTPException(422, '请填写任务名称，并选择一种数据来源')
         trace_ids, traces = None, []
         if body.preview_id:
-            preview = store.preview(body.preview_id)
-            if preview is None:
-                raise HTTPException(409, '上传校验已过期，请重新选择文件')
-            if not set(body.excluded_files)<={f['id'] for f in preview}:
-                raise HTTPException(422, '排除的文件不存在')
             by_digest = {}
-            for file in preview:
-                if file['id'] in body.excluded_files:
-                    continue
-                if file['errors']:
-                    raise HTTPException(422, '请修正或排除有格式错误的文件')
-                for value in file['traces']:
-                    if trajectory_format(value) == 'messages' and not (settings.enable_validation_data and file['id'] == 'official'):
-                        raise HTTPException(422, workbench_format_error())
-                    t = Trajectory.model_validate(value)
-                    try:
-                        adapter = adapter_for(t)
-                        if adapter and adapter.validate_import:
-                            adapter.validate_import(t)
-                    except ValueError as exc:
-                        raise HTTPException(422, str(exc)) from exc
-                    if t.outcome=='unknown' and body.unknown_outcome:
-                        t.outcome = body.unknown_outcome
-                        t.outcome_deviation = body.unknown_outcome_deviation
-                    digest = fingerprint(t)
-                    existing = by_digest.get(digest)
-                    if existing and {existing.outcome, t.outcome} == {'failed', 'succeeded'}:
-                        raise HTTPException(409, '重复轨迹的业务结果不一致，请核对或排除相应文件。')
-                    if (existing and existing.outcome_deviation and t.outcome_deviation
-                            and existing.outcome_deviation != t.outcome_deviation):
-                        raise HTTPException(409, '重复轨迹的业务结果偏差分析不一致，请核对或排除相应文件。')
-                    if (existing is None or existing.outcome == 'unknown'
-                            or (t.outcome_deviation and not existing.outcome_deviation)):
-                        by_digest[digest] = t
+            for t in confirmed_traces(body.preview_id, body.agent_versions, body.excluded_files, official=True):
+                if t.outcome=='unknown' and body.unknown_outcome:
+                    t.outcome = body.unknown_outcome
+                    t.outcome_deviation = body.unknown_outcome_deviation
+                digest = fingerprint(t)
+                existing = by_digest.get(digest)
+                if existing and {existing.outcome, t.outcome} == {'failed', 'succeeded'}:
+                    raise HTTPException(409, '重复轨迹的业务结果不一致，请核对或排除相应文件。')
+                if (existing and existing.outcome_deviation and t.outcome_deviation
+                        and existing.outcome_deviation != t.outcome_deviation):
+                    raise HTTPException(409, '重复轨迹的业务结果偏差分析不一致，请核对或排除相应文件。')
+                if (existing is None or existing.outcome == 'unknown'
+                        or (t.outcome_deviation and not existing.outcome_deviation)):
+                    by_digest[digest] = t
             traces = list(by_digest.values())
         else:
             if body.source_task_id:

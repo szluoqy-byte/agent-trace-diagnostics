@@ -1,3 +1,4 @@
+import {trackTask} from '../quality/navigation'
 import {useEffect,useRef,useState} from 'react'
 import {ArrowLeft, Play, RotateCcw, Search} from 'lucide-react'
 import {post} from '../../api'
@@ -67,7 +68,7 @@ function recordOf(item:InspectionItem) {
 }
 
 function rowContext(item:InspectionItem) {
-  const agent=item.agent_name||'未识别 Agent'
+  const agent=(item.agent_name||'未识别 Agent')+(item.agent_version?' · '+item.agent_version:'')
   const draft=item.result?.inspection.assessment
   const decision=item.review&&inspectionReviews[item.review.decision]
   if(!draft)return [agent,businessOutcomes[item.outcome],decision||(item.outdated?'已更新':'')].filter(Boolean).join(' · ')
@@ -107,9 +108,11 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
   const record=records.find(([key])=>key===(params.get('record')??requested))?.[0]??''
   const query=search.trim().toLowerCase()
   const items=results.filter(row=>(!record||recordOf(row)===record)&&(!business||row.outcome===business)
-    &&(!query||[row.title,row.trace_id,row.agent_name].some(text=>text?.toLowerCase().includes(query))))
-  const accepted=task.items.filter(row=>adoptedCurrent(row)&&!isAnalyzing(row.diagnosis)
-    &&!(row.current_outcome==='failed'&&row.linear_error))
+    &&(!query||[row.title,row.trace_id,row.agent_name,row.agent_version].some(text=>text?.toLowerCase().includes(query))))
+  const adopted=task.items.filter(row=>adoptedCurrent(row)&&!(row.current_outcome==='failed'&&row.linear_error))
+  const accepted=adopted.filter(row=>!row.diagnosis_task_id&&!isAnalyzing(row.diagnosis))
+  const diagnosis=adopted[0]?.diagnosis_task_id
+  const sharedDiagnosis=diagnosis&&adopted.every(row=>row.diagnosis_task_id===diagnosis)
   const item=items.find(row=>row.trace_id===params.get('trace'))??items.find(row=>row.result)??items[0]
   useEffect(()=>{selected.current?.scrollIntoView?.({block:'nearest'})},[item?.trace_id,source])
   function update(key:string,trace?:string,recordFilter='') {
@@ -133,10 +136,12 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
             {task.config?.engine?<> · <span>质检版本 {task.config.engine}</span></>:null}</p>
         </div>
         <div className="ws-actions">
-          {accepted.length>1?<button className="secondary" disabled={busy}
-            title="包含本任务内所有已采纳、业务记录未变更且当前可诊断的轨迹，不受筛选影响"
+          <a className="secondary" href={trackTask(id)}>质量跟踪</a>
+          {sharedDiagnosis?<a className="primary" href={'#/tasks/'+diagnosis}>查看诊断任务</a>:null}
+          {accepted.length>0&&adopted.length>1?<button className="secondary" disabled={busy}
+            title="仅带入本任务已采纳、业务记录未变更且没有关联诊断的可分析轨迹，不受筛选影响"
             onClick={()=>openLibraryTask(new URLSearchParams(),accepted.map(outcomeTarget),location.hash.slice(1),id)}>
-            诊断已采纳的 {accepted.length} 条</button>:null}
+            {accepted.length===adopted.length?'诊断已采纳的':'诊断剩余'} {accepted.length} 条</button>:null}
           {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动质检</button>:null}
           {counts.failed>0&&!active?<button className="secondary" disabled={busy}
             onClick={()=>void action(()=>post(apiPath(id)+'/retry'),'已重新检查失败项的质检范围')}>

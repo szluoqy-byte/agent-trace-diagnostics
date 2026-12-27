@@ -6,7 +6,10 @@ import json
 import uuid
 
 from tracelens.diagnosis import inspection
+from tracelens.quality.standards import agent_key, standard_for
+from tracelens.storage.business_results import outdated_business_sql
 from tracelens.storage.tasks import LATEST_TRACE_JOB, _TRACE_FORMAT
+from tracelens.storage.versions import task_versions
 
 
 ENGINE_UNAVAILABLE = '原质检引擎版本不可用，请使用「复制任务」按当前版本重新质检。'
@@ -89,6 +92,8 @@ def _scope(db, trace_ids, allow_demo):
     ids = list(dict.fromkeys(trace_ids))
     rows = db.execute(f"""SELECT t.id trace_id,t.title,{_TRACE_FORMAT} input_format,
         json_extract(t.data,'$.kind') kind,json_extract(t.data,'$.agent_identity.name') agent_name,
+        json_extract(t.data,'$.agent_identity.key') identity_key,
+        COALESCE(json_extract(t.data,'$.agent_version'),'') agent_version,
         COALESCE(json_extract(t.data,'$.linear_error'),'') linear_error,{BUSINESS},{DIAGNOSIS}
         FROM json_each(?) s JOIN traces t ON t.id=s.value ORDER BY s.key""", (json.dumps(ids),))
     items = []
@@ -97,6 +102,14 @@ def _scope(db, trace_ids, allow_demo):
         item = {**row, 'business_analysis': analysis, 'skipped': bool(analysis),
                 'skip_reason': '已有业务结果分析' if analysis else ''}
         item.pop('outcome_deviation')
+        if not item['agent_version']:
+            item.pop('agent_version')
+        key = agent_key({'key': item.pop('identity_key')})
+        if not analysis and key != 'unknown':
+            item['standard_agent'] = key
+            rule = standard_for(db, key)
+            if rule['standard']:
+                item.update(acceptance_standard=rule['standard'], standard_revision=rule['revision'])
         items.append(item)
     if not 1 <= len(items) <= 500 or len(items) != len(ids):
         raise ValueError('请选择 1 至 500 条仍在轨迹库中的轨迹。')
@@ -139,7 +152,7 @@ def _summary(rows):
             'confirmed', 'rejected', 'risk', 'clear', 'insufficient', 'assessed', 'suggested_succeeded',
             'suggested_failed', 'suggested_unknown', 'conflicts', 'ready_to_adopt', 'adopted', 'modified', 'deferred')
     return {'counts': {k: counts[k] for k in keys}, 'status': status, 'input_count': len(rows),
-            'agent_names': ' '.join(agents), 'agent_count': len(agents), 'runs': []}
+            'agent_names': ' '.join(agents), 'agent_count': len(agents), 'agent_versions': task_versions(rows), 'runs': []}
 
 
 class InspectionStore:
@@ -233,8 +246,10 @@ class InspectionStore:
                     db.execute("UPDATE inspection_items SET status='failed',error=? WHERE id=?", (error, row['id']))
                     continue
                 db.execute("UPDATE inspection_items SET status='running',attempts=attempts+1 WHERE id=?", (row['id'],))
+                snapshot = json.loads(row['snapshot'])
                 return {**{key: row[key] for key in ('id', 'task_id', 'trace_id', 'attempts')},
-                        'business_input': inspection_business(json.loads(row['snapshot'])),
+                        'business_input': inspection_business(snapshot),
+                        'acceptance_standard': snapshot.get('acceptance_standard', ''),
                         'config': config}
 
     def finish_inspection(self, job, *, result=None, error=None, skipped_analysis=''):
@@ -272,6 +287,7 @@ class InspectionStore:
                     OR COALESCE(json_extract(t.data,'$.business_revision'),0) != json_extract(i.snapshot,'$.business_revision')
                     OR TRIM(COALESCE(json_extract(t.data,'$.business_analysis'),''))!=''
                     OR TRIM(COALESCE(json_extract(t.data,'$.outcome_deviation'),''))!='' END outdated,
+                COALESCE(json_extract(i.snapshot,'$.agent_version'),'') agent_version,
                 json_extract(i.snapshot,'$.agent_name') agent_name,json_extract(x.config,'$.model') model
                 FROM inspection_items i JOIN inspection_tasks x ON x.id=i.task_id
                 JOIN traces t ON t.id=i.trace_id {LATEST_REVIEW}"""):
@@ -290,8 +306,18 @@ class InspectionStore:
             public = {k: config[k] for k in ('model', 'model_connection_id', 'engine', 'prompt_language',
                                              'timeout', 'max_tokens', 'max_retries') if k in config}
             # Current library values belong to the editor, never an older task's export.
-            live_fields = '' if for_export else f',{BUSINESS},{DIAGNOSIS}'
-            live_source = '' if for_export else 'JOIN traces t ON t.id=i.trace_id'
+            # A link describes the latest analysis of this current business record.
+            # Never send users to an old attempt or add mutable links to exports.
+            live_fields = '' if for_export else f""",{BUSINESS},COALESCE(j.status,'pending') AS diagnosis,
+                CASE WHEN j.mode='live' AND j.business_input IS NOT NULL AND
+                    j.status IN ('completed','queued','running') AND
+                    NOT {outdated_business_sql('j.business_input', 't.data')}
+                    THEN ar.task_id END AS diagnosis_task_id"""
+            live_source = '' if for_export else f"""JOIN traces t ON t.id=i.trace_id
+                LEFT JOIN jobs j ON j.id=({LATEST_TRACE_JOB})
+                LEFT JOIN run_attempts ra ON ra.job_id=j.id
+                LEFT JOIN analysis_runs ar ON ar.id=ra.run_id AND ar.number=(
+                    SELECT MAX(number) FROM analysis_runs WHERE task_id=ar.task_id)"""
             rows = db.execute(f"""SELECT i.snapshot,i.status,i.attempts,i.error,i.result,i.verdict,
                 v.id review_id,v.decision,v.notes,v.created_at,{ADOPTION_FIELDS}{live_fields}
                 FROM task_traces x JOIN inspection_items i ON i.trace_id=x.trace_id AND i.task_id=x.task_id
@@ -305,6 +331,8 @@ class InspectionStore:
                                'business_analysis': _analysis(r)}
                     snapshot['outdated'] = any(snapshot[k] != v for k, v in current.items())
                     snapshot.update({f'current_{k}': v for k, v in current.items()}, diagnosis=r['diagnosis'])
+                    if r['diagnosis_task_id']:
+                        snapshot['diagnosis_task_id'] = r['diagnosis_task_id']
                 review = _review(r, snapshot['trace_id']) if r['review_id'] else None
                 report = json.loads(r['result']) if r['result'] else None
                 assessment = (report or {}).get('inspection', {}).get('assessment', {})

@@ -7,7 +7,7 @@ import {Dialog} from '../../components/Dialog'
 const decisions = {
   confirmed: {label:'确认模型结论', detail:'采用各条轨迹当前的模型结论和关键步骤，更新现有人工复核状态。'},
   rejected: {label:'驳回诊断结论', detail:'将所选诊断标为已驳回，清空人工结论中的关键步骤。'},
-  reset: {label:'恢复系统状态', detail:'撤销当前人工判定。多路一致的轨迹恢复为免复核，其余恢复为待复核。'},
+  reset: {label:'恢复系统状态', detail:'撤销当前人工判定。多路一致且没有归因疑点的轨迹恢复为免复核，其余恢复为待复核。'},
 } as const
 type Decision = keyof typeof decisions
 type ReviewResult = {updated:number; skipped:{trace_id:string; title:string; reason:string}[]}

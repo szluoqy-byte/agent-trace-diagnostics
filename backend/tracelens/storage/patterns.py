@@ -109,6 +109,7 @@ class PatternStore:
             json_extract(j.result,'$.engine_version') AS engine_version, json_extract(j.result,'$.model') AS model,
             json_extract(j.result,'$.attribution') AS attribution,
             json_extract(j.result,'$.comparison.state') AS comparison_state,
+            json_extract(j.result,'$.attribution_check.needs_review') AS attribution_warning,
             json_extract(j.result,'$.instances') AS instances,
             json_extract(j.result,'$.triggers') AS triggers,
             CASE WHEN json_type(j.result,'$.attribution.critical_step')='integer'

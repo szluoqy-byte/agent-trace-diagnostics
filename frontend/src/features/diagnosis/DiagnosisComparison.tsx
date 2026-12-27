@@ -2,6 +2,7 @@ import {ArrowUpRight, CircleCheck} from 'lucide-react'
 import {engineLabel,engines,uiText} from '../../branding'
 import type {EngineName, Evidence, EvidenceSupport, Report, ReviewData} from '../../types'
 import FailureSummary, {currentDiagnosis, legacyStepSummary} from './FailureSummary'
+import AttributionCheck from './AttributionCheck'
 
 const synthesisStatusLabels = {
   running: '正在综合已完成的诊断结果…',
@@ -60,6 +61,7 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
       <span className="synthesis-step-action">定位轨迹 <ArrowUpRight size={18} aria-hidden="true"/></span>
     </button> : <div className="synthesis-step-empty"><strong>{stepLabel}</strong> · 暂无有效候选步骤</div>)}
     <div className="diagnosis-summary-text" role="region" aria-label="综合结论正文" tabIndex={0}>
+    {!review&&!outdated?<AttributionCheck check={report.attribution_check} onJump={onJump}/>:null}
     {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} onJump={onJump}/>
       : review ? <div className="review-note"><CircleCheck size={15}/><div>人工复核结论<p>{review.summary}</p></div></div>
       : summary ? <p className="synthesis-text">{summary}</p> : null}

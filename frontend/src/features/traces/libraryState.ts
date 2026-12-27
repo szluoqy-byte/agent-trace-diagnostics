@@ -1,6 +1,7 @@
+import type {AgentOption} from '../../workspace'
 import type {DiagnosisMode, Job, Trace, TraceSummary} from '../../types'
 
-export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string; linear_error?:string|null}
+export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string; linear_error?:string|null; agent?:string; agent_name?:string|null; agent_version?:string}
 export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'dataset' | 'source' | 'steps'> & {
   outcome_deviation?: string
   business_analysis?: string
@@ -10,10 +11,10 @@ export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'd
   has_result: boolean
   critical_step: number | null
   review_decision: 'confirmed' | 'modified' | 'rejected' | null
-  agent_name?: string | null
 }
 export interface LibraryPage {
   items: LibraryRow[]
+  agents?: AgentOption[]
   total: number
   page: number
   pages: number
@@ -85,6 +86,8 @@ export function libraryTimeRange(params:URLSearchParams, now = new Date()) {
 
 export function libraryFilterQuery(params: URLSearchParams) {
   const query = new URLSearchParams()
+  if (params.get('agent')) query.set('agent',params.get('agent')!)
+  if (params.has('agent_version')) query.set('agent_version',params.get('agent_version')!)
   for (const key of ['search', 'diagnosis', 'business', 'review', 'input_format']) {
     const value = params.get(key)
     if (value && (key === 'search' || value !== 'all')) query.set(key, value)
@@ -117,7 +120,8 @@ export function openLibraryTask(params: URLSearchParams, selection: LibrarySelec
     if (value) query.set(key, value)
   }
   query.set('from', 'library')
-  const librarySelection = selection.map(({id, title, outcome, input_format, diagnosis}) => ({id, title, outcome, input_format, diagnosis}))
+  const librarySelection = selection.map(({id, title, outcome, input_format, diagnosis, agent_name, agent_version}) =>
+    ({id, title, outcome, input_format, diagnosis, agent_name, agent_version}))
   history.pushState({librarySelection,inspectionBack,inspectionId}, '', `#/tasks/new?${query}`)
   window.dispatchEvent(new Event('hashchange'))
 }

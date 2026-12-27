@@ -162,6 +162,8 @@ export default function InspectionReport({item,onView,onResume,...report}:Report
         {inspection.validation?.risk_unavailable?<p className="inspection-notice">
           风险检查未通过校验。业务建议引用的原文已单独校验，请人工复查执行过程。
         </p>:null}
+        {item.acceptance_standard?<details className="inspection-standard"><summary>本次验收标准 v{item.standard_revision}</summary>
+          <p>{item.acceptance_standard}</p></details>:null}
         {draft?<BusinessAssessment item={item} draft={draft} onView={onView}/>:null}
         <Coverage inspection={inspection}/>
         {showSummary?<p className="inspection-notice">{inspection.summary}</p>:null}

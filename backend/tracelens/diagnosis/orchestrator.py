@@ -6,6 +6,7 @@ from time import monotonic
 from tracelens.model_runtime.errors import ModelError
 from tracelens.trajectories.registry import prepare_failure_trace
 from tracelens.observability import log_event, log_exception, log_scope
+from .attribution_check import check_attribution
 from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
@@ -53,6 +54,7 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
         report = await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
     else:
         report = await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
+    report = {**report, 'attribution_check': check_attribution(trace, report)}
     if trace.outcome_deviation:
         report = {**report, "outcome_deviation": trace.outcome_deviation}
     return {**report, "input_snapshot": snapshot} if snapshot else report

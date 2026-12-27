@@ -1,4 +1,4 @@
-"""Create a recommendation task from library results or a specific diagnosis run."""
+"""Discover problems from diagnoses and recommend changes for saved groups."""
 
 from typing import Literal
 
@@ -22,8 +22,17 @@ class ImprovementScope(Contract):
     source_task_id: str | None = Field(default=None, min_length=1, max_length=100)
     source_run_id: str | None = Field(default=None, min_length=1, max_length=100)
 
+    discovery_id: str | None = Field(default=None, min_length=1, max_length=100)
+    issue_keys: list[str] | None = Field(default=None, min_length=1, max_length=500)
+
     @model_validator(mode='after')
     def check_source(self):
+        if self.discovery_id:
+            if self.trace_ids or self.source_task_id or self.source_run_id:
+                raise ValueError('已选择问题时不能另行指定轨迹。')
+            return self
+        if self.issue_keys:
+            raise ValueError('请选择问题来源。')
         if bool(self.source_run_id) != bool(self.source_task_id) or not (self.source_run_id or self.trace_ids):
             raise ValueError('请选择轨迹或指定来源诊断任务及分析记录。')
         return self
@@ -44,11 +53,22 @@ class ImprovementCreate(ImprovementScope):
 
 
 def register_improvements(router, store, settings, checked):
-    def resolve(body, goal=''):
-        return checked(lambda: store.improvement_scope(
-            body.source_task_id, body.source_run_id, body.trace_ids, goal))
+    for kind in ('discovery', 'improvement'):
+        register_reports(router, store, settings, checked, kind)
 
-    @router.post('/improvement-tasks/preview')
+
+def register_reports(router, store, settings, checked, kind):
+    path = '/' + kind + '-tasks'
+    discovery = kind == 'discovery'
+
+    def resolve(body, goal=''):
+        if discovery and (body.discovery_id or goal):
+            raise HTTPException(422, '请从诊断结果发现问题，优化目标在生成建议时填写。')
+        return checked(lambda: store.improvement_scope(
+            body.source_task_id, body.source_run_id, body.trace_ids, goal, discover=discovery,
+            discovery_id=body.discovery_id, issue_keys=body.issue_keys))
+
+    @router.post(path + '/preview')
     def inspect_inputs(body: ImprovementScope):
         return preview(resolve(body))
 
@@ -63,7 +83,7 @@ def register_improvements(router, store, settings, checked):
         config.pop('upstream_commit')
         return config
 
-    @router.post('/improvement-tasks')
+    @router.post(path)
     def create(body: ImprovementCreate):
         if not body.name.strip():
             raise HTTPException(422, '请输入任务名称。')
@@ -71,41 +91,41 @@ def register_improvements(router, store, settings, checked):
         scope = resolve(body, body.goal.strip())
         task_id = checked(lambda: store.create_improvement(body.name.strip(), config, scope, body.revision, start=body.start))
         if not body.start:
-            log_event('improvement.draft_saved', task_id=task_id, trace_count=scope['included'])
+            log_event(kind + '.draft_saved', task_id=task_id, trace_count=scope['included'])
             return {'id': task_id, 'status': 'draft'}
-        log_event('improvement.scheduled', task_id=task_id, report_id=task_id,
+        log_event(kind + '.scheduled', task_id=task_id, report_id=task_id,
                   trace_count=scope['included'], outcome='queued')
         return {'id': task_id, 'status': 'queued'}
 
-    @router.get('/improvement-tasks/{task_id}')
+    @router.get(path + '/{task_id}')
     def report(task_id: str):
         result = store.improvement_detail(task_id)
-        if not result:
-            raise HTTPException(404, '改进建议任务不存在。')
+        if not result or result['kind'] != kind:
+            raise HTTPException(404, '任务不存在。')
         return result
 
-    @router.post('/improvement-tasks/{task_id}/start')
+    @router.post(path + '/{task_id}/start')
     def start(task_id: str, body: ImprovementStart):
-        original = store.improvement_config(task_id)
+        original = store.improvement_config(task_id, kind)
         if original is None:
-            raise HTTPException(404, '改进建议任务不存在。')
+            raise HTTPException(404, '任务不存在。')
         config = configuration(body.model_connection_id, original.get('prompt_language', 'en'))
         checked(lambda: store.start_improvement(task_id, config, restart=body.restart))
-        log_event('improvement.scheduled', task_id=task_id, report_id=task_id, outcome='queued')
+        log_event(kind + '.scheduled', task_id=task_id, report_id=task_id, outcome='queued')
         return {'id': task_id, 'status': 'queued'}
 
-    @router.post('/improvement-tasks/{task_id}/retry')
+    @router.post(path + '/{task_id}/retry')
     def retry(task_id: str):
-        config = store.improvement_config(task_id)
+        config = store.improvement_config(task_id, kind)
         if config is None:
-            raise HTTPException(404, '改进建议任务不存在。')
+            raise HTTPException(404, '任务不存在。')
         if not run_settings(store, settings, config).ready:
             raise HTTPException(409, '原分析模型不可用，请检查系统设置。')
         checked(lambda: store.retry_improvement(task_id))
-        log_event('improvement.scheduled', task_id=task_id, report_id=task_id, outcome='queued')
+        log_event(kind + '.scheduled', task_id=task_id, report_id=task_id, outcome='queued')
         return {'id': task_id, 'status': 'queued'}
 
-    @router.get('/improvement-tasks/{task_id}/traces/{trace_id}')
+    @router.get(path + '/{task_id}/traces/{trace_id}')
     def evidence(task_id: str, trace_id: str):
         # Use the exact job and review, including after a reset or a newer diagnosis.
         result = report(task_id)

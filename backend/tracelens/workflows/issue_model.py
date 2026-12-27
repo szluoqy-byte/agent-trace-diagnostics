@@ -13,16 +13,18 @@ from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
 OUTPUT_ISSUES = {
+    'basis': ('问题合并缺少共同归因依据，请重试。', '合并或复用时在 basis 写明共同触发、错误行为和干预位置。证据不足时不要合并。',
+              'For merges or reuse, explain the common trigger, faulty action and intervention in basis. Avoid unsupported merges.'),
     'partition': ('问题分组存在遗漏、重复或无效编号，请重试。', '仅使用本批提供的编号，确保每条记录严格出现一次。已有问题只能使用给出的 group_id。',
                   'Use each supplied case ID exactly once. Only reuse group IDs listed in existing_groups.'),
     'assignment': ('建议与问题组或其证据不匹配，请重试。', '每个问题组恰好输出一条建议或标记证据不足，引用仅限该组提供的证据 ID。',
                    'Account for each group exactly once. Cite evidence only from that group, or mark it insufficient.'),
-    'empty': ('模型未返回建议内容，请重试。', '上次未返回内容，请直接输出 JSON。',
+    'empty': ('模型未返回分析内容，请重试。', '上次未返回内容，请直接输出 JSON。',
               'The previous response was empty. Output the JSON directly.'),
-    'length': ('模型输出达到长度上限，建议未完整返回。请提高模型的最大输出长度后重试。',
+    'length': ('模型输出达到长度上限，分析结果未完整返回。请提高模型的最大输出长度后重试。',
                '上次输出被截断。精简措辞，确保 JSON 完整。',
                'The previous answer was truncated. Keep wording concise and close the JSON object.'),
-    'format': ('模型返回的建议结构不符合要求，请重试。', '上次 JSON 结构不正确。按示例输出，勿添加字段或解释。',
+    'format': ('模型返回的分析结构不符合要求，请重试。', '上次 JSON 结构不正确。按示例输出，勿添加字段或解释。',
                'The previous JSON did not match the schema. Use exactly the example fields and omit commentary.'),
     'evidence': ('模型引用了未提供的证据，建议未通过校验，请重试。', '上次包含无效引用。请从上面的证据 ID 列表逐字复制。',
                  'The previous answer used an invalid reference. Copy each ID exactly from the allowed list above.'),
@@ -43,21 +45,22 @@ def read_json(content):
 
 
 @asynccontextmanager
-async def improvement_model(settings):
+async def improvement_model(settings, *, operation='improvement_generation'):
     usage = {'requests': 0, 'prompt_tokens': 0, 'completion_tokens': 0}
 
     async def count_request(_request):
         usage['requests'] += 1
 
-    async with chat_completions(settings, "improvement_generation", count_request) as complete:
-        yield ImprovementModel(settings, complete, usage)
+    async with chat_completions(settings, operation, count_request) as complete:
+        yield ImprovementModel(settings, complete, usage, operation)
 
 
 class ImprovementModel:
-    def __init__(self, settings, complete, usage):
+    def __init__(self, settings, complete, usage, operation):
         self.settings = settings
         self.complete = complete
         self.usage = usage
+        self.operation = operation
         self.language = normalize_prompt_language(settings.prompt_language)
         self.format_option = {'response_format': {'type': 'json_object'}}
         self.blocked = None
@@ -72,7 +75,7 @@ class ImprovementModel:
                     and any(term in str(exc.body).lower() for term in ('response_format', 'json mode'))):
                 raise
             self.format_option = {}
-            log_event('model.response_format_fallback', level='WARNING', operation='improvement_generation',
+            log_event('model.response_format_fallback', level='WARNING', operation=self.operation,
                       http_status=exc.status_code, error_code='unsupported_json_mode')
             response = await self.complete(**request)
         if response.usage:
@@ -96,7 +99,7 @@ class ImprovementModel:
                     content = choice.message.content
                     if choice.finish_reason == 'content_filter' or getattr(choice.message, 'refusal', None):
                         log_event('model.response_rejected', level='WARNING', stage=stage, error_code='filtered')
-                        raise ModelError('模型拒绝返回建议或触发内容过滤。', usage=self.usage)
+                        raise ModelError('模型拒绝返回结果或触发内容过滤。', usage=self.usage)
                     if choice.finish_reason == 'length':
                         issue = 'length'
                         budget = min(self.settings.max_tokens, 8192)
@@ -114,7 +117,7 @@ class ImprovementModel:
                             if answer.get('suggestions') and (not best or len(answer['suggestions']) > len(best['suggestions'])):
                                 best = answer
                 error, zh, en = OUTPUT_ISSUES[issue]
-                log_event('model.response_rejected', level='WARNING', operation='improvement_generation',
+                log_event('model.response_rejected', level='WARNING', operation=self.operation,
                           stage=stage, error_code=issue)
                 system = prompt + '\n' + (zh if self.language == 'zh' else en)
             if best:

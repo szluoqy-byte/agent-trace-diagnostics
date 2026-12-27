@@ -39,7 +39,7 @@ it('previews eligible, human and sampled counts then submits the selected scope 
   vi.mocked(post).mockResolvedValue({id:'created'})
   const go=show(true)
   const rows = await screen.findAllByRole('row')
-  expect([...rows[1].querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['审批','15','1','14','12'])
+  expect([...rows[1].querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['审批','未标注','15','1','14','12'])
   expect(screen.getByText('归因已驳回 · 1')).toBeTruthy()
   expect(screen.queryByRole('textbox',{name:'优化目标'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'优化目标（选填）'}))
@@ -163,7 +163,7 @@ it('previews every eligible case without promising one call per Agent or pre-sam
     <ImprovementCreate selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>
   </WorkspaceContext>)
   expect(await screen.findByText(/全部纳入的轨迹都参与分析/)).toBeTruthy()
-  expect(screen.getByText(/模型按批次分析/)).toBeTruthy()
+  expect(screen.queryByText(/批次|业务场景/)).toBeNull()
   expect(screen.queryByText(/抽样|预计调用模型/)).toBeNull()
 })
 

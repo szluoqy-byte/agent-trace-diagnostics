@@ -11,6 +11,7 @@ from tracelens.contracts import Review
 from tracelens.trajectories.models import LEGACY_SOURCES, Trajectory
 from tracelens.trajectories.identity import fingerprint, has_source
 from tracelens.storage.trace_identity import matching_source
+from tracelens.storage.versions import KEY, VERSION, catalog
 from tracelens.storage.business_results import business_snapshot_sql, job_input_sql, outdated_business_sql, with_analysis_business
 
 
@@ -169,7 +170,7 @@ class TaskStore:
                                        (run_id, trace_id)).fetchone())
 
     def trace_library(self, page, page_size, search, diagnosis, business, input_format, *,
-                      created_from=None, created_before=None, selection=False, review="all"):
+                      created_from=None, created_before=None, selection=False, review="all", agent=None, agent_version=None):
         outdated = outdated_business_sql('current.business_input', 't.data')
         review_filter = ''
         if review != 'all':
@@ -188,6 +189,7 @@ class TaskStore:
                 json_extract(t.data,'$.outcome') AS outcome,
                 json_extract(t.data,'$.linear_error') AS linear_error,
                 json_extract(t.data,'$.agent_identity.name') AS agent_name,
+                agent_key({KEY}) AS agent, {VERSION} AS agent_version,
                 json_array_length(t.data,'$.messages') AS steps,
                 {_TRACE_FORMAT} AS input_format,
                 CASE WHEN current.status='completed' AND {outdated} THEN 'outdated'
@@ -209,6 +211,12 @@ class TaskStore:
             if value != 'all':
                 conditions.append(f'{field}=?')
                 args.append(value)
+        if agent is not None:
+            conditions.append('agent=?')
+            args.append(agent)
+        if agent_version is not None:
+            conditions.append('agent_version=?')
+            args.append(agent_version)
         if created_from is not None:
             conditions.append('created_at>=?')
             args.append(created_from)
@@ -218,10 +226,11 @@ class TaskStore:
         where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
         with self.connect() as db:
             if selection:
-                items = db.execute(query + 'SELECT id,title,outcome,input_format,diagnosis,linear_error FROM library' + where
+                items = db.execute(query + 'SELECT id,title,outcome,input_format,diagnosis,linear_error,agent,agent_name,agent_version FROM library' + where
                                    + ' ORDER BY created_at DESC,id', args)
                 return {'items': [{key: row[key] for key in row.keys() if key != 'linear_error' or row[key]} for row in items]}
             db.execute('BEGIN')
+            agents = catalog(db)
             total = db.execute(query + 'SELECT COUNT(*) FROM library' + where, args).fetchone()[0]
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
@@ -255,7 +264,7 @@ class TaskStore:
                     step = conclusion.get('critical_step')
             items.append({**row, 'has_result': report is not None and not saved_outdated,
                           'critical_step': step, 'review_decision': decision})
-        return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'pages': pages}
+        return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'pages': pages, 'agents': agents}
 
     def trace_library_diagnosis(self, trace_id, job_id=None):
         with self.connect() as db:
@@ -525,6 +534,9 @@ class TaskStore:
                 trace_ids_to_use = []
                 for trace in traces:
                     trace_id = self._insert_trace(db, trace)
+                    if trace.agent_version and trace.agent_version != db.execute(
+                            f"SELECT {VERSION} FROM traces t WHERE t.id=?", (trace_id,)).fetchone()[0]:
+                        raise ValueError('重复轨迹的 Agent 版本与库中记录不一致，请在轨迹库核对。')
                     if trace.outcome_deviation:
                         saved = db.execute("""SELECT json_extract(data,'$.outcome') AS outcome,
                             COALESCE(json_extract(data,'$.outcome_deviation'),'') AS deviation FROM traces WHERE id=?""",
@@ -734,6 +746,7 @@ class TaskStore:
              json_extract(t.data,'$.source') source,
              json_extract(COALESCE(j.business_input,x.business_input,t.data),'$.outcome') outcome,
              json_extract(t.data,'$.agent_identity.name') agent_name,
+             COALESCE(json_extract(t.data,'$.agent_version'),'') agent_version,
              json_extract(t.data,'$.kind') kind,json_array_length(t.data,'$.messages') steps,
              {_TRACE_FORMAT} input_format,
              j.id job_id,COALESCE(j.status,'pending') diagnosis,j.stage,j.progress,j.error,j.updated_at,
@@ -745,6 +758,7 @@ class TaskStore:
              json_extract(j.result,'$.attribution.summary') summary,
              json_extract(v.data,'$.decision') review_status,
              json_extract(j.result,'$.comparison.state') comparison_state,
+             json_extract(j.result,'$.attribution_check.needs_review') attribution_warning,
              json_extract(j.result,'$.comparison.primary') comparison_primary,
              json_extract(j.result,'$.comparison.engines') comparison_engines,
              json_extract(j.result,'$.synthesis.status') synthesis_status,
@@ -764,6 +778,7 @@ class TaskStore:
             """, (run_id,))]
         for row in rows:
             comparison_state = row.pop('comparison_state')
+            needs_review = row.pop('attribution_warning')
             primary = row.pop('comparison_primary')
             participants = row.pop('comparison_engines')
             synthesis_status = row.pop('synthesis_status')
@@ -775,7 +790,7 @@ class TaskStore:
             review = row.pop('review_data')
             if row['diagnosis'] == 'completed':
                 row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
-                                        else review_status(comparison_state, row['review_status']))
+                                        else review_status(comparison_state, row['review_status'], needs_review=needs_review))
             row['attempts'] = row['attempts'] or 0
             row['step_pending_review'] = False
             if row['diagnosis'] != 'completed' or row['outcome'] != 'failed':

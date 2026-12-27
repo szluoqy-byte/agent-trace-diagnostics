@@ -182,6 +182,10 @@ def test_adopt_edit_defer_and_create_mixed_diagnosis_with_frozen_business_inputs
     assert client.post('/api/tasks', json={**body, 'trace_ids': [skipped]}).status_code == 409
     response = client.post('/api/tasks', json={**body, 'trace_ids': ids[:2]})
     assert response.status_code == 200, response.text
+    linked = client.get(path).json()['items']
+    assert all(item['diagnosis_task_id'] == response.json()['task_id'] for item in linked[:2])
+    assert all('diagnosis_task_id' not in item for item in linked[2:])
+    assert 'diagnosis_task_id' not in client.get(path + '/export').text
     jobs = [store.job(row['job_id'])['business_input'] for row in store.run_rows(response.json()['run_id'])]
     assert jobs[0]['outcome'] == 'succeeded' and jobs[0]['business_analysis'] == success['analysis']
     assert jobs[0]['outcome_deviation'] == ''

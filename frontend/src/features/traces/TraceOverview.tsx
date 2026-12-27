@@ -7,6 +7,7 @@ import FailureSummary, {currentDiagnosis, legacyStepSummary} from '../diagnosis/
 import {traceSource} from './traceSource'
 import TraceConversation from './TraceConversation'
 import ExecutionSummaryPanel from './ExecutionSummaryPanel'
+import AttributionCheck from '../diagnosis/AttributionCheck'
 import {eventLabel,type CallFilter,type ExecutionSummary} from './TraceRecordCategories'
 
 function isPacket(quote:string) {
@@ -131,6 +132,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
             <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
               : complete ? '本次分析没有可展示的结论。' : job ? '分析完成后将在这里展示结果。' : '该轨迹尚未分析。'}</p>
           </div>}
+        {complete&&!review?<AttributionCheck check={report?.attribution_check} onJump={onJump}/>:null}
         {evidence.length ? <details className="trace-overview-evidence" open={!diagnosis?.causal_chain?.length}>
             <summary>关键证据</summary>
             <ol>{evidence.map(({number,item})=>{

@@ -252,7 +252,8 @@ def test_trace_library_deduplicates_shared_traces_and_links_history(tmp_path):
     assert len(second['items']) == 1
     selection = client.get('/api/trace-library?selection=true&business=failed').json()
     assert {row['id'] for row in selection['items']} == set(ids)
-    assert all(set(row) == {'id', 'title', 'outcome', 'input_format', 'diagnosis'} for row in selection['items'])
+    assert all(set(row) == {'id', 'title', 'outcome', 'input_format', 'diagnosis',
+                            'agent', 'agent_name', 'agent_version'} for row in selection['items'])
     diagnosed = client.get('/api/trace-library', params={'diagnosis': 'active', 'search': 'CASE-001'}).json()
     [entry] = diagnosed['items']
     assert entry['id'] == ids[0] and entry['task_count'] == 2

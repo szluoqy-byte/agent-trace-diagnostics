@@ -38,6 +38,7 @@ export function TraceDiagnosisHeading({trace, status, context, actions}: {
       </div>
       <div className="trace-meta">
         {agent_identity&&agent_identity.name!==title?<strong title={agent_identity.name}>Agent {agent_identity.name}</strong>:null}
+        <span>Agent 版本 {trace.data.agent_version||'未标注'}</span>
         <span>{gdeclaw?.archive?'GDEClaw ZIP':formatLabel(traceSource(trace).format)}</span>
         <span>{deepagent ? deepagent.span_count + ' 个调用' : gdeclaw ? gdeclaw.record_count + ' 条事件' : linear_error && otel ? otel.spans.length + ' 个调用' : messages.length + ' 条消息'}</span>
         {context}

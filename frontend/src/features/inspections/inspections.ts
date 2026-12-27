@@ -16,9 +16,9 @@ export const inspectionReviews = {
 export type Verdict = 'risk' | 'insufficient' | 'clear'
 type Status = 'draft' | 'queued' | 'running' | 'partial' | 'completed' | 'failed'
 export type InspectionSource = {
-  trace_id:string; title:string; agent_name?:string|null; outcome:Outcome; business_analysis:string
+  trace_id:string; title:string; agent_name?:string|null; agent_version?:string; outcome:Outcome; business_analysis:string
   input_format:string; linear_error?:string|null; business_revision:number; diagnosis?:string
-  skipped:boolean; skip_reason?:string|null
+  skipped:boolean; skip_reason?:string|null; standard_agent?:string; acceptance_standard?:string; standard_revision?:number
 }
 export type InspectionPreview = {revision:string; items:InspectionSource[]}
 export type Check = {
@@ -35,6 +35,7 @@ export type Inspection = {
   validation?:{repaired?:number; unresolved?:number; merged?:number; risk_unavailable?:boolean}
 }
 export type InspectionItem = InspectionSource & {
+  diagnosis_task_id?:string
   status:Status|'skipped'|'pending'; error?:string|null; attempts:number
   result?:{inspection:Inspection; usage?:{requests:number; prompt_tokens:number; completion_tokens:number}}|null
   review?:{decision:keyof typeof inspectionReviews; notes:string; created_at:string; adoption?:Adoption}|null

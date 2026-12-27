@@ -1,53 +1,31 @@
-import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {openInspection} from '../inspections/inspections'
-import {openImprovement} from '../improvements/improvements'
+import {openQuality} from '../quality/navigation'
+import {openDiscovery} from '../improvements/improvements'
 import {ListChecks, Play, Sparkles, RefreshCw, Search, SquarePen, Upload} from 'lucide-react'
 import {playgroundLink} from '../playground/replayRequest'
-import {api, dateLabel} from '../../api'
+import {dateLabel} from '../../api'
+import {EditVersion,TraceImportDialog,type Imported} from './VersionEditor'
+import VersionFilters from './VersionFilters'
+import {releaseLink,unversioned} from './versions'
 import {sourceLabel} from '../../branding'
 import DeleteRecord, {DeleteRecords, traceDeletionBlock} from '../../components/DeleteRecord'
-import {Dialog} from '../../components/Dialog'
 import LibraryTimeFilter from './LibraryTimeFilter'
 import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
 import {HistoryDialog} from './TraceAnalysisHistory'
-import TraceFilePicker from './TraceFilePicker'
 import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
 import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} from '../../workspace'
 
+const VersionManager=lazy(()=>import('./VersionManager'))
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
 
-function TraceImportDialog({onClose}: {onClose:()=>void}) {
-  const {action, busy, notify} = useWorkspace()
-  const [error, setError] = useState('')
-
-  async function importFiles(files: File[]) {
-    setError('')
-    const form = new FormData()
-    files.forEach(file => form.append('files', file))
-    const result = await action(() => api<{trace_ids: string[]; outcome_conflicts?: string[]}>(
-      '/import', {method: 'POST', body: form}), undefined, setError)
-    if (!result) return
-    const conflicts = result.outcome_conflicts?.length
-    notify(conflicts ? `有 ${conflicts} 条重复轨迹的业务结果或验收说明不一致，已保留库中记录`
-      : `已导入 ${result.trace_ids.length} 条轨迹`)
-    onClose()
-  }
-
-  return <Dialog title="导入轨迹" className="trace-import-dialog" busy={busy} onClose={onClose}>
-    <div className="modal-body">
-      <TraceFilePicker target="library" pending={busy} onFiles={importFiles}/>
-      {error ? <p className="error-inline" role="alert">{error}</p> : null}
-    </div>
-  </Dialog>
-}
-
 export default function TraceLibrary({params, selected, onSelect}: {
-  params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[]) => void
+  params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[],filters?:string) => void
 }) {
   const {formats,formatLabel} = useTrajectoryFormats()
   const {go, version, refresh, busy} = useWorkspace()
@@ -55,6 +33,8 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const [searchInput, setSearchInput] = useState(search)
   const [historyTrace,setHistoryTrace]=useState<LibrarySelection|null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [manage,setManage]=useState(false)
+  const [editing,setEditing]=useState<LibrarySelection[]>()
   const [outcomeEdit,setOutcomeEdit] = useState<{targets:OutcomeTarget[]; batch?:boolean}|null>(null)
   useEffect(() => setSearchInput(search), [search])
 
@@ -88,6 +68,32 @@ export default function TraceLibrary({params, selected, onSelect}: {
 
   const ids = new Set(selected.map(row => row.id))
   const rows = data?.items ?? []
+  const agents=data?.agents??[]
+  const agent=params.get('agent')||''
+  const release=params.get('agent_version')
+  const scoped=agent&&release!==null
+  function showImported(items:Imported[],retained:number){
+    if(!items.length)return
+    const next=new URLSearchParams()
+    if(retained)next.set('period','all')
+    if(items.every(r=>r.agent===items[0].agent)){
+      next.set('agent',items[0].agent)
+      if(items.every(r=>r.agent_version===items[0].agent_version))next.set('agent_version',items[0].agent_version)
+    }
+    onSelect(items,libraryFilterQuery(next))
+    go(libraryPath(next),true)
+  }
+  function saved(value:string){
+    const edited=new Set(editing?.map(r=>r.id))
+    setEditing(undefined)
+    const chosen=currentSelection.map(r=>edited.has(r.id)?{...r,agent_version:value}:r)
+    if(release!==null&&value!==release){
+      const next=new URLSearchParams(params)
+      next.set('agent_version',value);next.delete('page')
+      onSelect(chosen.filter(r=>edited.has(r.id)),libraryFilterQuery(next))
+      go(libraryPath(next))
+    }else onSelect(chosen)
+  }
   const selectionBusy = busy || allSelection.loading
   const currentRows = new Map(rows.map(row => [row.id,row]))
   const currentSelection = selected.map(row => currentRows.get(row.id) ?? row)
@@ -98,10 +104,10 @@ export default function TraceLibrary({params, selected, onSelect}: {
       currentSelection.some(row => isAnalyzing(row.diagnosis)) ? '请取消选择仍在排队或分析中的轨迹' : ''
   const hasFilters = !!filterQuery
 
-  function update(patch: Record<string, string>) {
+  function update(patch: Record<string, string|undefined>) {
     const next = new URLSearchParams(params)
     for (const [key, value] of Object.entries(patch)) {
-      if (value) next.set(key, value)
+      if (value || key==='agent_version'&&value!==undefined) next.set(key, value)
       else next.delete(key)
     }
     if (libraryFilterQuery(next) !== filterQuery) onSelect([])
@@ -129,19 +135,31 @@ export default function TraceLibrary({params, selected, onSelect}: {
   return <>
     <div className="ws-heading">
       <div><h1>轨迹库</h1>{params.get('intent')==='improvement' ?
-        <p>选择已诊断的失败轨迹，然后点击「新建改进建议任务」。可跨任务、跨页选择。</p> : null}</div>
+        <p>选择已诊断的失败轨迹，然后点击「发现共性问题」。可跨任务、跨页选择。</p> : null}</div>
       <div className="ws-actions">
-        <button className="secondary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
+        {scoped?<><a href={releaseLink('issues',agent,release)} className="secondary">共性问题</a>
+          <a href={releaseLink('quality',agent,release)} className="secondary">质量跟踪</a></>:null}
+        <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
+        <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
         <button className="secondary" onClick={refresh}><RefreshCw size={15}/>刷新</button></div>
     </div>
     {historyTrace?<HistoryDialog traceId={historyTrace.id} params={params} title={historyTrace.title} onClose={()=>setHistoryTrace(null)}/>:null}
-    {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)}/> : null}
-    <div className="ws-segments library-status-filters" aria-label="按分析状态筛选" role="group">
+    {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)} onImported={showImported}/> : null}
+    {manage?<Suspense fallback={<p role="status">正在读取版本…</p>}><VersionManager agent={agent} agents={agents} onClose={()=>setManage(false)}
+      onSaved={(key,value)=>{setManage(false);onSelect([]);go(releaseLink('library',key,value).slice(1))}}/></Suspense>:null}
+    {editing?<EditVersion rows={editing} agents={agents} onClose={()=>setEditing(undefined)} onSaved={saved}/>:null}
+    <div className="library-versions">
+      <div className="ws-filters">
+        <VersionFilters agents={agents} agent={agent} version={release}
+          onChange={(key,value)=>update({agent:key,agent_version:value??undefined,page:''})}/>
+      </div>
+      <div className="ws-segments library-status-filters" aria-label="按分析状态筛选" role="group">
       {statusFilters.map(([value,label]) => {
         const active = filters.diagnosis === value || value === 'active' && isAnalyzing(filters.diagnosis)
         return <button type="button" key={value} aria-pressed={active} className={active ? 'active' : undefined}
           onClick={() => update({diagnosis:value, page:''})}>{label}</button>
       })}
+    </div>
     </div>
     <div className="ws-filters library-filters">
       <LibraryTimeFilter time={time} onChange={update}/>
@@ -167,7 +185,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       </select>
       {hasFilters ? <button type="button" className="text-button" onClick={() => {
         setSearchInput('')
-        update({search:'',diagnosis:'',business:'',review:'',input_format:'',period:'',date_from:'',date_to:'',page:''})
+        update({agent:'',agent_version:undefined,search:'',diagnosis:'',business:'',review:'',input_format:'',period:'',date_from:'',date_to:'',page:''})
       }}>清除筛选</button> : null}
     </div>
     <div className="ws-selection">
@@ -184,7 +202,11 @@ export default function TraceLibrary({params, selected, onSelect}: {
           <Play size={14}/>新建诊断任务
         </button>
         <button type="button" className="primary small" disabled={selectionBusy || !selected.length || selected.length>libraryLimit}
-          onClick={()=>openImprovement({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>新建改进建议任务</button>
+          onClick={()=>openDiscovery({trace_ids:selected.map(row=>row.id)})}><Sparkles size={14}/>发现共性问题</button>
+        {selected.length?<button type="button" className="secondary small" disabled={selectionBusy||selected.length>libraryLimit}
+          onClick={()=>openQuality(selected.map(row=>row.id))}>质量跟踪</button>:null}
+        <button type="button" className="secondary small" disabled={selectionBusy||!selected.length}
+          onClick={()=>setEditing(currentSelection)}>批量设置版本</button>
         <button type="button" className="secondary small" disabled={selectionBusy || !hasUnknownSelection}
           onClick={() => setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={14}/>批量补充业务结果</button>
         <button type="button" className="secondary small" disabled={selectionBusy || selected.length !== 1}
@@ -199,7 +221,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
     <section className="ws-surface ws-table-frame" aria-label="库内轨迹" aria-busy={loading}>
       <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="库内轨迹表格" tabIndex={0}><table className="ws-trace-table library-table">
         <thead><tr><th scope="col" aria-label="选择"/>
-          <th scope="col">轨迹 / 来源</th><th scope="col">Agent</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
+          <th scope="col">轨迹 / 来源</th><th scope="col">Agent / 版本</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
           <th scope="col">关键步骤</th><th scope="col">人工复核</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
         <tbody>{rows.map(row => {
           const known = row.outcome !== 'unknown'
@@ -215,7 +237,10 @@ export default function TraceLibrary({params, selected, onSelect}: {
                 {source&&!repeated?' · '+source:null}
               </small>
             </td>
-            <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}</td>
+            <td className="ws-agent-cell">{row.agent_name || <span className="muted">未识别</span>}
+              <small><button className="text-button library-version" type="button" disabled={busy}
+                aria-label={'修改 '+row.title+' 的 Agent 版本'} title={row.agent_version||'设置 Agent 版本'}
+                onClick={()=>setEditing([row])}>{row.agent_version||unversioned}</button></small></td>
             <td><Badge value={row.outcome}>{businessOutcomes[row.outcome as keyof typeof businessOutcomes]}</Badge>
               {row.outcome_deviation || row.business_analysis ? <small title="智能质检会跳过这条轨迹">已有业务分析</small> : null}
               {!known ? <small><button type="button" className="text-button" disabled={busy || isAnalyzing(row.diagnosis)}

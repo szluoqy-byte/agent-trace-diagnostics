@@ -7,7 +7,7 @@ import pytest
 
 from test_trajdebug import provider
 from tracelens.config import Settings
-from tracelens.workflows.improvements.grouping import batches, validate_partition
+from tracelens.workflows.discovery.grouping import batches, validate_partition
 from tracelens.workflows.improvements.task import advice_inputs, generate_agent_suggestions, validate_suggestions
 
 

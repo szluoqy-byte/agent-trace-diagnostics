@@ -115,3 +115,6 @@
 .assessment-actions .primary { display: inline-flex; align-items: center; gap: 7px; }
 .assessment-actions>p:first-child { margin: 0; }
 .assessment-actions .review-form textarea { flex: none; max-height: none; width: 100%; }
+.inspection-standard { margin-block: 8px 12px; font-size: 14px; color: #4b5d77; }
+.inspection-standard summary { color: var(--accent); cursor: pointer; }
+.inspection-standard p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }

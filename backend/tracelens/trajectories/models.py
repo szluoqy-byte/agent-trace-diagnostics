@@ -2,11 +2,19 @@
 
 from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from tracelens.contracts import Contract
 
 
+def _version_label(name: str) -> str:
+    if name == '未标注':
+        raise ValueError('请填写实际版本名，未标注时请留空')
+    return name
+
+
+AgentVersion = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80,
+                                               pattern=r"^[^\x00-\x1f\x7f]*$"), AfterValidator(_version_label)]
 OutcomeDeviation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
 FORMAT_ID = r"^[a-z][a-z0-9_]{0,63}$"
 FormatId = Annotated[str, StringConstraints(pattern=FORMAT_ID)]
@@ -141,6 +149,8 @@ class Trajectory(Contract):
     deepagent: DeepAgentProvenance | None = None
     gdeclaw: GDEClawProvenance | None = None
     agent_identity: AgentIdentity | None = None
+    # Release labels are library metadata. They must never affect capture or engine identity.
+    agent_version: AgentVersion = Field(default="", exclude_if=lambda v: not v)
     adapter_source: AdapterSource | None = Field(default=None, exclude_if=lambda v: v is None)
     original_file: OriginalFile | None = Field(default=None, exclude=True, repr=False)
 
@@ -190,7 +200,7 @@ class Trajectory(Contract):
     def input_json(self, *, fingerprint=False):
         # Preserve the hashes of existing traces/reports when no new sources exist.
         # Outcome deviation is post-run metadata with its own report snapshot.
-        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "outcome_deviation", "business_analysis"}
+        excluded = {"annotation", "otel", "input_format", "deepagent", "agent_identity", "agent_version", "outcome_deviation", "business_analysis"}
         if fingerprint and self.adapter_source is not None:
             excluded.discard("input_format")
         else:

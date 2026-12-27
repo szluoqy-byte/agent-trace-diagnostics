@@ -16,7 +16,7 @@ import {active, exclusions, fullScope, improvementPath, statusLabels, type Impro
 const poll = (report:Improvement)=>active(report.status)?1800:0
 const tabs=[{id:'results',label:'改进建议'},{id:'traces',label:'轨迹列表'},{id:'config',label:'数据与配置'}]
 
-function Config({report}:{report:Improvement}) {
+export function Config({report}:{report:Improvement}) {
   const {config,snapshot}=report
   const usage=Object.values(report.results).reduce((sum,r)=>({
     requests:sum.requests+(r.usage?.requests??0),input:sum.input+(r.usage?.prompt_tokens??0),
@@ -27,12 +27,12 @@ function Config({report}:{report:Improvement}) {
     <h3>分析范围</h3><dl>
       {report.name!==displayTaskName(report.name,true)?<><dt>原始名称</dt><dd>{report.name}</dd></>:null}
       {snapshot.goal?<><dt>优化目标</dt><dd>{snapshot.goal}</dd></>:null}
-      <dt>来源</dt><dd>{!snapshot.records?'历史诊断任务':snapshot.source_task_id?'指定诊断任务':'轨迹库选择'}</dd>
+      <dt>来源</dt><dd>{snapshot.discovery_id?snapshot.discovery_name:!snapshot.records?'历史诊断任务':snapshot.source_task_id?'指定诊断任务':'轨迹库选择'}</dd>
       {taskNames.size?<><dt>来源任务</dt><dd>{[...taskNames.values()].join('、')}</dd></>:null}
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
       {snapshot.total>snapshot.included?<><dt>未纳入</dt><dd>{Object.entries(snapshot.exclusions).map(([k,v])=>(exclusions[k]??k)+' '+v+' 条').join(' · ')||'未保留明细'}</dd></>:null}
-      <dt>证据范围</dt><dd>采用任务创建时的诊断与复核，后续更改不影响本次建议。</dd>
-      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent 纳入的轨迹数为分母，仅反映本次选择范围。系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。</dd></>:null}
+      <dt>证据范围</dt><dd>采用任务创建时的诊断与复核，后续更改不影响本次报告。</dd>
+      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent {snapshot.discovery_id?'原发现任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按失败机制归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
     </dl>
     <h3>模型与用量</h3><dl>
       <dt>分析模型</dt><dd>{report.model}</dd>
@@ -44,24 +44,25 @@ function Config({report}:{report:Improvement}) {
   </section></div>
 }
 
-function StartImprovement({report,onClose}:{report:Improvement;onClose:()=>void}) {
+export function StartImprovement({report,onClose}:{report:Improvement;onClose:()=>void}) {
   const {busy,action}=useWorkspace()
   const [model,setModel]=useState(report.config.model_connection_id??'')
   const [error,setError]=useState('')
   const models=useDiagnosisModels(model)
+  const discovery=report.kind==='discovery'
   const restart=report.status!=='draft'
   const title=restart?'重新生成建议':'启动分析'
   async function submit(){
     if(!models.selected)return
-    const result=await action(()=>post('/improvement-tasks/'+report.id+'/start',{
+    const result=await action(()=>post((discovery?'/discovery-tasks/':'/improvement-tasks/')+report.id+'/start',{
       model_connection_id:models.selected?.id,restart,
-    }),'改进建议任务已加入队列',setError)
+    }),discovery?'共性问题发现任务已加入队列':'改进建议任务已加入队列',setError)
     if(result)onClose()
   }
   return <Dialog title={title} onClose={onClose} busy={busy}>
     <div className="modal-body">
-      <p>使用任务保存的 {report.snapshot.included} 条轨迹的诊断证据，按 {report.snapshot.agents.length} 个 Agent 分组生成。</p>
-      {restart?<p className="improvement-warning">将重新生成所有分组并替换当前结果。如需保留原报告或使用新的诊断结果，请复制任务。</p>:null}
+      <p>使用任务保存的 {report.snapshot.included} 条轨迹的诊断证据，{discovery?'在同一 Agent 内发现问题。':report.snapshot.discovery_id?'沿用已发现的问题及其成员。':'按 Agent 分组生成。'}</p>
+      {restart?<p className="improvement-warning">{report.snapshot.discovery_id?'将沿用原问题分组，仅替换建议。':'将重新生成所有分组并替换当前结果。'}如需保留原报告或使用新的诊断结果，请复制任务。</p>:null}
       <DiagnosisModelField label="分析模型" options={models} onChange={setModel} disabled={busy}/>
       {error?<p className="error-inline" role="alert">{error}</p>:null}
     </div>
@@ -85,17 +86,23 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
   const running=active(report.status)
   const results=Object.values(report.results)
   const suggestions=results.flatMap(result=>result.suggestions??[])
+  const issue=params.get('issue')
+  const agent=issue?groups.find(g=>report.results[g.key]?.groups?.some(p=>p.issue_key===issue)):undefined
+  const target=agent?report.results[agent.key]?.groups?.find(p=>p.issue_key===issue):undefined
   const high=suggestions.filter(item=>item.priority==='high').length
   const retry=report.status==='partial'||report.status==='failed'
   const change=(key:string,value:string)=>{
     const q=new URLSearchParams(params)
     q.delete('suggestion')
     q.delete('problem')
+    q.delete('issue')
     q.set(key,value)
     go(improvementPath(id,q),true)
   }
   return <>
-    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>改进建议</div>
+    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>改进建议
+      {scope.discovery_id?report.has_discovery?<a href={'#/issues/'+scope.discovery_id}>来源 · {scope.discovery_name}</a>:<span>来源问题已删除 · 保留原证据</span>:null}
+    </div>
     <div className="ws-heading">
       <div><div className="ws-heading-title ws-task-title"><h1 title={report.name}>{displayTaskName(report.name,true)}</h1><Badge value={report.status}>{statusLabels[report.status]}</Badge></div>
       </div>
@@ -127,18 +134,19 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
         {!scope.records?<p className="muted">{fullScope(scope.version)?'仅显示本次纳入分析的轨迹。':'历史报告仅保留了抽样轨迹，以下为当时的样本。'}</p>:null}
         <ScopeTable rows={records} report={report} params={params}/>
       </>:tab==='config'?<Config report={report}/>:groups.length?
-        <AgentReport report={report} selected={params.get('agent')} expanded={params.get('suggestion')} onSelect={value=>change('agent',value)}/>
+        <AgentReport report={report} selected={agent?.key??params.get('agent')} expanded={target?.id??params.get('suggestion')} onSelect={value=>change('agent',value)}/>
         :<div className="empty">本次没有可用证据，请在数据与配置中查看范围。</div>}
     </div>
   </>
 }
 
-export function ImprovementEvidence({id,traceId,params}:{id:string;traceId:string;params:URLSearchParams}) {
-  const {data,error}=useResource<{trace:Trace;job:Job;name:string;step:number}>('/improvement-tasks/'+id+'/traces/'+traceId)
-  const back='#'+improvementPath(id,params)
-  if(!data)return <div className="empty">{error?<><p role="alert">{error}</p><a href={back}>返回改进建议</a></>:'正在读取分析证据…'}</div>
+export function ImprovementEvidence({id,traceId,params,discover}:{id:string;traceId:string;params:URLSearchParams;discover?:boolean}) {
+  const label=discover?'返回共性问题':'返回改进建议'
+  const {data,error}=useResource<{trace:Trace;job:Job;name:string;step:number}>((discover?'/discovery-tasks/':'/improvement-tasks/')+id+'/traces/'+traceId)
+  const back=discover?'#/issues/'+id+'?'+params:'#'+improvementPath(id,params)
+  if(!data)return <div className="empty">{error?<><p role="alert">{error}</p><a href={back}>{label}</a></>:'正在读取分析证据…'}</div>
   return <TraceDiagnosisDetail trace={data.trace} job={data.job} readOnly evidenceOnly initialSelection={{step:data.step,quote:''}}
     header={()=><><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a> / <a title={data.name} href={back}>{displayTaskName(data.name,true)}</a> / 诊断证据</div>
       <TraceDiagnosisHeading trace={data.trace} status="completed" context={<span>证据快照 · 步骤 #{data.step} · 只读</span>}
-        actions={<a className="secondary" href={back}><ArrowLeft size={14}/>返回改进建议</a>}/></>}/>
+        actions={<a className="secondary" href={back}><ArrowLeft size={14}/>{label}</a>}/></>}/>
 }

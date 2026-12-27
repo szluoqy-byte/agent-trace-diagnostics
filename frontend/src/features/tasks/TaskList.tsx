@@ -24,16 +24,18 @@ function needsAttention(task:AnalysisTask) {
 
 function taskContext(task:AnalysisTask) {
   if(task.kind==='failure_patterns')return '历史失败模式'
-  const kind=task.kind==='inspection'?'智能质检':task.kind==='improvement'?'改进建议':'轨迹诊断'
+  const kind=task.kind==='discovery'?'共性问题':task.kind==='inspection'?'智能质检':task.kind==='improvement'?'改进建议':'轨迹诊断'
   const agent=(task.agent_count??0)>1?`${task.agent_count} 个 Agent`:task.agent_names||task.agent
-  return [task.name.includes(kind)?null:kind,agent && !task.name.includes(agent)?agent:null,task.version].filter(Boolean).join(' · ')
+  const versions=[...new Set(task.agent_versions?.map(r=>r.agent_version||'未标注'))]
+  const release=versions.length===1?versions[0]:versions.length?versions.length+' 个版本':task.version
+  return [task.name.includes(kind)?null:kind,agent && !task.name.includes(agent)?agent:null,release&&!task.name.includes(release)?release:null].filter(Boolean).join(' · ')
 }
 
 function TaskResult({task,href}:{task:AnalysisTask;href:string}) {
   const {status,counts}=task
   if(status==='draft')return <span className="muted">尚未启动</span>
   if(task.kind==='failure_patterns')return <span>{counts.repeated} 个重复模式</span>
-  const improvement=task.kind==='improvement'
+  const improvement=task.kind==='improvement'||task.kind==='discovery'
   const active=status==='running'||status==='queued'
   const done=(improvement?task.processed:counts.completed)??0
   const total=(improvement?task.agent_count:task.kind==='inspection'?counts.included:task.input_count)??0
@@ -47,6 +49,7 @@ function TaskResult({task,href}:{task:AnalysisTask;href:string}) {
     </div></>
   }
   if(active&&(!counts.failed&&!counts.review_pending||improvement))return progress
+  if(task.kind==='discovery')return <span>{task.repeated??0} 个共性问题 · {task.singletons??0} 个单例</span>
   if(improvement)return <span>{task.suggestions??0} 条建议</span>
   if(!counts.failed&&!counts.pending&&!counts.review_pending){
     const reviewed=counts.reviewed??0,waived=counts.review_waived??0
@@ -67,7 +70,7 @@ export default function TaskList(){
   function updateFilters(next:Partial<typeof lastFilters>){lastFilters={...lastFilters,...next};setSearch(lastFilters.search);setStatus(lastFilters.status);setKind(lastFilters.kind);setPage(1);setSelected(new Set())}
   const keyword=search.trim().toLowerCase()
   const matches=(tasks??[]).filter(t=>(kind==='all'||(t.kind??'diagnosis')===kind) &&
-    (!keyword||[t.name,displayTaskName(t.name,t.kind==='improvement'),t.agent,t.agent_names,t.version]
+    (!keyword||[t.name,displayTaskName(t.name,t.kind==='improvement'),t.agent,t.agent_names,t.version,taskContext(t),...(t.agent_versions??[]).map(v=>v.agent_version)]
       .some(value=>value?.toLowerCase().includes(keyword))))
   const filters=[
     {id:'all',label:'全部任务',items:matches},
@@ -94,7 +97,8 @@ export default function TaskList(){
   return <><div className="ws-heading"><h1>分析任务</h1><div className="ws-actions">
     <a className="primary" href="#/tasks/inspections/new"><Plus size={16}/>新建智能质检任务</a>
     <a className="primary" href="#/tasks/new"><Plus size={16}/>新建诊断任务</a>
-    <a className="primary" href="#/tasks/improvements/new"><Plus size={16}/>新建改进建议任务</a></div></div>
+    <a className="primary" href="#/issues/new"><Plus size={16}/>发现共性问题</a>
+    <a className="secondary" href="#/tasks/improvements/new"><Plus size={16}/>新建改进建议任务</a></div></div>
   <div className="ws-toolbar">
     <div className="ws-segments" role="group" aria-label="任务状态">
       {filters.map(({id,label,items})=><button key={id} className={status===id?'active':''} aria-pressed={status===id}
@@ -106,6 +110,7 @@ export default function TaskList(){
         <option value="all">全部任务类型</option>
         <option value="inspection">智能质检</option>
         <option value="diagnosis">轨迹诊断</option>
+        <option value="discovery">共性问题</option>
         <option value="improvement">改进建议</option>
       </select>
       <input type="search" aria-label="搜索任务" placeholder="搜索任务或 Agent" value={search} onChange={e=>updateFilters({search:e.target.value,status})}/>
@@ -126,8 +131,8 @@ export default function TaskList(){
         <thead><tr><th>任务 / Agent</th><th>轨迹数</th><th>最新状态</th><th>进度与结果</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>{currentPage.map(t=>{
           const pattern=t.kind==='failure_patterns'
-          const improvement=t.kind==='improvement'
-          const href=pattern?patternTaskPath(t.id):t.kind==='inspection'?'#/tasks/inspections/'+t.id:improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
+          const improvement=t.kind==='improvement'||t.kind==='discovery'
+          const href=t.kind==='discovery'?'#/issues/'+t.id:pattern?patternTaskPath(t.id):t.kind==='inspection'?'#/tasks/inspections/'+t.id:improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
           const label=taskContext(t)
           return <tr key={t.id}><td><div className="ws-task-start">
             <input type="checkbox" aria-label={`选择任务 ${t.name}`} checked={selectedIds.has(t.id)} disabled={busy} onChange={event=>selectTasks([t.id],event.target.checked)}/>

@@ -73,7 +73,13 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"根因 Agent：{agent}", ""]
     synthesis = result.get("synthesis") or {}
     step_summary = legacy_step_summary(result, synthesis)
-    status = review_status(comparison.get("state"), final.get("decision"))
+    check = result.get("attribution_check") or {}
+    status = review_status(comparison.get("state"), final.get("decision"), needs_review=check.get("needs_review"))
+    if check.get("notes"):
+        lines += ["## 原诊断的归因核验提示", ""]
+        for note in check["notes"]:
+            lines.append("- " + note["message"] + " " + "、".join(f"#{step}" for step in note["steps"]))
+        lines.append("")
     if reviews or "critical_step" not in synthesis:
         lines += ["## 当前结论", "", final["summary"],
                   f"关键步骤：{f'#{step}' if step is not None else '未确定'} | 根因类别：{final['category']}",

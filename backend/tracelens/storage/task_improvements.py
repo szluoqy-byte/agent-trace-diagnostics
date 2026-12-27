@@ -1,10 +1,12 @@
-"""Independent improvement tasks. The optional run_id supports legacy task URLs only."""
+"""Independent discovery and advice tasks. The optional run_id supports legacy task URLs only."""
 
 import json
 import uuid
 
-from tracelens.workflows.improvements.scope import PROMPT_VERSION, snapshot_for_rows, source_key, source_version
-from tracelens.storage.improvement_inputs import build_scope, input_rows, revision
+from tracelens.workflows.discovery.scope import PROMPT_VERSION, snapshot_for_rows, source_key, source_version
+from tracelens.storage.improvement_inputs import build_scope, input_rows
+from tracelens.storage import discovery
+from tracelens.workflows.discovery.task import DISCOVERY, ADVICE
 
 
 class TaskImprovementStore:
@@ -39,13 +41,19 @@ class TaskImprovementStore:
             db.execute('CREATE INDEX IF NOT EXISTS task_improvement_reports ON task_improvements(run_id,created_at DESC)')
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS task_improvement_active ON task_improvements(run_id)
                           WHERE status IN ('queued','running')""")
+        with self.connect() as db:
+            db.executescript(discovery.SCHEMA)
+            db.execute('BEGIN IMMEDIATE')
+            if not any(r['name'] == 'agent_version' for r in db.execute('PRAGMA table_info(discovery_members)')):
+                db.execute("ALTER TABLE discovery_members ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''")
 
     @staticmethod
     def _insert_improvement(db, task_id, name, stamp, config, scope, status, results, *, run_id=None, error=None, model=None):
         db.execute("""INSERT INTO analysis_tasks
             (id,name,kind,agent,version,goal,prompt_language,created_at,model_connection_id)
-            VALUES (?,?,'improvement','','',?,?,?,?)""",
-                   (task_id, name, scope.get('goal', ''), config.get('prompt_language', 'en'),
+            VALUES (?,?,?,'','',?,?,?,?)""",
+                   (task_id, name, 'discovery' if scope.get('version') == DISCOVERY else 'improvement',
+                    scope.get('goal', ''), config.get('prompt_language', 'en'),
                     stamp, config.get('model_connection_id')))
         db.execute("""INSERT INTO task_improvements(id,run_id,status,model,created_at,config,snapshot,results,error)
                       VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -61,20 +69,24 @@ class TaskImprovementStore:
         db.executemany('INSERT OR IGNORE INTO improvement_sources SELECT ?,id FROM jobs WHERE id=? AND trace_id=?',
                        ((task_id, r.get('job_id'), r['trace_id']) for r in records if not r.get('reason')))
 
-    def improvement_scope(self, task_id, run_id, trace_ids, goal=''):
+    def improvement_scope(self, task_id, run_id, trace_ids, goal='', *, discovery_id=None, issue_keys=None,
+                          discover=False):
         with self.connect() as db:
             db.execute('BEGIN')
+            if discover:
+                scope = discovery.discovery_scope(db, task_id, run_id, trace_ids)
+                return {**scope, 'existing': discovery.previous_discovery(db, scope['evidence_key'])}
+            if discovery_id:
+                return discovery.advice_scope(db, discovery_id, issue_keys, goal)
             return build_scope(db, task_id, run_id, trace_ids, goal)
 
     def create_improvement(self, name, config, scope, expected, *, start=True):
         from tracelens.storage.sqlite import now
         task_id = uuid.uuid4().hex
-        ids = [record['trace_id'] for record in scope['records']]
+        scope = {k: v for k, v in scope.items() if k != 'existing'}
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            run_id = scope['source_run_id']
-            if (scope['revision'] != expected or revision(db, run_id, ids) != expected):
-                raise ValueError('诊断、复核或业务结果已更新，请刷新分析范围后重新确认。')
+            discovery.verify_scope(db, scope, expected)
             if not scope['agents']:
                 raise ValueError('没有符合条件的失败轨迹，请调整选择。')
             self._insert_improvement(db, task_id, name, now(), config, scope, 'queued' if start else 'draft', {})
@@ -83,12 +95,19 @@ class TaskImprovementStore:
     def start_improvement(self, task_id, config, *, restart):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT status,run_id FROM task_improvements WHERE id=?', (task_id,)).fetchone()
+            row = db.execute('SELECT status,run_id,snapshot FROM task_improvements WHERE id=?', (task_id,)).fetchone()
             allowed = {'completed', 'partial', 'failed'} if restart else {'draft'}
             if not row or row['status'] not in allowed:
                 raise ValueError('当前任务状态不允许此操作，请刷新后重试。')
             if row['run_id']:
                 raise ValueError('历史报告请复制为独立任务后再生成。')
+            scope = json.loads(row['snapshot'])
+            if scope.get('version') == DISCOVERY and restart:
+                raise ValueError('发现结果已固定，请复制任务重新归组。')
+            if scope.get('version') == DISCOVERY:
+                discovery.verify_evidence(db, scope)
+            elif scope.get('version') == ADVICE:
+                discovery.verify_scope(db, scope, scope['revision'])
             db.execute("""UPDATE task_improvements SET status='queued',error=NULL,results='{}',model=?,config=?
                           WHERE id=?""", (config['model'], json.dumps(config), task_id))
             db.execute('UPDATE analysis_tasks SET model_connection_id=? WHERE id=?',
@@ -96,21 +115,38 @@ class TaskImprovementStore:
 
     def improvement_summaries(self):
         with self.connect() as db:
-            return {row['id']: dict(row) for row in db.execute("""SELECT i.id,i.status,i.model,
+            return {row['id']: {**{k: row[k] for k in row.keys() if k != 'versions_json'},
+                                'agent_versions': json.loads(row['versions_json'])}
+                    for row in db.execute("""SELECT i.id,i.status,i.model,
                 json_extract(snapshot,'$.total') input_count,json_extract(snapshot,'$.included') included,
+                (SELECT json_group_array(json_object('name',json_extract(value,'$.agent.name'),
+                    'key',json_extract(value,'$.tracking_agent'),
+                    'agent_version',COALESCE(json_extract(value,'$.agent_version'),'')))
+                    FROM json_each(snapshot,'$.agents')) versions_json,
                 json_array_length(snapshot,'$.agents') agent_count,
                 (SELECT group_concat(json_extract(value,'$.agent.name'),' ') FROM json_each(snapshot,'$.agents')) agent_names,
                 (SELECT COUNT(*) FROM json_each(i.results) WHERE json_extract(value,'$.retrying') IS NOT 1) processed,
-                (SELECT COALESCE(sum(json_array_length(value,'$.suggestions')),0) FROM json_each(i.results)) suggestions
+                (SELECT COALESCE(sum(json_array_length(value,'$.suggestions')),0) FROM json_each(i.results)) suggestions,
+                (SELECT COUNT(*) FROM discovery_groups WHERE task_id=i.id AND member_count>1) repeated,
+                (SELECT COUNT(*) FROM discovery_groups WHERE task_id=i.id AND member_count=1) singletons
                 FROM task_improvements i""")}
 
     def improvement_detail(self, task_id):
         with self.connect() as db:
-            row = db.execute("""SELECT i.*,t.name FROM task_improvements i JOIN analysis_tasks t ON t.id=i.id
+            db.execute('BEGIN')
+            row = db.execute("""SELECT i.*,t.name,t.kind FROM task_improvements i JOIN analysis_tasks t ON t.id=i.id
                                 WHERE i.id=?""", (task_id,)).fetchone()
             if not row:
                 return None
             result = self._improvement_record(row)
+            if result['kind'] == 'discovery':
+                result['advice'] = discovery.advice_links(db, [task_id])[task_id]
+                pending = [r['job_id'] for r in result['snapshot']['records'] if r.get('reason') == 'pending_review']
+                result['reviewable_jobs'] = [r[0] for r in db.execute(
+                    'SELECT id FROM jobs WHERE id IN (SELECT value FROM json_each(?))', (json.dumps(pending),))]
+            elif source := result['snapshot'].get('discovery_id'):
+                result['has_discovery'] = bool(db.execute(
+                    "SELECT 1 FROM analysis_tasks WHERE id=? AND kind='discovery'", (source,)).fetchone())
             result['available_jobs'] = [r[0] for r in db.execute(
                 'SELECT job_id FROM improvement_sources WHERE task_id=?', (task_id,))]
             # Never expose provider credentials, URL or custom request parameters in the report.
@@ -118,21 +154,35 @@ class TaskImprovementStore:
                 ('prompt_language','timeout','max_tokens','max_retries','model_connection_id') if k in result['config']}
             return result
 
-    def improvement_config(self, task_id):
+    def discovery_for_run(self, run_id):
+        """Link to the latest discovery created from this round, including its frozen evidence."""
         with self.connect() as db:
-            row = db.execute('SELECT config FROM task_improvements WHERE id=?', (task_id,)).fetchone()
+            row = db.execute("""SELECT i.id,t.name FROM task_improvements i
+                JOIN analysis_tasks t ON t.id=i.id
+                WHERE json_extract(i.snapshot,'$.source_run_id')=? AND t.kind='discovery'
+                AND i.status IN ('completed','partial','queued','running')
+                ORDER BY i.rowid DESC LIMIT 1""", (run_id,)).fetchone()
+            return dict(row) if row else None
+
+    def improvement_config(self, task_id, kind='improvement'):
+        with self.connect() as db:
+            row = db.execute("""SELECT i.config FROM task_improvements i JOIN analysis_tasks t ON t.id=i.id
+                WHERE i.id=? AND t.kind=?""", (task_id, kind)).fetchone()
             return json.loads(row[0]) if row else None
 
     def retry_improvement(self, task_id):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("""SELECT results,run_id FROM task_improvements
+            row = db.execute("""SELECT results,run_id,snapshot FROM task_improvements
                 WHERE id=? AND status IN ('partial','failed')""", (task_id,)).fetchone()
             if not row:
-                raise ValueError('只能重试失败或部分完成的改进建议任务。')
+                raise ValueError('只能重试失败或部分完成的任务。')
             if row['run_id'] and db.execute("""SELECT 1 FROM task_improvements
                     WHERE run_id=? AND status IN ('queued','running')""", (row['run_id'],)).fetchone():
                 raise ValueError('该历史分析已有建议正在生成，请稍后重试。')
+            scope = json.loads(row['snapshot'])
+            if scope.get('version') in (DISCOVERY, ADVICE):
+                discovery.verify_evidence(db, scope)
             results = json.loads(row['results'])
             for result in results.values():
                 if result['status'] != 'completed':
@@ -212,8 +262,13 @@ class TaskImprovementStore:
 
     def update_task_improvement(self, report_id, results, *, status='running', error=None):
         with self.connect() as db:
-            db.execute("""UPDATE task_improvements SET status=?,results=?,error=?
+            updated = db.execute("""UPDATE task_improvements SET status=?,results=?,error=?
                 WHERE id=? AND status='running'""", (status, json.dumps(results, ensure_ascii=False), error, report_id))
+            if updated.rowcount and status in ('completed', 'partial'):
+                row = db.execute("""SELECT i.snapshot FROM task_improvements i JOIN analysis_tasks t ON t.id=i.id
+                    WHERE i.id=? AND t.kind='discovery'""", (report_id,)).fetchone()
+                if row:
+                    discovery.publish(db, report_id, json.loads(row[0]), results)
 
     @staticmethod
     def _improvement_record(row):

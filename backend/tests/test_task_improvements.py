@@ -319,7 +319,7 @@ def test_frozen_v4_suggestions_resume_after_truncation_with_all_ten_evidence_ref
 
 
 def test_sample_distribution_preserves_late_evidence_and_human_conclusions():
-    from tracelens.workflows.improvements.scope import sample_cases
+    from tracelens.workflows.discovery.scope import sample_cases
 
     case = dict(category='', summary='same', quote='same', source='ai', outcome_deviation='')
     cases = [dict(case, trace_id=i) for i in range(40)]

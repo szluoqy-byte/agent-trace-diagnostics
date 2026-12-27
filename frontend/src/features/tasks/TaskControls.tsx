@@ -3,9 +3,9 @@ import {ArrowLeft, ChevronDown, Copy, Download} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
 
-type TaskKind='diagnosis'|'improvement'|'inspection'
-const creationPaths={diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
-const taskTitles={diagnosis:'诊断任务',improvement:'改进建议任务',inspection:'智能质检任务'}
+type TaskKind='diagnosis'|'improvement'|'inspection'|'discovery'
+const creationPaths={discovery:'#/issues/new',diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
+const taskTitles={discovery:'共性问题发现任务',diagnosis:'诊断任务',improvement:'改进建议任务',inspection:'智能质检任务'}
 
 export function TaskNameField({custom,suggested,onChange}:{
   custom:string|null; suggested:string; onChange:(name:string|null)=>void
@@ -57,7 +57,7 @@ export function TaskActions({kind,id,name,blocked,exportUrl,primary}:{
   const remove=<DeleteRecord id={id} name={name} kind={kind} blocked={blocked} onDeleted={()=>go('/tasks',true)}/>
   return <div className="ws-actions">
     {!primary&&copy}
-    {exportUrl?<a className="secondary" href={exportUrl} download={kind==='improvement'?'improvement-'+id+'.json':true}>
+    {exportUrl?<a className="secondary" href={exportUrl} download={kind==='improvement'||kind==='discovery'?kind+'-'+id+'.json':true}>
       <Download size={15}/>导出当前分析</a>:null}
     {primary?<MoreTaskActions>{copy}{remove}</MoreTaskActions>:remove}
     {primary}
@@ -80,7 +80,9 @@ export function TaskCreateHeader({kind,copy,back}:{
 }) {
   return <div className="ws-heading">
       <h1>{copy?'复制':'新建'}{taskTitles[kind]}</h1>
-      <a className="secondary" href={back??'#/tasks'}><ArrowLeft size={15}/>{back?.startsWith('#/tasks/inspections/')?'返回智能质检':back?'返回调整选择':'返回分析任务'}</a>
+      <a className="secondary" href={back??'#/tasks'} onClick={event=>{
+        if(back?.startsWith('#/quality')){event.preventDefault();history.back()}
+      }}><ArrowLeft size={15}/>{back?.startsWith('#/quality')?'返回质量跟踪':back?.startsWith('#/tasks/inspections/')?'返回智能质检':back?.startsWith('#/issues')?'返回共性问题':back?.startsWith('#/tasks/')?'返回诊断任务':back?'返回调整选择':'返回分析任务'}</a>
   </div>
 }
 

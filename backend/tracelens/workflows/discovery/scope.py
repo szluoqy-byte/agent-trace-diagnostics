@@ -36,7 +36,35 @@ def evidence_at_step(report, step, content):
     return None
 
 
-def collect_case(data, report, review):
+def diagnosis_path(report, messages, step):
+    """Keep only events grounded in this synthesis and the captured input."""
+    synthesis = report.get('synthesis') or {}
+    if synthesis.get('status') != 'completed' or synthesis.get('critical_step') != step:
+        return ''
+    diagnosis = synthesis.get('diagnosis') or {}
+    if not isinstance(diagnosis, dict):
+        return ''
+    events = {}
+    for item in diagnosis.get('causal_chain') or []:
+        if not isinstance(item, dict):
+            continue
+        ref = item.get('evidence') or {}
+        if not isinstance(ref, dict):
+            continue
+        index, quote = ref.get('step'), ref.get('quote')
+        event = clipped(item.get('event'), 100)
+        if (type(index) is int and 0 <= index < len(messages) and event and ref.get('original_matched')
+                and isinstance(quote, str) and quote.strip() and quote in messages[index]['content']):
+            events.setdefault(index, event)
+    if step not in events:
+        return ''
+    indices = sorted(events, key=lambda i: abs(i-step))[:3]
+    path = ' → '.join(f'#{i} {events[i]}' for i in events if i in indices)
+    module = clipped(diagnosis.get('module'), 90)
+    return f'{module} · {path}' if module else path
+
+
+def collect_case(data, report, review, *, include_path=False):
     if not report or report.get('schema_version') != 2 or not report.get('attribution'):
         return 'missing_diagnosis', None
     decision = review.get('decision')
@@ -44,6 +72,8 @@ def collect_case(data, report, review):
         return 'rejected', None
     messages = analysis_messages(data, report)
     human_conclusion = decision in HUMAN
+    if not human_conclusion and (report.get('attribution_check') or {}).get('needs_review'):
+        return 'pending_review', None
     conclusion = review if human_conclusion else review_target(report, step_count=len(messages), outcome=data['outcome'])[0]
     step = conclusion.get('critical_step')
     if type(step) is not int or not 0 <= step < len(messages):
@@ -67,7 +97,9 @@ def collect_case(data, report, review):
         source = 'ai_unsettled'
     else:
         source = 'ai'
+    context = diagnosis_path(report, messages, step) if include_path and not human_conclusion else ''
     return 'included', {
+        **({'diagnosis_path': context} if context else {}),
         'source': source, 'quote_kind': 'step_excerpt' if excerpt else 'matched',
         'task_description': clipped(data.get('task_description'), 320),
         'outcome_deviation': clipped(data.get('outcome_deviation'), 480),
@@ -115,7 +147,7 @@ def source_version(keys):
     return digest.hexdigest()
 
 
-def snapshot_for_rows(rows, goal, *, inventory=False):
+def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False):
     """Freeze provenance separately from the bounded evidence sent to the model."""
     exclusions = Counter()
     groups = defaultdict(list)
@@ -127,6 +159,10 @@ def snapshot_for_rows(rows, goal, *, inventory=False):
         if inventory:
             record = {k: row[k] for k in ('trace_id', 'title', 'job_id', 'review_id', 'task_id', 'task_name',
                                           'agent_name', 'outcome', 'earlier_review', 'using_previous')}
+            record['agent_version'] = row['agent_version'] if 'agent_version' in row.keys() else ''
+            # Keep excluded successes and unassessed rows with the right Agent during version selection.
+            if 'agent_key' in row.keys() and row['agent_key']:
+                record['agent_key'] = row['agent_key']
             records.append(record)
         if row['outcome'] != 'failed':
             if inventory:
@@ -142,7 +178,8 @@ def snapshot_for_rows(rows, goal, *, inventory=False):
         else:
             data = json.loads(row['data'])
             data['outcome'] = row['outcome']
-            state, case = collect_case(data, json.loads(row['report'] or '{}'), json.loads(row['review'] or '{}'))
+            state, case = collect_case(data, json.loads(row['report'] or '{}'), json.loads(row['review'] or '{}'),
+                                       include_path=include_path)
         if case is None:
             record['reason'] = state
             exclusions[state] += 1

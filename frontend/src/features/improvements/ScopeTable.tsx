@@ -1,5 +1,6 @@
 import {useLayoutEffect, useMemo, useRef, useState} from 'react'
 import Pagination from '../../components/Pagination'
+import {libraryResultPath} from '../traces/libraryState'
 import {evidencePath, evidenceSets, exclusions, fullScope, sources, type ScopeRecord, type Improvement} from './improvements'
 
 type IssueFilter = {agent:string; id:string; label:string; count:number; value:string}
@@ -41,7 +42,9 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
   const [problem,setProblem]=useState(()=>issues.find(issue=>issue.agent===params?.get('agent')&&issue.id===params.get('problem'))?.value??'')
   const selected=issues.find(issue=>issue.value===problem)
   const requested=params?.get('filter')??''
-  const [filter,setFilter]=useState(['all','included','excluded','sampled','cited'].includes(requested)?requested:initialFilter)
+  const discovery=report?.kind==='discovery'
+  const filters=['all','included','excluded',...(discovery?['assigned','ungrouped']:['sampled','cited'])]
+  const [filter,setFilter]=useState(filters.includes(requested)?requested:initialFilter)
   const [search,setSearch]=useState(params?.get('search')??'')
   const [page,setPage]=useState(Math.max(1,parseInt(params?.get('page')??'1',10)||1))
   const [size,setSize]=useState([20,50].includes(Number(params?.get('size')))?Number(params?.get('size')):10)
@@ -49,9 +52,22 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
   useLayoutEffect(()=>{if(viewport.current) viewport.current.scrollTop=0},[page,size,search,filter,problem])
   const scope=selected?rows.filter(r=>issueByTrace.get(r.trace_id)===selected):rows
   const included=scope.filter(r=>!r.reason).length
+  function isAssigned(row:ScopeRecord){
+    const assignment=issueByTrace.get(row.trace_id)
+    return !!assignment&&!['unassigned','failed'].includes(assignment.id)
+  }
+  const assigned=scope.filter(isAssigned).length
+  function matches(row:ScopeRecord){
+    if(filter==='excluded')return !!row.reason
+    if(filter==='included')return !row.reason
+    if(filter==='assigned')return isAssigned(row)
+    if(filter==='ungrouped')return !row.reason&&!isAssigned(row)
+    if(filter==='sampled')return representatives.has(row.trace_id)
+    if(filter==='cited')return cited.has(row.trace_id)
+    return true
+  }
   const query=search.trim().toLowerCase()
-  const filtered=scope.filter(r=>(filter==='all'||(filter==='excluded'?r.reason:filter==='included'?!r.reason:
-    filter==='sampled'?representatives.has(r.trace_id):cited.has(r.trace_id))) &&
+  const filtered=scope.filter(r=>matches(r) &&
     [r.title,r.agent_name,r.task_name,r.trace_id].some(v=>v?.toLowerCase().includes(query)))
   const pages=Math.max(1,Math.ceil(filtered.length/size)),current=Math.min(page,pages)
   const back=new URLSearchParams({tab:'traces',filter,page:String(current),size:String(size)})
@@ -74,8 +90,12 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
       {report?<select aria-label="按分析范围筛选" value={filter} onChange={e=>{setFilter(e.target.value);setPage(1)}}>
         <option value="all">全部轨迹（{scope.length}）</option>
         <option value="included">已纳入（{included}）</option>
-        <option value="sampled">{allCases?'代表证据':'已抽样'}（{scope.filter(r=>representatives.has(r.trace_id)).length}）</option>
-        <option value="cited">已引用（{scope.filter(r=>cited.has(r.trace_id)).length}）</option>
+        {discovery&&['completed','partial','failed'].includes(report.status)?<>
+          <option value="assigned">已归组（{assigned}）</option>
+          <option value="ungrouped">未归组（{included-assigned}）</option>
+        </>:null}
+        {report.kind!=='discovery'?<><option value="sampled">{allCases?'代表证据':'已抽样'}（{scope.filter(r=>representatives.has(r.trace_id)).length}）</option>
+        <option value="cited">已引用（{scope.filter(r=>cited.has(r.trace_id)).length}）</option></>:null}
         <option value="excluded">未纳入（{scope.length-included}）</option>
       </select>:null}
       <input type="search" aria-label="搜索分析轨迹" value={search} placeholder="轨迹、Agent 或来源任务"
@@ -87,6 +107,8 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
           {issues.length?<th>主要问题</th>:null}<th>纳入情况</th><th>结论来源 / 未纳入原因</th></tr></thead>
           <tbody>{filtered.slice((current-1)*size,current*size).map(row=>{
             const href=report && evidencePath(report,row,back)
+            const review=report?.kind==='discovery'&&row.reason==='pending_review'&&row.job_id&&
+              report.reviewable_jobs?.includes(row.job_id)?libraryResultPath(row.trace_id,new URLSearchParams(),row.job_id):null
             const representative=representatives.has(row.trace_id)
             const referenced=cited.has(row.trace_id)
             return <tr key={row.trace_id}>
@@ -94,12 +116,18 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
                 <small>{row.task_name || (row.job_id?'独立诊断':'无诊断记录')}</small>
                 {report && !row.reason && !href?<small>原诊断已清理</small>:null}
               </td>
-              <td>{row.agent_name || '—'}</td>
+              <td>{row.agent_name || '—'}<small>{row.agent_version||'未标注'}</small></td>
               {issues.length?<td>{issueByTrace.get(row.trace_id)?.label??'—'}</td>:null}
               <td>{row.reason?<span className="muted">未纳入</span>:<>
                 <span className="ws-badge completed">已纳入</span>
                 {representative||referenced?<small>{[representative&&(allCases?'代表证据':'已抽样'),referenced&&'已引用'].filter(Boolean).join(' · ')}</small>:null}</>}</td>
               <td>{row.reason?exclusions[row.reason]??row.reason:row.source?sources[row.source]:'—'}
+                {review?<small><a href={'#'+review} onClick={event=>{
+                  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+                  event.preventDefault()
+                  history.pushState({discoveryBack:location.hash},'','#'+review)
+                  window.dispatchEvent(new Event('hashchange'))
+                }}>核对归因依据</a></small>:null}
                 {report && row.summary ? <details><summary>步骤 #{row.step} · 查看结论</summary><p>{row.summary}</p></details>:null}
                 {row.using_previous ? <small>采用上次完成的诊断</small>:null}
                 {row.earlier_review && !row.reason ? <small>更早的诊断有人工结论，未采用</small>:null}

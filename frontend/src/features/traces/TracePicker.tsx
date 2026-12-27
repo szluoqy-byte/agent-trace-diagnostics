@@ -4,6 +4,8 @@ import Pagination from '../../components/Pagination'
 import TableSelection, {useSelectionRequest} from '../../components/TableSelection'
 import {dateLabel} from '../../api'
 import {reviewStatus,useResource,useWorkspace} from '../../workspace'
+import VersionFilters from './VersionFilters'
+import {unversioned} from './versions'
 import {businessOutcomes,libraryLimit,type LibraryPage} from './libraryState'
 
 export default function TracePicker({kind,initialIds,onClose,onConfirm}:{
@@ -12,10 +14,14 @@ export default function TracePicker({kind,initialIds,onClose,onConfirm}:{
 }) {
   const {version,refresh}=useWorkspace()
   const [text,setText]=useState(''),[query,setQuery]=useState('')
+  const [agent,setAgent]=useState(''),[release,setRelease]=useState<string|null>(null)
   const [page,setPage]=useState(1),[size,setSize]=useState(10)
   const [selected,setSelected]=useState(()=>new Set(initialIds))
   const inspection=kind==='inspection'
-  const path='/trace-library?'+(inspection?'':'business=failed&diagnosis=completed&')+'search='+encodeURIComponent(query)
+  const filters=new URLSearchParams()
+  if(agent)filters.set('agent',agent)
+  if(release!==null)filters.set('agent_version',release)
+  const path='/trace-library?'+(inspection?'':'business=failed&diagnosis=completed&')+'search='+encodeURIComponent(query)+(filters.size?'&'+filters:'')
   const {data,error,loading}=useResource<LibraryPage>(path+'&page='+page+'&page_size='+size,version)
   const all=useSelectionRequest(path+'&selection=true')
   const ids=data?.items.map(row=>row.id)??[]
@@ -30,9 +36,11 @@ export default function TracePicker({kind,initialIds,onClose,onConfirm}:{
         e.preventDefault()
         if(text.trim()!==query){setQuery(text.trim());setPage(1);setSelected(new Set())}
       }}>
+        <VersionFilters agents={data?.agents??[]} agent={agent} version={release}
+          onChange={(a,v)=>{setAgent(a);setRelease(v);setPage(1);setSelected(new Set())}}/>
         <input type="search" maxLength={200} aria-label="搜索轨迹" placeholder="标题、Agent 或轨迹 ID" value={text} onChange={e=>setText(e.target.value)}/>
         <button className="secondary" disabled={all.loading}>搜索</button>
-        <span className="muted">更改搜索条件后需重新勾选</span>
+        <span className="muted">更改筛选后需重新勾选</span>
       </form>
       <div className="ws-selection">
         <TableSelection pageIds={ids} selectedIds={selected} total={data?.total??0} disabled={!data||all.loading}
@@ -43,11 +51,11 @@ export default function TracePicker({kind,initialIds,onClose,onConfirm}:{
       {error||all.error?<p role="alert" className="error-inline">{error||all.error} <button className="text-button" onClick={refresh}>刷新</button></p>:null}
       <div className="ws-surface ws-table-frame">
         <div className="ws-table-scroll" key={page+'-'+size+'-'+query}>
-          <table><thead><tr><th>轨迹</th><th>Agent</th><th>{inspection?'业务结果':'复核结果'}</th><th>入库时间</th></tr></thead>
+          <table><thead><tr><th>轨迹</th><th>Agent / 版本</th><th>{inspection?'业务结果':'复核结果'}</th><th>入库时间</th></tr></thead>
             <tbody>{data?.items.map(row=><tr key={row.id}>
               <td><label><input type="checkbox" checked={selected.has(row.id)} disabled={all.loading}
                 onChange={event=>toggle([row.id],event.target.checked)}/>{row.title}</label></td>
-              <td>{row.agent_name||'—'}</td><td>{inspection?businessOutcomes[row.outcome as keyof typeof businessOutcomes]:row.review_decision?reviewStatus[row.review_decision]:'—'}</td>
+              <td>{row.agent_name||'—'} · {row.agent_version||unversioned}</td><td>{inspection?businessOutcomes[row.outcome as keyof typeof businessOutcomes]:row.review_decision?reviewStatus[row.review_decision]:'—'}</td>
               <td>{dateLabel(row.created_at)}</td>
             </tr>)}</tbody>
           </table>

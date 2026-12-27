@@ -69,6 +69,32 @@ def otel_span(record):
     return AgentSpan(span_id, text(span.get('parentSpanId')).lower(), operation == 'invoke_agent', identity)
 
 
+def reported_version(trace, record=None):
+    """Only an explicit Agent release is trusted. Never infer from time, SDK, model or format."""
+    values = set()
+
+    def collect(attrs):
+        for key in ('agent_version', 'gen_ai.agent.version'):
+            value = text(attrs.get(key))
+            if value and value != '未标注' and len(value) <= 80 and all(ord(c) >= 32 and ord(c) != 127 for c in value):
+                values.add(value)
+
+    if record:
+        collect(record)
+        collect(attributes(record.get('metadata')))
+    identity = trace.agent_identity
+    if identity and trace.deepagent:
+        for span in trace.deepagent.spans:
+            if span.get('span_id') == identity.span_id:
+                collect(attributes(span.get('attributes')))
+    if identity and trace.otel:
+        for item in trace.otel.spans:
+            span = item.get('span', item)
+            if text(span.get('spanId')).lower() == identity.span_id.lower():
+                collect(attributes(span.get('attributes')))
+    return next(iter(values)) if len(values) == 1 else ''
+
+
 def legacy_entry(data):
     """Backfill rows created before agent_identity was persisted at import."""
     if source := data.get("deepagent"):

@@ -132,6 +132,18 @@ flowchart LR
 
 任务改进建议读取本轮失败诊断与执行证据，按 Agent 分组生成。已确认或修正的人工结论优先，其他轨迹可使用有原文支持的 AI 诊断。已驳回的轨迹排除。历史单条建议随诊断保存并可供查阅。 [系统架构](../architecture.md) · [改进建议](../feedback.md)
 
+### 归因核验与下游使用
+
+**新增步骤，覆盖 TrajDebug-S、AgentDebugX-S、CHIEF-S 的单路与多路失败诊断。** [诊断编排](../../backend/tracelens/diagnosis/orchestrator.py)在引擎运行和可选的跨引擎综合之后、持久化前执行[归因核验](../../backend/tracelens/diagnosis/attribution_check.py)。直接使用与诊断一致的步骤投影和 `review_target` 选步，不发模型请求，不改动候选排序、原始引擎报告或选中步骤。业务成功的 TRACE-S 不进入这一阶段。
+
+- 对缺少有效步骤、多路同一步但缺少原文、原文一致但综合未完成的报告记录核对原因。
+- 当候选为调用或委托动作时，检查后续明确的工具错误、结构化错误和异常结束标记。最多引用三个后续异常。候选本身为失败工具时，提示同名工具后续明确成功的记录。仅检查执行输出，忽略用户粘贴的错误示例。工具同名无法证明是同一操作，异常发生位置也无法单独证明因果。
+- 新报告保留 `attribution_check` 的版本、观察位置、原因与原步骤编号。存在疑点时，[复核策略](../../backend/tracelens/diagnosis/review_policy.py)不自动免复核，[共性问题发现](../../backend/tracelens/workflows/discovery/scope.py)和失败模式分析等待人工结论。已确认或修改的结论仍需通过原有的步骤与证据检查。恢复系统状态后重新应用疑点。旧报告不回填。
+- [质量跟踪投影](../../backend/tracelens/quality/projection.py)分开统计质检、有效归因、核验疑点与过程质量。实时视图会过滤过期判断和已驳回的归因。两侧分别按 Agent 和版本读取有效证据。已保存的发现报告保留原成员和步骤。
+- [共性问题发现](../feedback.md)位于诊断和可选复核之后。TrajDebug-S、AgentDebugX-S、CHIEF-S 产生的有效失败诊断可作为同一 Agent 的同一版本内的分组证据。用户启动后调用模型归组，发现任务保留作业、复核和步骤。[发现输入](../../backend/tracelens/workflows/discovery/scope.py)只对采用综合结论且关键步骤一致的 AI 诊断附加事件链摘要，按步骤回查每个事件的匹配引文。人工结论不带入原综合事件链。验收偏差不进入分组请求。建议任务只针对选定的问题调用模型。质量跟踪按成员引用问题，不触发模型。TRACE-S 过程评分和质检风险不作为失败根因。
+
+[专项测试](../../backend/tests/test_quality.py)覆盖引用缺口、后续异常、可能恢复、输入中的错误示例、人工覆盖、观察覆盖数、历史兼容以及诊断准入。[跨任务测试](../../backend/tests/test_discovery.py)覆盖同组引用、过期与驳回、跨批次匹配和未完成分组重试。[前端回归](../../frontend/src/features/quality/QualityWorkspace.test.tsx)验证证据跳转、进入任务范围、标准和版本对比。
+
 ## 验证入口
 
 [两份 GDEClaw ZIP 的四引擎取证核对](../gdeclaw-evidence-review.md)记录了字段取舍、可核对证据、剩余限制及回放边界。

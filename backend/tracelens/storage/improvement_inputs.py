@@ -2,7 +2,7 @@
 
 from tracelens.storage.business_results import outdated_business_sql
 from tracelens.storage.tasks import LATEST_TRACE_JOB, LATEST_TRACE_RESULT
-from tracelens.workflows.improvements.scope import PROMPT_VERSION, snapshot_for_rows, source_version
+from tracelens.workflows.discovery.scope import PROMPT_VERSION, snapshot_for_rows, source_version
 
 
 def selection(db, task_id, run_id, trace_ids):
@@ -21,17 +21,18 @@ def selection(db, task_id, run_id, trace_ids):
     return ids
 
 
-def input_rows(db, run_id, ids, *, details):
+def input_rows(db, run_id, ids, *, details, require_current=False):
     # A task uses its own last attempt, never a job from a different task. The library
     # displays the last completed diagnosis even if a later attempt is running or failed.
     business = 'COALESCE(j.business_input,x.business_input,t.data)' if run_id else 't.data'
-    outdated = '0' if run_id else outdated_business_sql('j.business_input', 't.data')
+    outdated = '0' if run_id and not require_current else outdated_business_sql('j.business_input', 't.data')
     job = ("""SELECT a.job_id FROM run_attempts a WHERE a.run_id=x.run_id AND a.trace_id=x.trace_id
               ORDER BY a.attempt DESC LIMIT 1""" if run_id else LATEST_TRACE_RESULT)
     outcome = f"json_extract({business},'$.outcome')"
     eligible = f"j.status='completed' AND j.mode='live' AND {outcome}='failed' AND NOT ({outdated})"
     previous = '0' if run_id else f"j.id IS NOT NULL AND j.id!=({LATEST_TRACE_JOB})"
     fields = f""", t.title, task.name task_name, json_extract(t.data,'$.agent_identity.name') agent_name,
+        json_extract(t.data,'$.agent_identity.key') agent_key,
         v.data AS review, {previous} AS using_previous,
         CASE WHEN v.id IS NULL AND j.id IS NOT NULL THEN EXISTS (
             SELECT 1 FROM jobs old WHERE old.trace_id=t.id AND old.rowid<j.rowid AND
@@ -49,6 +50,7 @@ def input_rows(db, run_id, ids, *, details):
     # materialize hundreds of full diagnosis payloads in SQLite's temporary store.
     sql = f"""SELECT t.id trace_id,j.id job_id,j.status,j.mode,j.updated_at,v.id review_id,
             r.task_id task_id, {outcome} outcome,{outdated} outdated,
+            COALESCE(json_extract(t.data,'$.agent_version'),'') agent_version,
             json_extract({business},'$.business_revision') revision {fields}
         FROM traces t LEFT JOIN run_items x ON x.run_id=? AND x.trace_id=t.id
         LEFT JOIN jobs j ON j.id=({job})
@@ -64,26 +66,26 @@ def input_rows(db, run_id, ids, *, details):
 
 def revision_key(row):
     return tuple(row[k] for k in ('trace_id', 'job_id', 'status', 'mode', 'updated_at', 'review_id', 'task_id',
-                                  'outcome', 'outdated', 'revision'))
+                                  'outcome', 'outdated', 'revision', 'agent_version'))
 
 
-def revision(db, run_id, ids):
-    keys = [revision_key(row) for row in input_rows(db, run_id, ids, details=False)]
+def revision(db, run_id, ids, *, require_current=False):
+    keys = [revision_key(row) for row in input_rows(db, run_id, ids, details=False, require_current=require_current)]
     if len(keys) != len(ids):
         raise ValueError('部分轨迹已删除，请重新选择。')
     return source_version([PROMPT_VERSION, run_id, *keys])
 
 
-def build_scope(db, task_id, run_id, trace_ids, goal=''):
+def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=False):
     ids = selection(db, task_id, run_id, trace_ids)
     keys = []
 
     def rows():
-        for row in input_rows(db, run_id, ids, details=True):
+        for row in input_rows(db, run_id, ids, details=True, require_current=require_current):
             keys.append(revision_key(row))
             yield row
 
-    scope = snapshot_for_rows(rows(), goal, inventory=True)
+    scope = snapshot_for_rows(rows(), goal, inventory=True, include_path=require_current)
     if len(keys) != len(ids):
         raise ValueError('部分轨迹已删除，请重新选择。')
     token = source_version([PROMPT_VERSION, run_id, *keys])
@@ -91,8 +93,15 @@ def build_scope(db, task_id, run_id, trace_ids, goal=''):
 
 
 def preview(scope):
-    return {**{k: scope[k] for k in ('version', 'total', 'failed', 'included', 'exclusions', 'revision')},
+    extra = {'existing': scope['existing']} if scope.get('existing') else {}
+    if 'discovery_id' in scope:
+        extra = {'discovery_id': scope['discovery_id'], 'discovery_name': scope['discovery_name'],
+                 'issues': [{'key': g['issue_key'], 'agent': agent['agent']['name'], 'label': g['label'],
+                             'count': len(g['member_ids']), 'priority': g['priority'], 'agent_version': agent.get('agent_version', '')}
+                            for agent in scope['agents'] for g in agent['issues']]}
+    return {**extra, **{k: scope[k] for k in ('version', 'total', 'failed', 'included', 'exclusions', 'revision')},
             'records': [{k: v for k, v in record.items() if k not in ('summary', 'outcome_deviation')}
                         for record in scope['records']],
             'agents': [{'key': group['key'], 'name': group['agent']['name'], 'count': group['count'],
-                        'human': group['human']} for group in scope['agents']]}
+                        'human': group['human'], 'agent_version': group.get('agent_version', ''),
+                        'versions': group.get('versions', [])} for group in scope['agents']]}

@@ -1,7 +1,7 @@
 """Trace library, imports and shared reading routes for all registered formats."""
 
 from datetime import timezone
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
@@ -15,13 +15,18 @@ from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.conversation_view import conversation_view
 from tracelens.trajectories.execution_view import workbench_execution
 from tracelens.trajectories.ingest import expanded_bytes, parse_upload
-from tracelens.trajectories.models import OutcomeDeviation, trajectory_format
+from tracelens.trajectories.models import AgentVersion, OutcomeDeviation, trajectory_format
 from tracelens.trajectories.originals import stored_original
 from tracelens.trajectories.registry import ImportExpansionLimit, registered_adapters
 from tracelens.trajectories.sources import trace_with_source_summary
 
 from .records import require_trace, write_or_conflict
 from .trace_sources import attach_trace_source_routes
+
+
+class VersionEdit(Contract):
+    expected: dict[str, AgentVersion] = Field(min_length=1)
+    agent_version: AgentVersion
 
 
 class TraceOutcome(Contract):
@@ -61,7 +66,7 @@ def attach_trace_routes(app, store, settings):
     def traces():
         return [{"id": t["id"], "title": t["title"], "created_at": t["created_at"],
                  **{key: t["data"][key] for key in ("dataset", "task_id", "outcome", "kind", "source")},
-                 "input_format": trajectory_format(t["data"]),
+                 "input_format": trajectory_format(t["data"]), "agent_version": t["data"].get("agent_version", ""),
                  "steps": len(t["data"]["messages"])} for t in store.traces()]
 
     @app.get("/api/traces/{trace_id}")
@@ -106,6 +111,8 @@ def attach_trace_routes(app, store, settings):
         created_from: AwareDatetime | None = None,
         created_before: AwareDatetime | None = None,
         selection: bool = False,
+        agent: str | None = Query(None, pattern=r'^(unknown|[0-9a-f]{64})$'),
+        agent_version: AgentVersion | None = None,
     ):
         if input_format not in {"all", "messages"} and input_format not in registered_adapters():
             raise HTTPException(422, '未注册的轨迹格式')
@@ -114,7 +121,11 @@ def attach_trace_routes(app, store, settings):
         return store.trace_library(page, int(page_size), search.strip(), diagnosis, business, input_format, review=review,
                                    created_from=created_from.astimezone(timezone.utc).isoformat() if created_from is not None else None,
                                    created_before=created_before.astimezone(timezone.utc).isoformat() if created_before is not None else None,
-                                   selection=selection)
+                                   selection=selection, agent=agent, agent_version=agent_version)
+
+    @app.patch('/api/trace-library/agent-version')
+    def change_agent_version(body: VersionEdit):
+        return write_or_conflict(lambda: store.set_agent_version(body.expected, body.agent_version))
 
     @app.get('/api/trace-library/{trace_id}/history')
     def trace_library_history(trace_id: str, latest_only: bool = False):
@@ -156,11 +167,12 @@ def attach_trace_routes(app, store, settings):
                                  "Cache-Control": "no-store"})
 
     @app.post("/api/import")
-    async def import_files(files: list[UploadFile] = File(...), outcome: str = Form("")):
+    async def import_files(files: list[UploadFile] = File(...), outcome: str = Form(""),
+                           agent_version: Annotated[AgentVersion, Form()] = ""):
         if outcome not in {"", "failed", "succeeded"}:
             raise HTTPException(422, "运行结果必须为 failed 或 succeeded")
         if len(files) > 50:
-            raise HTTPException(413, "每批最多导入 50 个文件")
+            raise HTTPException(413, "每次最多导入 50 个文件")
         parsed, total, expanded = [], 0, 0
         expanded_limit = settings.archive_import_max_bytes
         try:
@@ -168,13 +180,13 @@ def attach_trace_routes(app, store, settings):
                 content = await file.read(10 * 1024 * 1024 + 1)
                 total += len(content)
                 if total > 20 * 1024 * 1024 or len(content) > 10 * 1024 * 1024:
-                    raise HTTPException(413, "单文件最多 10MB，每批最多 20MB")
+                    raise HTTPException(413, "单文件最多 10MB，每次最多 20MB")
                 trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True,
                                             expanded_archive_limit=expanded_limit - expanded)
                 expanded += expanded_bytes(trajectories)
                 parsed.extend(trajectories)
                 if len(parsed) > 50:
-                    raise HTTPException(413, "每批最多导入 50 条轨迹")
+                    raise HTTPException(413, "每次最多导入 50 条轨迹")
         except ImportExpansionLimit as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
             raise HTTPException(413, str(type(e)(expanded_limit))) from e
@@ -184,6 +196,7 @@ def attach_trace_routes(app, store, settings):
         if not parsed:
             raise HTTPException(422, "文件中没有轨迹")
         for trajectory in parsed:
+            trajectory.agent_version = trajectory.agent_version or agent_version
             if trajectory.outcome == "unknown" and outcome:
                 trajectory.outcome = outcome
         # Validate the entire batch before writing anything.

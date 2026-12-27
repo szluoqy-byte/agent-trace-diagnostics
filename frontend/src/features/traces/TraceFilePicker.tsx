@@ -14,7 +14,7 @@ export default function TraceFilePicker({target, onFiles, pending, disabled=fals
   const library = target === 'library'
   const locked = pending || disabled
   const buttonText = hasFiles ? '添加文件' : '选择文件'
-  const progress = library ? '正在导入轨迹…' : '正在校验轨迹文件…'
+  const progress = '正在校验轨迹文件…'
 
   function select(files:FileList | null) {
     if (!locked && files?.length) onFiles(Array.from(files))
@@ -44,7 +44,7 @@ export default function TraceFilePicker({target, onFiles, pending, disabled=fals
       }}>
       <Upload size={26} aria-hidden="true"/>
       <strong aria-live="polite">{pending ? progress : dragging ? '松开以添加文件' : '将轨迹文件拖到此处'}</strong>
-      <span id={limitsId}>{extensions.length?extensions.join(' / ')+' · ':null}单文件 10 MB，单次共 20 MB，{library ? '每批最多 50 条轨迹' : '每个任务最多 500 条轨迹'}</span>
+      <span id={limitsId}>{extensions.length?extensions.join(' / ')+' · ':null}单文件 10 MB，单次共 20 MB，{library ? '每次最多 50 条轨迹' : '每个任务最多 500 条轨迹'}</span>
       <span className="primary">{buttonText}</span>
     </button>
     {templates.length ? <div className="ws-template-links" role="group" aria-label="下载轨迹模板">

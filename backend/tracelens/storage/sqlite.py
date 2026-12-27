@@ -14,6 +14,8 @@ from tracelens.storage.business_results import job_input_sql, outdated_business_
 from tracelens.model_runtime.connections import ModelConnections
 from tracelens.storage.task_improvements import TaskImprovementStore
 from tracelens.storage.inspections import InspectionStore
+from tracelens.storage.quality import QualityStore
+from tracelens.storage.versions import SCHEMA as VERSION_SCHEMA, VersionStore, public_agent, version_rows
 from tracelens.storage.tasks import TaskStore
 from tracelens.storage.patterns import PatternStore
 from tracelens.diagnosis.engines.trajdebug.report import attribution_fields
@@ -23,7 +25,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, DeletionStore):
+class Store(VersionStore, TaskStore, TaskImprovementStore, InspectionStore, QualityStore, PatternStore, DeletionStore):
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         self.model_connections = ModelConnections(directory)
@@ -62,6 +64,7 @@ class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, Dele
                 WHERE status IN ('queued', 'running');
             """)
             db.executescript(SOURCE_SCHEMA)
+            db.executescript(VERSION_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             backfill_sources(db)
         self.migrate_business_inputs()
@@ -70,6 +73,7 @@ class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, Dele
         self.migrate_patterns()
         self.migrate_task_improvements()
         self.migrate_inspections()
+        self.migrate_quality()
         self.migrate_attribution()
         self.migrate_agent_identity()
 
@@ -128,6 +132,7 @@ class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, Dele
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
         db.row_factory = sqlite3.Row
+        db.create_function("agent_key", 1, public_agent, deterministic=True)
         db.execute("PRAGMA foreign_keys=ON")
         try:
             with db:
@@ -155,13 +160,23 @@ class Store(TaskStore, TaskImprovementStore, InspectionStore, PatternStore, Dele
                 saved["outcome_conflict"] = True
             return saved
 
-    def import_traces(self, traces: list[Trajectory]):
+    def import_traces(self, traces: list[Trajectory], *, details=False):
         """Atomically preserve existing verdicts and identify conflicts to the caller."""
         conflicts = []
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            first = db.execute('SELECT COALESCE(MAX(rowid),0) FROM traces').fetchone()[0]
             ids = [self._insert_trace(db, trace, conflicts=conflicts) for trace in traces]
+            stored = version_rows(db, ids, details=details)
+            if details:
+                added = {r[0] for r in db.execute('SELECT id FROM traces WHERE rowid>?', (first,))}
         result = {"trace_ids": ids}
+        versions = {r['id']: r['agent_version'] for r in stored}
+        different = [tid for tid, trace in zip(ids, traces) if trace.agent_version and versions[tid] != trace.agent_version]
+        if different:
+            result['version_conflicts'] = list(dict.fromkeys(different))
+        if details:
+            result.update(items=[{**row, 'added': row['id'] in added} for row in stored], added=len(added))
         if conflicts:
             result["outcome_conflicts"] = list(dict.fromkeys(conflicts))
         return result

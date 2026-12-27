@@ -48,5 +48,7 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 ## 运行、结果与验证
 
+[质量跟踪](../../backend/tracelens/quality/projection.py)在读取报告时仅汇总已完成且有得分的工具效率和异常恢复维度，分别显示覆盖数。缺少评估不补零，不改变 TRACE-S 的判分或模型请求。[覆盖口径测试](../../backend/tests/test_quality.py)
+
 - `trace-s-v8` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。交付回归覆盖累积快照、外置消息块、受控模型回退、跨轮和后续工具活动。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 - 回归覆盖档位边界、1021 步合成长轨迹的定向补评，以及 114 次调用的 GDEClaw 归档。归档测试核对读取 64 次正文、完整保留可装入批次的长报文、解析有效引用，以及区分缺失引用和超预算正文。 [过程评估回归](../../backend/tests/test_trace_quality.py) · [GDEClaw ZIP 回归](../../backend/tests/test_gdeclaw_archive.py)

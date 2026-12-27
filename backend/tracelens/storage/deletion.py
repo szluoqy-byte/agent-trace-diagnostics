@@ -66,10 +66,10 @@ class DeletionStore:
         task = db.execute('SELECT kind FROM analysis_tasks WHERE id=?', (task_id,)).fetchone()
         if not task:
             raise LookupError('分析任务不存在')
-        if task['kind'] == 'improvement':
+        if task['kind'] in ('improvement', 'discovery'):
             if db.execute("SELECT 1 FROM task_improvements WHERE id=? AND status IN ('queued','running')",
                           (task_id,)).fetchone():
-                raise ValueError('改进建议正在排队或生成，请完成后再删除。')
+                raise ValueError('任务正在排队或运行，请完成后再删除。')
         elif task['kind'] == 'inspection':
             if db.execute("SELECT 1 FROM inspection_items WHERE task_id=? AND status IN ('queued','running')",
                           (task_id,)).fetchone():

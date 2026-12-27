@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from tracelens.config import ARCHIVE_IMPORT_MAX_BYTES
 
+from .agent_identity import reported_version
 from .identity import fingerprint as fingerprint
 from .models import Message, OriginalFile, Trajectory
 from .originals import retain_json
@@ -87,6 +88,8 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
         if workbench and len(traces) == 1 and not binary.stores_file and traces[0].original_file is None:
             extension = "zip" if ".zip" in binary.extensions and content.startswith(b"PK") else "bin"
             traces[0].original_file = OriginalFile(extension=extension, content=content)
+        for trace in traces:
+            trace.agent_version = trace.agent_version or reported_version(trace)
         return traces
     encoding = "utf-16" if content.startswith((BOM_UTF16_LE, BOM_UTF16_BE)) else "utf-8-sig"
     try:
@@ -119,6 +122,8 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
         converted = adapter.bind(adapter.convert_batch(batch, filename))
         if workbench:
             retain_json(adapter, converted, batch, content if len(batch) == len(records) else None, jsonl)
+        for trace in converted:
+            trace.agent_version = trace.agent_version or reported_version(trace, batch[0] if len(batch) == 1 else None)
         traces.extend(converted)
     for index, (adapter, record) in enumerate(singles, 1):
         name = filename if len(records) == 1 else f"{filename}:{index}"
@@ -126,6 +131,8 @@ def parse_upload(content: bytes, filename: str, *, workbench=False,
             converted = adapter.bind(adapter.convert(record, name))
             if workbench:
                 retain_json(adapter, converted, [record], content if len(records) == 1 else None, jsonl)
+            for trace in converted:
+                trace.agent_version = trace.agent_version or reported_version(trace, record)
             traces.extend(converted)
         elif workbench:
             raise ValueError(workbench_format_error())

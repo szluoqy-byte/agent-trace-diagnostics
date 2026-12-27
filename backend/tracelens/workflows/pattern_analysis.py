@@ -68,7 +68,8 @@ def project_trace(trace, job, report, review):
         item['state'] = 'unsupported'
     elif decision == 'rejected':
         item['state'] = 'rejected'
-    elif comparison_state and review_status(comparison_state, decision) not in {'modified', 'confirmed', 'waived'}:
+    elif (comparison_state or report.get('attribution_warning')) and review_status(
+            comparison_state, decision, needs_review=report.get('attribution_warning')) not in {'modified', 'confirmed', 'waived'}:
         item['state'] = 'comparison_pending'
     elif decision in {'modified', 'confirmed'} and (review.get('critical_step') != step or
             normalized(review.get('category')).casefold() != category.casefold()):

@@ -5,6 +5,8 @@ import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel} from '../../types'
 import {useEffect,useRef,useState} from 'react'
 import {FileCheck} from 'lucide-react'
+import {ImportVersions} from '../traces/VersionEditor'
+import {releaseValues,unversioned,type Versions} from '../traces/versions'
 import TraceFilePicker from '../traces/TraceFilePicker'
 import {uiText} from '../../branding'
 import {api,post} from '../../api'
@@ -34,6 +36,7 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
   const [modelId,setModelId]=useState(original?.model_connection_id??(typeof savedModel==='string'?savedModel:''))
   const models=useDiagnosisModels(modelId)
   const canStart=!!models.selected&&!models.error
+  const [versions,setVersions]=useState<Versions>({})
   const [files,setFiles]=useState<File[]>([]),[preview,setPreview]=useState<ImportPreview|null>(null),[excluded,setExcluded]=useState<string[]>([])
   const [fallback,setFallback]=useState(''),[parsing,setParsing]=useState(false),[error,setError]=useState('')
   const [deviation,setDeviation]=useState('')
@@ -43,7 +46,7 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
   async function parse(next:File[], nextExcluded:string[]) {
     setSubmitError('')
     if(!next.length){
-      setFiles([]);setPreview(null);setExcluded([]);setFallback('');setDeviation('');setError('')
+      setFiles([]);setPreview(null);setVersions({});setExcluded([]);setFallback('');setDeviation('');setError('')
       return
     }
     const id=++generation.current
@@ -82,14 +85,14 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
   const libraryRunning = library?.items.some(row => isAnalyzing(row.diagnosis))
   const suggested=original?copyName(original.name):diagnosisName(library?.items??rows,included)
   const name=customName?.trim()||suggested
-  const valid=total>0&&!unknown&&!libraryUnknown&&!invalid&&!parsing&&!models.loading&&!models.missing&&!models.error
+  const valid=total>0&&!rows.some(r=>versions[r.id]?.trim()===unversioned)&&!unknown&&!libraryUnknown&&!invalid&&!parsing&&!models.loading&&!models.missing&&!models.error
   const failed=library?library.items.filter(r=>r.outcome==='failed').length:source?original?.counts.business_failed??0:rows.filter(r=>r.outcome==='failed'||r.outcome==='unknown'&&fallback==='failed').length
   const succeeded=library?library.items.filter(r=>r.outcome==='succeeded').length:source?original?.counts.business_succeeded??0:rows.filter(r=>r.outcome==='succeeded'||r.outcome==='unknown'&&fallback==='succeeded').length
   async function create(start:boolean){
     if(!valid||busy||(start&&(!canStart||libraryRunning)))return
     setSubmitError('')
     const note = hasUnknown && fallback === 'failed' ? deviation.trim() : ''
-    const inputs=library?{trace_ids:library.items.map(row=>row.id),reject_active:true}:source?{source_task_id:source}:{preview_id:preview!.id,excluded_files:excluded,unknown_outcome:fallback,...(note ? {unknown_outcome_deviation:note} : {})}
+    const inputs=library?{trace_ids:library.items.map(row=>row.id),reject_active:true}:source?{source_task_id:source}:{preview_id:preview!.id,...(Object.keys(versions).length?{agent_versions:releaseValues(rows,versions)}:{}),excluded_files:excluded,unknown_outcome:fallback,...(note ? {unknown_outcome_deviation:note} : {})}
     const result=await action(()=>post<{task_id:string;run_id:string|null}>('/tasks',{name,prompt_language:promptLanguage,diagnosis_mode:diagnosisMode,model_connection_id:models.selected?.id,
       ...inputs,...(library?.inspectionId?{inspection_task_id:library.inspectionId}:{}),start}),
       start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
@@ -116,7 +119,7 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
           {library ? total?<details className="library-inputs" open={total<=5}>
             <summary>已选 {total} 条轨迹</summary>
             <ul>{library.items.map(row=><li key={row.id}><span>{row.title}</span>
-              <span className="muted">{formatLabel(row.input_format??'')}</span>
+              <span className="muted">{[row.agent_name,row.agent_version,formatLabel(row.input_format??'')].filter(Boolean).join(' · ')}</span>
               <span>{row.outcome==='failed'?'业务失败':row.outcome==='succeeded'?'业务成功':'结果未知'}</span>
             </li>)}</ul>
           </details>:<p className="muted">返回轨迹库重新选择轨迹。</p>
@@ -154,6 +157,8 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
                 })}</tbody>
               </table>
             </div>
+            {rows.length?<ImportVersions key={preview.id+':'+excluded.join(',')} rows={rows} values={versions}
+              agents={preview.agents??[]} onChange={setVersions} disabled={busy||parsing}/>:null}
             {hasUnknown?<>
               <label className="ws-outcome-label">补充缺失的业务结果
                 <select value={fallback} onChange={e=>setFallback(e.target.value)}>

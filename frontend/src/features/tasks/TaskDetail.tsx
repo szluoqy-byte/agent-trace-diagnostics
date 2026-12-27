@@ -1,7 +1,8 @@
+import {trackTask} from '../quality/navigation'
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
-import {improvementPath} from '../improvements/improvements'
+import {improvementPath,openDiscovery} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
@@ -91,16 +92,22 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
   const rerunLabel=single?'重新分析任务（1 条）':`重新分析全部（${task.input_count} 条）`
   const successOnly=task.input_count>0&&task.counts.business_succeeded===task.input_count
   const mode=(run?.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug'
-  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>轨迹诊断</span></div>
+  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>轨迹诊断</span>
+    <a href={trackTask(id)} title="查看所属 Agent 版本的业务结果与最新诊断">质量跟踪</a></div>
     <div className="ws-heading">
       <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{displayTaskName(task.name)}</h1><Badge value={run?.status??task.status}/></div>
+      <div className="ws-actions">
+      {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>查看本轮发现</a>:null}
+      {run&&!successOnly&&run.counts.completed>0?<button className={task.discovery?'secondary':'primary'} disabled={busy||active}
+        title="以本轮诊断为范围，先核对归因证据" onClick={()=>openDiscovery({source_task_id:id,source_run_id:run.id})}>发现共性问题</button>:null}
       <TaskActions kind="diagnosis" id={id} name={task.name}
         exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
         blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}
-        primary={run&&!run.read_only?<button type="button" className="primary" disabled={busy||active} onClick={openStart}
+        primary={run&&!run.read_only?<button type="button" className={successOnly||!run.counts.completed?'primary':'secondary'} disabled={busy||active} onClick={openStart}
           title={active?'请等待当前分析和建议生成结束':undefined}>
           <RotateCcw size={16} aria-hidden="true"/>{rerunLabel}
         </button>:null}/>
+      </div>
     </div>
   {run?<div className="ws-run-row">
     <span className="muted">{successOnly?'过程质量评估':diagnosisDepthLabel(mode,true)} · {String(run.config.model||'历史配置')} · {dateLabel(run.created_at)}</span>
@@ -249,6 +256,8 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
     <strong aria-live="polite">已选 {selected.length} 条</strong>
     {selected.length?<div className="ws-actions">
       <button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>
+      {showDiagnosis?<button className="secondary small" disabled={selectionBusy}
+        onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>从所选诊断发现问题</button>:null}
       {showDiagnosis?<button className="secondary small" disabled={selectionBusy||readonly} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
       <a className="secondary small" href={exportSelected} download>导出所选</a>
     </div>:null}
@@ -261,7 +270,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
     <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="任务轨迹表格" tabIndex={0}>
       <table className="ws-trace-table">
         <thead><tr>
-          <th aria-label="选择"/><th>轨迹 / 来源</th><th>Agent</th><th>业务结果</th><th>诊断状态</th>
+          <th aria-label="选择"/><th>轨迹 / 来源</th><th>Agent / 版本</th><th>业务结果</th><th>诊断状态</th>
           {showDiagnosis?<><th>关键步骤</th><th>诊断结论</th><th>人工复核</th></>:null}
           <th className="ws-trace-actions-column">操作</th>
         </tr></thead>
@@ -276,7 +285,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
             }}>{r.title}</a>
             <small>{formatLabel(r.input_format)} · {r.steps} 条消息</small>
           </td>
-          <td className="ws-agent-cell">{r.agent_name||<span className="muted">未识别</span>}</td>
+          <td className="ws-agent-cell">{r.agent_name||<span className="muted">未识别</span>}<small>{r.agent_version||'未标注'}</small></td>
           <td><Badge value={r.outcome}>{r.outcome==='failed'?'业务失败':r.outcome==='succeeded'?'业务成功':'结果未知'}</Badge></td>
           <td>
             <Badge value={r.diagnosis}>{r.analysis_kind==='process_quality'&&r.diagnosis==='completed'?'已评估':diagnosisStatus[r.diagnosis]}</Badge>

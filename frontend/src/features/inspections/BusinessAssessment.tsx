@@ -3,7 +3,7 @@ import {ArrowRight,CheckCircle2} from 'lucide-react'
 import {dateLabel,post} from '../../api'
 import {Dialog} from '../../components/Dialog'
 import type {Evidence} from '../../types'
-import {useWorkspace} from '../../workspace'
+import {tracePath,useWorkspace} from '../../workspace'
 import {businessOutcomes,isAnalyzing} from '../traces/libraryState'
 import {adoptedCurrent,apiPath,inspectionReviews,type Adoption,type Assessment,type Decided,type InspectionItem} from './inspections'
 
@@ -82,7 +82,8 @@ export function AdoptionActions({taskId,item,draft,diagnose,notes,setNotes,onRes
   if(item.review?.adoption)return <footer className="inspection-review">
     <div><CheckCircle2 size={17}/><strong>{inspectionReviews[item.review.decision]}</strong>
       <time>{dateLabel(item.review.created_at)}</time>
-      {adoptedCurrent(item)&&!noDiagnosis(item.current_outcome)?
+      {item.diagnosis_task_id?<a className="secondary" href={'#'+tracePath(item.diagnosis_task_id,item.trace_id,new URLSearchParams())}>
+        {item.diagnosis==='completed'?'查看本条诊断':'查看诊断进度'}</a>:adoptedCurrent(item)&&!noDiagnosis(item.current_outcome)?
         <button className="primary" disabled={blocked} onClick={()=>diagnose(item.review?.adoption)}>新建诊断任务</button>:null}
     </div>
   </footer>

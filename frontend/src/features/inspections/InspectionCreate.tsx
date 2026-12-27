@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react'
 import {ListChecks, Plus, RefreshCw} from 'lucide-react'
 import {api,post} from '../../api'
+import {StandardDialog} from '../quality/QualityDialogs'
 import {Badge,useResource,useWorkspace} from '../../workspace'
 import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from '../tasks/TaskControls'
 import DiagnosisModelField,{useDiagnosisModels} from '../tasks/DiagnosisModelField'
@@ -24,6 +25,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
   const [ids,setIds]=useState(()=>original?.items.map(row=>row.trace_id)??selection?.ids??[])
   const [picker,setPicker]=useState(false)
   const [editing,setEditing]=useState<InspectionSource>()
+  const [standards,setStandards]=useState(false)
   const [custom,setName]=useState<string|null>(null)
   const [model,setModel]=useState(original?.model_connection_id??'')
   const [language,setLanguage]=useState<'zh'|'en'>(original?.prompt_language??'zh')
@@ -48,6 +50,8 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
   }
   const items=preview?.items??[]
   const included=items.filter(item=>!item.skipped)
+  const agents=[...new Map(included.flatMap(item=>item.standard_agent&&!item.linear_error?
+    [[item.standard_agent,{key:item.standard_agent,name:item.agent_name||'未命名 Agent'}] as const]:[])).values()]
   const skipped=items.length-included.length
   const suggested=original?copyName(original.name):items.length?diagnosisName(items)+' · 智能质检':'智能质检'
   const ready=!!included.length&&!busy&&!editing&&!models.loading
@@ -73,6 +77,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
           {original?<p className="ws-info">复制自「{original.name}」。将按轨迹库当前的业务分析重新确定质检范围。</p>:null}
           <div className="ws-actions">
             <button className="secondary" disabled={busy} onClick={()=>setPicker(true)}><Plus size={15}/>{ids.length?'重新选择轨迹':'选择轨迹'}</button>
+            {agents.length?<button className="secondary" disabled={busy} onClick={()=>setStandards(true)}>验收标准</button>:null}
             {preview?<span className="muted">已选 {items.length} 条，待质检 {included.length} 条，跳过 {skipped} 条</span>:null}
           </div>
           {loadError?<p role="alert" className="error-inline">{loadError}</p>:ids.length&&!preview?<p role="status">正在检查业务分析…</p>:null}
@@ -82,10 +87,12 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
               <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="质检范围明细">
                 <table><thead><tr><th>轨迹 / Agent</th><th>业务结果</th><th>质检安排</th><th>操作</th></tr></thead>
                   <tbody>{items.map(item=><tr key={item.trace_id}>
-                    <td>{item.title}<small>{item.agent_name||'未识别 Agent'}</small></td>
+                    <td>{item.title}<small>{item.agent_name||'未识别 Agent'} · {item.agent_version||'未标注'}</small></td>
                     <td><Badge value={item.outcome}>{businessOutcomes[item.outcome]}</Badge></td>
                     <td>{item.skipped?<details><summary>跳过 · 已有业务分析</summary><p>{item.business_analysis}</p></details>:
-                      item.linear_error?<span title={item.linear_error}>证据不足 · 不调用模型</span>:<>待质检</>}</td>
+                      item.linear_error?<span title={item.linear_error}>证据不足 · 不调用模型</span>:
+                      item.acceptance_standard?<details><summary>待质检 · 验收标准 v{item.standard_revision}</summary>
+                        <p>{item.acceptance_standard}</p></details>:<>待质检</>}</td>
                     <td><button className="text-button" disabled={busy||isAnalyzing(item.diagnosis)} onClick={()=>setEditing(item)}>
                       {item.outcome==='unknown'?'补充':'编辑'}业务结果</button></td>
                   </tr>)}</tbody>
@@ -114,10 +121,11 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
         </dl>
         {error?<p role="alert" className="error-inline">{error}</p>:null}
         <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label="创建并开始质检"/>
-        <p className="ws-help">预览和保存草稿不调用模型。启动后，质检模型会收到待检轨迹的任务要求、业务结果和执行记录节选。已跳过的轨迹不会发送。</p>
+        <p className="ws-help">预览和保存草稿不调用模型。启动后，质检模型会收到待检轨迹的任务要求、业务结果、执行记录节选及已配置的验收标准。已跳过的轨迹不会发送。</p>
       </aside>
     </div>
     {picker?<TracePicker kind="inspection" initialIds={ids} onClose={()=>setPicker(false)} onConfirm={next=>{setPicker(false);refresh(next)}}/>:null}
+    {standards?<StandardDialog agents={agents} agent="all" onClose={()=>setStandards(false)} onSaved={()=>refresh()}/>:null}
     {editing?<TraceOutcomeDialog targets={[outcomeTarget(editing)]} onClose={()=>{setEditing(undefined);refresh()}}/>:null}
   </>
 }

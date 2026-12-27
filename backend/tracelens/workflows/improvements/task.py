@@ -8,10 +8,10 @@ from tracelens.contracts import Contract
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import log_event
 
-from .grouping import discover, evidence
+from ..discovery.grouping import discover, evidence
 from .legacy import Suggestion, generate_direct
-from .model import improvement_model
-from .scope import sample_cases
+from ..issue_model import improvement_model
+from ..discovery.scope import sample_cases
 
 ADVICE_LIMIT = 10
 GROUPS_PER_CALL = 4
@@ -45,6 +45,16 @@ PROMPTS = {
 }
 SCHEMA = ('{"suggestions":[{"group_id":"%s","priority":"%s","problem":"...","change":"...",'
           '"verification":"...","evidence_ids":["%s"]}],"insufficient_group_ids":[]}')
+
+EVIDENCE_RULES = {
+    'zh': ('\n问题标题和归组解释 basis 用于定位，不能作为独立证据。problem 只陈述诊断和引文支持的执行事实，区分业务方的验收判断。'
+           '局部节选不能证明其他动作未发生、控制措施不存在或产物已经送达。对既有实现、因果关系和处理次数不明的部分，'
+           '在 change 中先说明应检查的记录，再给条件式修改建议。用自然语言表达不确定性，不输出内部状态码。'),
+    'en': ('\nGroup labels and basis are hypotheses, not independent evidence. Ground behavior in diagnoses and quotes. '
+           'Separate acceptance judgments. Excerpts cannot prove absence of actions, safeguards, or successful delivery. '
+           'For uncertain behavior, counts or causality, identify what records to check first and make changes conditional. '
+           'Express uncertainty in plain language without internal status codes.'),
+}
 
 
 class GroupSuggestion(Suggestion):
@@ -96,6 +106,7 @@ def advice_inputs(groups, cases, prior):
         if group == previous.get(key):
             reusable.add(key)
         pending.append({'id': key, 'label': group['label'], 'priority': group['priority'],
+                        **({'basis': group['basis']} if group.get('basis') else {}),
                         'member_count': len(group['member_ids']), 'evidence': [evidence(item) for item in reps]})
     saved = {s['group_id']: s for s in prior.get('suggestions', []) if s['group_id'] in reusable}
     insufficient = reusable.intersection(prior.get('insufficient_group_ids', []))
@@ -106,7 +117,14 @@ def advice_inputs(groups, cases, prior):
 async def generate_grouped(model, agent, goal, prior):
     name = agent['agent']['name']
     cases = {c['id']: c for c in agent['samples']}
-    groups, unassigned, failed, error = await discover(model, name, cases, prior)
+    if 'issues' in agent:
+        # The membership and priority belong to the discovery. Even a single case
+        # uses the group contract, including on retries and regenerations.
+        groups = [dict(group) for group in agent['issues']]
+        unassigned, failed, error = [], [], None
+    else:
+        # Compatibility with reports frozen before independent discovery.
+        groups, unassigned, failed, error = await discover(model, name, cases, prior)
     pending, suggestions, insufficient = advice_inputs(groups, cases, prior)
     batch_size = min(GROUPS_PER_CALL, max(1, model.settings.max_tokens // 900))
     failed_groups = []
@@ -116,7 +134,8 @@ async def generate_grouped(model, agent, goal, prior):
         first = batch[0]
         example = SCHEMA % (first['id'], first['priority'], first['evidence'][0]['id'])
         try:
-            result = await model.ask(PROMPTS[model.language] + '\n' + example, payload,
+            rules = EVIDENCE_RULES[model.language] if 'issues' in agent else ''
+            result = await model.ask(PROMPTS[model.language] + rules + '\n' + example, payload,
                                      lambda data: validate_suggestions(data, batch), 'suggestions')
         except ModelError as exc:
             error = str(exc)
@@ -137,14 +156,16 @@ async def generate_grouped(model, agent, goal, prior):
     return {
         'status': status, 'groups': groups, 'unassigned_ids': unassigned, 'failed_ids': failed,
         'insufficient_group_ids': sorted(insufficient), 'failed_group_ids': failed_groups,
-        'suggestions': [{**suggestions[g['id']], 'priority': g['priority']} for g in groups if g['id'] in suggestions],
+        'suggestions': [{**suggestions[g['id']], 'priority': g['priority'],
+                         **({'issue_key': g['issue_key']} if g.get('issue_key') else {})}
+                        for g in groups if g['id'] in suggestions],
         **({'error': notice} if notice else {}),
     }
 
 
 async def generate_agent_suggestions(agent, goal, settings, *, grouped=True, prior=None):
     async with improvement_model(settings) as model:
-        if grouped and len(agent['samples']) > 1:
+        if 'issues' in agent or (grouped and len(agent['samples']) > 1):
             result = await generate_grouped(model, agent, goal, prior or {})
         else:
             payload = {'agent': agent['agent']['name'], 'goal': goal, 'eligible_trace_count': agent['count'],

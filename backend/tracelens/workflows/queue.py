@@ -12,7 +12,8 @@ from tracelens.observability import CURRENT, log_event, log_exception, log_scope
 from tracelens.trajectories.models import Trajectory
 from tracelens.storage.business_results import with_analysis_business
 from tracelens.workflows.improvements.task import generate_agent_suggestions
-from tracelens.workflows.improvements.scope import PROMPT_VERSION
+from tracelens.workflows.discovery.scope import PROMPT_VERSION
+from tracelens.workflows.discovery.task import DISCOVERY, discover_issues
 
 class JobQueue:
     def __init__(self, store, settings):
@@ -111,7 +112,8 @@ class JobQueue:
                 raise ModelError('该历史轨迹不可执行质检。')
             with log_scope(connection_id=job['config'].get('model_connection_id'),
                            prompt_language=execution.prompt_language):
-                report = await inspect_trace(trace, execution)
+                extra = {'acceptance_standard': job['acceptance_standard']} if job.get('acceptance_standard') else {}
+                report = await inspect_trace(trace, execution, **extra)
             return self.store.finish_inspection(job, result=report)
         except asyncio.CancelledError:
             self.store.finish_inspection(job, error='服务停止，质检已中断，可重试。')
@@ -183,6 +185,8 @@ class JobQueue:
     async def task_improvement(self, job):
         results = job['results']
         report_id = job['id']
+        discovery = job['snapshot'].get('version') == DISCOVERY
+        operation = '共性问题发现' if discovery else '改进建议生成'
         try:
             execution = run_settings(self.store, self.settings, job['config'])
             if not execution.ready:
@@ -193,10 +197,13 @@ class JobQueue:
                 if prior.get('status') == 'completed':
                     continue
                 try:
-                    result = await generate_agent_suggestions(
-                        agent, job['snapshot']['goal'], execution, prior=prior,
-                        grouped=job['snapshot'].get('version') == PROMPT_VERSION,
-                    )
+                    if discovery:
+                        result = await discover_issues(agent, execution, prior)
+                    else:
+                        result = await generate_agent_suggestions(
+                            agent, job['snapshot']['goal'], execution, prior=prior,
+                            grouped=job['snapshot'].get('version') == PROMPT_VERSION,
+                        )
                 except ModelError as exc:
                     result = {'status': 'failed', 'error': str(exc), 'usage': exc.usage}
                     log_exception("improvement.group_failed", exc, level="WARNING")
@@ -217,10 +224,10 @@ class JobQueue:
                       failed_count=sum(result['status'] == 'failed' for result in results.values()))
             return status
         except asyncio.CancelledError:
-            self.store.update_task_improvement(report_id, results, status='failed', error='服务停止，建议生成已中断，可重试。')
+            self.store.update_task_improvement(report_id, results, status='failed', error=f'服务停止，{operation}已中断，可重试。')
             raise
         except Exception as exc:
-            message = str(exc) if isinstance(exc, ModelError) else '任务改进建议生成失败，请检查服务日志后重试。'
+            message = str(exc) if isinstance(exc, ModelError) else f'{operation}失败，请检查服务日志后重试。'
             self.store.update_task_improvement(report_id, results, status='failed', error=message)
             log_exception("job.failed", exc, level="WARNING" if isinstance(exc, ModelError) else "ERROR")
             return "failed"
