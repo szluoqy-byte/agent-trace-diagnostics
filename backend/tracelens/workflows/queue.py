@@ -205,7 +205,7 @@ class JobQueue:
                             grouped=job['snapshot'].get('version') == PROMPT_VERSION,
                         )
                 except ModelError as exc:
-                    result = {'status': 'failed', 'error': str(exc), 'usage': exc.usage}
+                    result = {**(prior if discovery else {}), 'status': 'failed', 'error': str(exc), 'usage': exc.usage}
                     log_exception("improvement.group_failed", exc, level="WARNING")
                 # A failed retry must not erase previously validated suggestions.
                 usage = {field: (prior.get('usage') or {}).get(field, 0) + (result.get('usage') or {}).get(field, 0)

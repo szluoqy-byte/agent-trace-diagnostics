@@ -76,14 +76,12 @@ def compare(current, baseline):
 def issue_groups(current, baseline, followed):
     """Count assigned diagnoses within an Agent. Missing or untested is never zero hits."""
     meta = dict(followed)
-    tasks = defaultdict(set)
     evidence = defaultdict(set)
     scopes = [current['rows'], baseline['rows'] if baseline else []]
     for rows in reversed(scopes):
         for row in rows:
             for item in row['issues']:
                 key = item['key']
-                tasks[row['agent'], item['discovery_id']].add(key)
                 evidence[row.get('agent_version'), key].add(item['discovery_id'])
                 meta[key] = {k: item[k] for k in ('label', 'priority', 'discovery_id', 'member_count')}
                 meta[key].update(agent=row['agent'], agent_name=row['agent_name'], source_version=row.get('agent_version', ''))
@@ -93,16 +91,15 @@ def issue_groups(current, baseline, followed):
         for row in rows:
             for item in row['issues']:
                 counts[item['key']] += 1
-                # Count a miss only for a grouped diagnosis that took part in
-                # this discovery, or actually saw the historical candidate.
-                known = tasks[row['agent'], item['discovery_id']]
-                observed.update(known.union(row.get('tested', [])))
+                # A retained member was never compared with problems first
+                # discovered in a later batch. Publishing it again is not a test.
+                observed.update({item['key'], *row.get('tested', [])})
         hits.append(counts)
         coverage.append(observed)
     keys = sorted(meta, key=lambda k: (k not in followed, -hits[0][k], -hits[1][k], meta[k]['label']))
     for key, item in meta.items():
-        # A release can receive evidence from several discoveries, or lose members after
-        # corrections. Never represent one historical recommendation as covering the union.
+        # Current counts may shrink immediately after a correction. A frozen
+        # report and its advice continue to describe the original membership.
         actual = hits[0][key] or hits[1][key]
         sources = evidence[item.get('source_version'), key]
         item['needs_refresh'] = bool(actual and (len(sources) != 1 or item['member_count'] != actual))

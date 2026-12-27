@@ -191,7 +191,8 @@ def test_review_evidence_is_shared_across_surfaces_and_uses_the_original_snapsho
     assert exported["review_status"] == "waived" and exported["result"] == detail["result"]
     markdown = client.get(path + "/export?format=md").text
     assert "人工复核：免复核" in markdown
-    preview = client.post("/api/discovery-tasks/preview", json={"trace_ids": [trace_id]}).json()
+    release = {"agent": store.agent_catalog()[0]["key"], "agent_version": ""}
+    preview = client.post("/api/discovery-tasks/preview", json=release).json()
     record, = preview["records"]
     assert record["source"] == "ai" and not record.get("review_reasons")
     assert not quality_report(client)["current"]["rows"][0]["notes"]

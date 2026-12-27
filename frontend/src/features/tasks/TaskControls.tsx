@@ -25,7 +25,7 @@ export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}
     href={base+'?source='+encodeURIComponent(id)}><Copy size={15}/>复制任务</a>
 }
 
-type SelectionActions=Record<Exclude<TaskKind,'improvement'>,()=>void>
+type SelectionActions=Record<Exclude<TaskKind,'improvement'|'discovery'>,()=>void>
 
 export function NewTask({fromSelection,diagnosisBlock,disabled}:{
   fromSelection?:SelectionActions;diagnosisBlock?:string;disabled?:boolean
@@ -34,7 +34,7 @@ export function NewTask({fromSelection,diagnosisBlock,disabled}:{
     {taskKinds.map(kind=>{
       const label=taskKindNames[kind],Icon=taskIcons[kind]
       if(!fromSelection)return <a key={kind} href={creationPaths[kind]}><Icon size={16}/>{label}</a>
-      if(kind==='improvement')return null
+      if(kind==='improvement'||kind==='discovery')return null
       const reason=kind==='diagnosis'?diagnosisBlock:undefined
       return <button key={kind} type="button" onClick={fromSelection[kind]} disabled={disabled||!!reason}
         aria-label={label} aria-description={reason}>

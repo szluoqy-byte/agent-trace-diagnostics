@@ -1,6 +1,7 @@
-export type AdviceRef={id:string;name:string;status:string;suggested?:boolean}
+export type AdviceRef={id:string;name:string;status:string;suggested?:boolean;stale?:boolean}
 
 export function adviceTitle(task:AdviceRef){
+  if(task.stale)return '建议需更新'
   if(task.status==='draft')return '查看建议草稿'
   return task.suggested===false?'查看改进建议任务':'查看改进建议'
 }

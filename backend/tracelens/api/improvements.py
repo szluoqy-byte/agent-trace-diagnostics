@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import Field, model_validator
 
 from tracelens.contracts import Contract
+from tracelens.trajectories.models import AgentVersion
 from tracelens.api.diagnoses import job_detail
 from tracelens.api.records import require_job, require_trace
 from tracelens.trajectories.snapshots import trace_for_report
@@ -42,16 +43,48 @@ class ImprovementStart(Contract):
     restart: bool = False
 
 
-class ImprovementCreate(ImprovementScope):
+class DiscoveryScope(Contract):
+    agent: str = Field(pattern=r'^[a-f0-9]{64}$')
+    agent_version: AgentVersion
+    mode: Literal['update', 'rebuild', 'regroup'] = 'update'
+    regroup_keys: list[str] = Field(default_factory=list)
+
+    @model_validator(mode='after')
+    def check_regroup(self):
+        if (self.mode == 'regroup') != bool(self.regroup_keys) or len(set(self.regroup_keys)) != len(self.regroup_keys):
+            raise ValueError('局部重分组需要选择当前版本中的问题，且不能重复。')
+        return self
+
+
+class Publish(Contract):
+    current_id: str | None
+
+
+class ReportSettings(Contract):
     revision: str = Field(min_length=64, max_length=64)
     name: str = Field(min_length=1, max_length=100)
-    goal: str = Field(default='', max_length=1000)
     prompt_language: Literal['zh', 'en'] = 'zh'
     model_connection_id: str | None = Field(default=None, min_length=1, max_length=100)
     start: bool = True
 
 
+class ImprovementCreate(ImprovementScope, ReportSettings):
+    goal: str = Field(default='', max_length=1000)
+
+
+class DiscoveryCreate(DiscoveryScope, ReportSettings):
+    pass
+
+
 def register_improvements(router, store, settings, checked):
+    @router.get('/discovery-tasks/options')
+    def options(task: str | None = None):
+        return store.agent_catalog(task)
+
+    @router.post('/discovery-tasks/{task_id}/publish')
+    def publish(task_id: str, body: Publish):
+        return checked(lambda: store.publish_discovery(task_id, body.current_id))
+
     for kind in ('discovery', 'improvement'):
         register_reports(router, store, settings, checked, kind)
 
@@ -60,15 +93,18 @@ def register_reports(router, store, settings, checked, kind):
     path = '/' + kind + '-tasks'
     discovery = kind == 'discovery'
 
-    def resolve(body, goal=''):
-        if discovery and (body.discovery_id or goal):
-            raise HTTPException(422, '请从轨迹诊断结果发起共性挖掘，优化目标在生成建议时填写。')
+    def resolve(body):
+        if discovery:
+            return checked(lambda: store.discovery_scope(body.agent, body.agent_version, body.mode, body.regroup_keys))
         return checked(lambda: store.improvement_scope(
-            body.source_task_id, body.source_run_id, body.trace_ids, goal, discover=discovery,
+            body.source_task_id, body.source_run_id, body.trace_ids, getattr(body, 'goal', '').strip(),
             discovery_id=body.discovery_id, issue_keys=body.issue_keys))
 
+    request_type = DiscoveryScope if discovery else ImprovementScope
+    create_type = DiscoveryCreate if discovery else ImprovementCreate
+
     @router.post(path + '/preview')
-    def inspect_inputs(body: ImprovementScope):
+    def inspect_inputs(body: request_type):
         return preview(resolve(body))
 
     def configuration(model_id, language, start=True):
@@ -83,12 +119,20 @@ def register_reports(router, store, settings, checked, kind):
         return config
 
     @router.post(path)
-    def create(body: ImprovementCreate):
+    def create(body: create_type):
         if not body.name.strip():
             raise HTTPException(422, '请输入任务名称。')
-        config = configuration(body.model_connection_id, body.prompt_language, body.start)
-        scope = resolve(body, body.goal.strip())
+        scope = resolve(body)
+        if body.revision != scope['revision']:
+            raise HTTPException(409, '分析范围或证据已变化，请刷新后重新确认。')
+        local = discovery and not scope['plan']['model_count']
+        if local and not body.start:
+            raise HTTPException(409, '无需调用模型，请直接同步版本清单。')
+        config = ({'prompt_language': body.prompt_language, 'model': ''} if local else
+                  configuration(body.model_connection_id, body.prompt_language, body.start))
         task_id = checked(lambda: store.create_improvement(body.name.strip(), config, scope, body.revision, start=body.start))
+        if local:
+            return {'id': task_id, 'status': 'completed', 'reused': task_id == scope['plan']['base_id']}
         if not body.start:
             log_event(kind + '.draft_saved', task_id=task_id, trace_count=scope['included'])
             return {'id': task_id, 'status': 'draft'}

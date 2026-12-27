@@ -34,6 +34,10 @@ def work(tmp_path, provider):
     return app, app.state.store, calls, state
 
 
+def release(version='', **kwargs):
+    return {'agent': agent_key({'key': otel_trace().agent_identity.key}), 'agent_version': version, **kwargs}
+
+
 def prepare(client, path, scope, **extra):
     response = client.post(path + '/preview', json=scope)
     assert response.is_success, response.text
@@ -76,15 +80,15 @@ def test_pending_review_does_not_block_discovery_or_tracking(work, compressed):
     assert 'TrajDebug-S' in reasons[0]['message']
     assert ('压缩文本' if compressed else '没有提供') in reasons[0]['message']
     assert 'review_reasons' not in detail['result'] and 'review_reasons' not in store.job(job)['result']
-    for scope in (source, {'trace_ids': [tid]}):
-        preview = client.post(DISCOVER + '/preview', json=scope).json()
-        assert preview['included'] == 1 and preview['exclusions'] == {}
-        record, = preview['records']
-        assert record['source'] == 'ai_unsettled' and record['review_reasons'] == reasons
+    assert client.post(DISCOVER + '/preview', json=source).status_code == 422
+    preview = client.post(DISCOVER + '/preview', json=release()).json()
+    assert preview['included'] == 1 and preview['exclusions'] == {}
+    record, = preview['records']
+    assert record['source'] == 'ai_unsettled' and record['review_reasons'] == reasons
     row, = report(client)['current']['rows']
     assert row['eligible'] and row['notes'] == reasons
     assert not calls
-    path = create(client, DISCOVER, source)
+    path = create(client, DISCOVER, release())
     with TestClient(app) as client:
         result = finished(client, path)
         assert result['status'] == 'completed'
@@ -115,13 +119,11 @@ def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
     client = TestClient(app)
     ids = [diagnosed(client, store, otel_trace(f'{n:032x}'), f'{name} #{n}')[0]
            for n, name in enumerate(['超时未恢复', '超时未恢复', '未校验状态', '原因不明'], 1)]
-    success = sample(store, '正常', outcome='succeeded')
-    unknown = sample(store, '材料不足')
-    missing = sample(store, '无诊断', outcome='failed')
-    all_ids = [*ids, success, unknown, missing]
+    for n, outcome in enumerate(['succeeded', 'unknown', 'failed'], 5):
+        store.add_trace(otel_trace(f'{n:032x}').model_copy(update={'outcome': outcome}))
     before = report(client)
     assert not before['issues'] and sum(r['eligible'] for r in before['current']['rows']) == 4
-    path = create(client, DISCOVER, {'trace_ids': all_ids, 'source_run_id': None})
+    path = create(client, DISCOVER, release())
     assert not calls and not report(client)['issues']
     assert client.delete('/api/tasks/' + path.split('/')[-1]).status_code == 409
     with TestClient(app) as client:
@@ -134,9 +136,9 @@ def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
         assert all('outcome_deviation' in item for item in agent['samples'])
         grouped = data['results'][agent['key']]
         assert grouped['unassigned_ids'] == ['E4'] and not grouped.get('suggestions')
-        matched = client.post(DISCOVER + '/preview', json={'trace_ids': ids[::-1]}).json()
-        assert matched['existing']['id'] == data['id'] and len(calls) == 1
-        assert not client.post(DISCOVER + '/preview', json={'trace_ids': ids[:2]}).json().get('existing')
+        matched = client.post(DISCOVER + '/preview', json=release()).json()
+        assert matched['plan']['base_id'] == data['id'] and len(calls) == 1
+        assert client.post(DISCOVER + '/preview', json={'trace_ids': ids[:2]}).status_code == 422
         common, single = grouped['groups']
         assert common['basis'] and 'basis' not in single
         assert common['member_ids'] == ['E1', 'E2'] and single['member_ids'] == ['E3']
@@ -186,7 +188,7 @@ def test_same_agent_recurrence_is_explicit_and_unmeasured_is_not_a_fix(work):
         base = set_version(client, ids[:2], 'v1')
         current = set_version(client, ids[2:4], 'v2')
         set_version(client, ids[-1:], 'v3')
-        d1 = finished(client, create(client, DISCOVER, {'trace_ids': ids[:2]}))
+        d1 = finished(client, create(client, DISCOVER, release('v1')))
         issue, = report(client, agent_version=base)['issues']
         key = issue['key']
         follow = {'agent': 'all', 'label': '篡改名称', 'signal': key, 'follow': True}
@@ -194,12 +196,12 @@ def test_same_agent_recurrence_is_explicit_and_unmeasured_is_not_a_fix(work):
         assert client.put('/api/quality/follow', json=follow).is_success
         before = report(client, agent=issue['agent'], source='selection', trace_ids=ids[2:])['issues'][0]
         assert before['label'] == '未授权' and before['followed'] and before['observed'] == 0
-        d2 = finished(client, create(client, DISCOVER, {'trace_ids': ids[2:4]}))
+        d2 = finished(client, create(client, DISCOVER, release('v2')))
         assert d2['id'] != d1['id'] and payloads(calls)[1]['existing_groups'] == [{'id': 'H1', 'label': '未授权'}]
         item = report(client, agent_version=current, baseline=base)['issues'][0]
         assert (item['count'], item['observed'], item['previous'], item['previous_observed']) == (1, 2, 2, 2)
         assert item['key'] == key and item['discovery_id'] == d2['id']
-        finished(client, create(client, DISCOVER, {'trace_ids': ids[-1:]}))
+        finished(client, create(client, DISCOVER, release('v3')))
         after = report(client, source='selection', trace_ids=ids[-1:])['issues'][0]
         assert after['count'] == 0 and after['observed'] == 1
         assert client.put('/api/quality/follow', json={**follow, 'follow': False}).is_success
@@ -213,17 +215,18 @@ def test_stale_or_rejected_evidence_does_not_feed_new_advice_or_live_tracking(wo
     app, store, calls, _ = work
     client = TestClient(app)
     tid, job, origin = diagnosed(client, store, otel_trace(), '未校验金额')
-    scope = {'trace_ids': [tid]}
+    scope = release()
     body = prepare(client, DISCOVER, scope)
     store.add_review(job, {'decision': 'modified', 'critical_step': 0, 'summary': '金额重复提交', 'category': '操作'})
     assert client.post(DISCOVER, json=body).status_code == 409
     with TestClient(app) as client:
-        path = create(client, DISCOVER, origin, start=False)
+        path = create(client, DISCOVER, scope, start=False)
         assert client.get(path).json()['status'] == 'draft' and not calls
         assert client.post(path + '/start', json={'model_connection_id': 'environment'}).is_success
         result = finished(client, path)
         linked = client.get('/api/tasks/' + origin['source_task_id']).json()
-        assert linked['discovery'] == {'id': result['id'], 'name': result['name']}
+        assert not linked.get('discovery')
+        assert client.get(DISCOVER + '/options?task=' + origin['source_task_id']).json()[0]['key'] == scope['agent']
         assert payloads(calls)[0]['cases'][0]['summary'] == '金额重复提交'
         assert report(client)['issues'][0]['count'] == 1
         body = prepare(client, ADVICE, {'discovery_id': result['id']})
@@ -232,7 +235,7 @@ def test_stale_or_rejected_evidence_does_not_feed_new_advice_or_live_tracking(wo
         assert not report(client)['issues']
         assert client.get(path + '/traces/' + tid).json()['job']['reviews'][0]['data']['decision'] == 'modified'
         store.fill_trace_outcome(tid, 'failed', '用户更正了偏差', 0)
-        exclusion = client.post(DISCOVER + '/preview', json=origin).json()
+        exclusion = client.post(DISCOVER + '/preview', json=scope).json()
         assert exclusion['exclusions'] == {'business_outdated': 1}
         assert len(calls) == 1
 
@@ -248,8 +251,8 @@ def test_same_named_agents_never_share_a_catalog_or_members(work):
             'evidence': [{'step': 0, 'quote': store.trace(tid)['data']['messages'][0]['content'], 'original_matched': True}]})
         ids.append(tid)
     with TestClient(app) as client:
-        for tid in ids:
-            finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        for option in client.get(DISCOVER + '/options').json():
+            finished(client, create(client, DISCOVER, {'agent': option['key'], 'agent_version': ''}))
         assert len(calls) == 2 and not any(p['existing_groups'] for p in payloads(calls))
         issues = [issue for a in report(client)['agents'] for issue in report(client, agent=a['key'])['issues']]
         assert len({i['key'] for i in issues}) == 2 and {i['label'] for i in issues} == {'同样的表象'}
@@ -269,7 +272,7 @@ def test_partial_agent_is_not_published_until_its_membership_is_final(work, monk
     state['extra_request_reply'] = reject_second_batch
     with TestClient(app) as client:
         ids = [diagnosed(client, store, otel_trace(f'{i:032x}'), f'漏掉字段 #{i}')[0] for i in range(1, 4)]
-        path = create(client, DISCOVER, {'trace_ids': ids})
+        path = create(client, DISCOVER, release())
         partial = finished(client, path)
         result, = partial['results'].values()
         first, = result['groups']
@@ -293,9 +296,9 @@ def test_a_deleted_source_cannot_start_a_draft_or_link_to_another_discovery(work
     app, store, calls, _ = work
     with TestClient(app) as client:
         tid = diagnosed(client, store, otel_trace(), '未核对付款状态')[0]
-        original = finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        original = finished(client, create(client, DISCOVER, release()))
         draft = create(client, ADVICE, {'discovery_id': original['id']}, start=False)
-        second = finished(client, create(client, DISCOVER, {'trace_ids': [tid]}))
+        second = finished(client, create(client, DISCOVER, release(mode='rebuild')))
         assert second['advice'] == {}
         assert client.delete('/api/tasks/' + original['id']).is_success
         assert not client.get(draft).json()['has_discovery']
@@ -344,12 +347,11 @@ def test_mixed_versions_require_a_choice_and_correcting_one_keeps_frozen_reports
     set_version(client, ids[:2], 'alpha')
     set_version(client, ids[2:], 'beta')
     scope = {'trace_ids': ids}
-    mixed = client.post(DISCOVER + '/preview', json=scope).json()
-    assert mixed['agents'][0]['versions'] == ['alpha', 'beta']
-    response = client.post(DISCOVER, json=prepare(client, DISCOVER, scope))
-    assert response.status_code == 409 and '多个版本' in response.text and not calls
+    assert client.post(DISCOVER + '/preview', json=scope).status_code == 422
+    assert client.post(DISCOVER + '/preview', json={'agent': release()['agent']}).status_code == 422
+    assert not calls
     with TestClient(app) as client:
-        path = create(client, DISCOVER, {'trace_ids': ids[:2]})
+        path = create(client, DISCOVER, release('alpha'))
         original = finished(client, path)
         assert original['snapshot']['agents'][0]['agent_version'] == 'alpha'
         assert 'agent_version' not in json.dumps(payloads(calls))
@@ -358,7 +360,7 @@ def test_mixed_versions_require_a_choice_and_correcting_one_keeps_frozen_reports
         assert not report(client, agent_version='beta')['issues']
         advice = {'discovery_id': original['id'], 'issue_keys': [issue['key']]}
         draft = create(client, ADVICE, advice, start=False)
-        staged = prepare(client, DISCOVER, {'trace_ids': ids[1:2]})
+        staged = prepare(client, DISCOVER, release('alpha'))
         set_version(client, ids[1:2], 'beta', 'alpha')
         assert client.post(DISCOVER, json=staged).status_code == 409
         assert client.post(ADVICE + '/preview', json=advice).status_code == 409
@@ -371,7 +373,7 @@ def test_mixed_versions_require_a_choice_and_correcting_one_keeps_frozen_reports
         assert client.get(path).json()['snapshot'] == original['snapshot']
         assert len(calls) == 1
         # Re-publish using current membership. Historical matching can preserve the issue key.
-        second = finished(client, create(client, DISCOVER, {'trace_ids': ids[1:]}))
+        second = finished(client, create(client, DISCOVER, release('beta')))
         assert second['snapshot']['agents'][0]['agent_version'] == 'beta'
         fresh, = report(client, agent_version='beta')['issues']
         assert not fresh['needs_refresh'] and fresh['count'] == 2

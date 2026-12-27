@@ -1,5 +1,4 @@
 import {ArrowRight,CheckCircle2,Layers3,SearchCheck} from 'lucide-react'
-import {openDiscovery} from '../improvements/improvements'
 import {inspectionPath,openInspection} from '../inspections/inspections'
 import {releaseLink} from '../traces/versions'
 import type {TrackingReport} from '../quality/quality'
@@ -10,7 +9,7 @@ export default function DiscoveryStart({report}:{report:TrackingReport}){
   const choice=<a href={releaseLink('library',report.agent,agent_version)}>在轨迹库选择（最多 {libraryLimit} 条）</a>
   const tracking=releaseLink('quality',report.agent,agent_version)
   const failed=rows.filter(r=>r.outcome==='failed')
-  const ready=failed.filter(r=>r.eligible&&!isAnalyzing(r.diagnosis))
+  const ready=failed.filter(r=>r.eligible)
   const assessed=ready.length>0&&ready.every(r=>r.discovery_id)
   const missing=failed.filter(r=>!r.job_id&&!r.linear_error&&!isAnalyzing(r.diagnosis))
   const check=rows.find(r=>r.inspection_id&&!r.adopted&&r.inspection_decision!=='deferred'&&
@@ -43,7 +42,7 @@ export default function DiscoveryStart({report}:{report:TrackingReport}){
           <Layers3 size={22}/><h3>共性挖掘</h3>
           <strong>{ready.length} 条可用于归组</strong>
           <p>按触发条件、出错行为和改动位置归组。至少两条诊断支持的问题列为共性问题，单例单独展示。</p>
-          {ready.length>libraryLimit?choice:ready.length?<button className="primary" onClick={()=>openDiscovery({trace_ids:ready.map(r=>r.id)})}>{assessed?'重新归组':'共性挖掘'}</button>:
+          {ready.length?<span className="muted">{assessed?'已完成挖掘':'从页面上方开始挖掘'}</span>:
             <a href={tracking}>查看诊断进度</a>}
         </div>
       </div>

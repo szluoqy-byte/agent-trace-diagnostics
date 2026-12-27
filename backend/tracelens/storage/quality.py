@@ -100,7 +100,7 @@ def _scope(db, agent, version):
 
 def _public_scope(scope):
     # Matching and criterion digests are server-only. The browser only needs the pair basis.
-    private = {'case_key', 'task_key', 'goal_key', 'standard_key', 'observed', 'tested'}
+    private = {'case_key', 'task_key', 'goal_key', 'standard_key', 'observed', 'tested', 'evidence_digest'}
     public = {k: v for k, v in scope.items() if k != 'standards'}
     public['rows'] = [{k: v for k, v in row.items() if k not in private} for row in scope['rows']]
     return public

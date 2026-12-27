@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useMemo,useState} from 'react'
 import {Play,Plus,RotateCcw} from 'lucide-react'
 import {dateLabel,post} from '../../api'
 import {Badge,useResource,useWorkspace,type AnalysisTask} from '../../workspace'
@@ -10,6 +10,7 @@ import {Config,StartImprovement} from '../improvements/ImprovementDetail'
 import ScopeTable from '../improvements/ScopeTable'
 import {adviceLink} from './navigation'
 import VersionIssues from './VersionIssues'
+import PublicationBar from './PublicationBar'
 import {releaseLink} from '../traces/versions'
 import IssueBoard,{published} from './IssueBoard'
 import './discovery.css'
@@ -22,14 +23,15 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
   const [starting,setStarting]=useState(false)
   const {id,snapshot:scope,status}=report
   const running=active(status),draft=status==='draft'
-  const issues=published(report)
+  const issues=useMemo(()=>published(report),[report])
   const firstAdvice=issues.length?report.advice?.[issues[0].issue_key]:undefined
-  const sharedAdvice=firstAdvice?.status==='completed'&&issues.every(i=>report.advice?.[i.issue_key]?.id===firstAdvice.id)
-  const common=issues.filter(i=>i.cases.length>1)
+  const sharedAdvice=firstAdvice?.status==='completed'&&issues.every(i=>report.advice?.[i.issue_key]?.id===firstAdvice.id&&!report.advice[i.issue_key].stale)
+  const live=!report.publication||report.publication.state==='current'
+  const singles=issues.filter(i=>i.cases.length===1).length
   const results=Object.values(report.results)
   const assigned=issues.reduce((sum,issue)=>sum+issue.cases.length,0)
   const unassigned=results.reduce((n,item)=>n+(item.unassigned_ids?.length??0),0)
-  const incomplete=scope.included-assigned-unassigned
+  const ungrouped=scope.included-assigned
   const excluded=scope.total-scope.included
   const visible=draft?tabs.slice(1):tabs
   const tab=visible.find(t=>t.id===params.get('tab'))?.id??visible[0].id
@@ -63,30 +65,35 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动共性挖掘</button>:null}
       {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post('/discovery-tasks/'+id+'/retry'),'已提交重试，保留已归组的证据')}>
         <RotateCcw size={15}/>重试未完成归组</button>:null}
-      {status==='completed'&&issues.length>1?(sharedAdvice?
+      {live&&status==='completed'&&issues.length>1?(sharedAdvice?
         <a href={'#/tasks/improvements/'+firstAdvice.id} className="secondary">查看全部建议</a>:
-        <a href={adviceLink(id)} className="secondary">为全部问题生成建议</a>):null}
+        <a href={adviceLink(id)} className="secondary">{singles===issues.length?'为全部单例生成建议':
+          singles?'为全部问题生成建议（含单例）':'为全部问题生成建议'}</a>):null}
     </div>
-    {!draft&&!running?<section className="ws-surface discovery-totals" aria-label="挖掘结果">
-      <button disabled={!common.length} onClick={()=>update({tab:'',view:'',issue:'',agent:''})}><strong>{common.length}</strong>个共性问题
-        <small>{common.length?'覆盖 '+common.reduce((n,i)=>n+i.cases.length,0)+' 条失败轨迹':'暂未发现重复机制'}</small></button>
-      <button onClick={()=>update({tab:'',view:'single',issue:'',agent:''})} disabled={!issues.length||issues.length===common.length}>
-        <strong>{issues.length-common.length}</strong>个单例<small>尚无重复证据</small></button>
-      <button disabled={!assigned} onClick={()=>traces('assigned')}><strong>{assigned}</strong>条已归组
-        <small>查看问题与轨迹的对应关系</small></button>
-      {unassigned||incomplete?<button onClick={()=>traces('ungrouped')}><strong>{unassigned+incomplete}</strong>条未归组
-        <small>证据不足 {unassigned} 条{incomplete>0?' · 归组失败 '+incomplete+' 条':'，查看诊断原文'}</small></button>:null}
-      <button onClick={()=>traces('excluded')} disabled={!excluded}><strong>{excluded}</strong>条未纳入<small>{excluded?'查看排除原因':'所选轨迹均有有效归因'}</small></button>
-    </section>:null}
+    <PublicationBar report={report}/>
     {starting?<StartImprovement report={report} onClose={()=>setStarting(false)}/>:null}
     {report.error?<p className="error-inline" role="alert">{report.error}</p>:null}
     {results.some(r=>r.error)&&!running?<p role="alert" className="error-inline">{results.find(r=>r.error)?.error}</p>:null}
-    <Tabs id="discovery" label="共性挖掘任务内容" className="ws-tabs" items={visible} active={tab}
-      onChange={value=>update({tab:value,filter:'',page:'',search:'',problem:''})}/>
+    <div className="discovery-tabs">
+      <Tabs id="discovery" label="共性挖掘任务内容" className="ws-tabs" items={visible} active={tab}
+        onChange={value=>update({tab:value,filter:'',page:'',search:'',problem:''})}/>
+      {!draft&&!running?<div className="discovery-stats" role="group" aria-label="挖掘结果">
+        {tab==='results'&&scope.agents.length>1?<select aria-label="按 Agent 筛选问题" value={params.get('agent')??''}
+          onChange={e=>update({agent:e.target.value,view:'',issue:'',common:'',q:'',priority:''})}>
+          <option value="">全部 Agent</option>
+          {scope.agents.map(a=><option key={a.key} value={a.key}>{a.agent.name} · {a.agent_version||'未标注'}</option>)}
+        </select>:null}
+        {scope.agents.length>1?<span>任务总计</span>:null}
+        <button disabled={!assigned} onClick={()=>traces('assigned')}>{assigned} 条已归组</button>
+        {ungrouped>0?<button onClick={()=>traces('ungrouped')}>{ungrouped} 条未归组
+          {ungrouped>unassigned?'（归组失败 '+(ungrouped-unassigned)+' 条）':null}</button>:null}
+        <button disabled={!excluded} onClick={()=>traces('excluded')}>{excluded} 条未纳入</button>
+      </div>:null}
+    </div>
     <div className="ws-fit-route discovery-panel" role="tabpanel" id={'discovery-panel-'+tab} aria-labelledby={'discovery-tab-'+tab}>
       {tab==='traces'?<ScopeTable key={params.get('filter')??''} rows={scope.records??[]} report={report} params={params}/>:
         tab==='config'?<Config report={report}/>:running?<div className="ws-surface empty" role="status">
-          <h3>正在按失败机制归组</h3><p>已处理 {results.filter(r=>!r.retrying).length} / {scope.agents.length} 个 Agent。离开页面后任务会继续运行。</p>
+          <h3>正在按失败机制归组</h3><p>{scope.plan?'本次判断 '+scope.plan.model_count+' 条诊断，沿用 '+scope.plan.retained+' 条结果。':'正在分析诊断证据。'}离开页面后任务会继续运行。</p>
         </div>:<IssueBoard report={report} issues={issues} params={params} update={update}/>}
     </div>
   </div>

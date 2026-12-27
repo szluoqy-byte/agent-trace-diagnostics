@@ -1,28 +1,28 @@
-import {useLayoutEffect,useRef} from 'react'
-import {ChevronRight,RefreshCw} from 'lucide-react'
+import {useMemo} from 'react'
+import {RefreshCw} from 'lucide-react'
 import {useResource,useWorkspace,type AnalysisTask} from '../../workspace'
-import {openDiscovery,type Improvement} from '../improvements/improvements'
+import type {Improvement} from '../improvements/improvements'
 import {useVersionReport,VersionScope} from '../quality/VersionScope'
 import type {TrackedIssue,TrackingReport} from '../quality/quality'
 import {releaseLink} from '../traces/versions'
-import {isAnalyzing,libraryLimit} from '../traces/libraryState'
-import {IssueDetail,IssueTypeFilter,published} from './IssueBoard'
+import ReleaseActions from './ReleaseActions'
+import {IssueDetail,published} from './IssueBoard'
+import IssueExplorer from './IssueExplorer'
 import DiscoveryStart from './DiscoveryStart'
 import Ungrouped from './Ungrouped'
 import {adviceTitle,discoveryLink} from './navigation'
-
-const rank={high:0,medium:1,low:2}
-const priority={high:'高优先级',medium:'中优先级',low:'低优先级'}
 
 function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport;total:number}){
   const {version,refresh}=useWorkspace()
   const id=issue.discovery_id
   const {data,error}=useResource<Improvement>(id&&!issue.needs_refresh?'/discovery-tasks/'+encodeURIComponent(id):null,version)
+  const groups=useMemo(()=>data?published(data):[],[data])
   const rows=report.current.rows.filter(r=>r.issues.some(i=>i.key===issue.key))
   if(issue.needs_refresh){
-    return <section className="ws-surface discovery-detail" aria-label="问题详情">
-      <header><h2>{issue.label}</h2>
-        <p>当前版本有 {rows.length} 条相关诊断，成员与单次挖掘记录不一致。请更新归组后再为这些证据生成建议。</p>
+    return <section key={issue.key} className="ws-surface discovery-detail" aria-label="问题详情">
+      <header><div className="discovery-meta"><span className={issue.count>1?'discovery-common-tag':'discovery-single-tag'}>
+        {issue.count>1?'共性问题':'单例'}</span>需更新归组</div><h2>{issue.label}</h2>
+        <p>当前版本有 {rows.length} 条相关诊断，已排除失效证据。更新共性问题后可为当前成员生成建议。</p>
         <a href={releaseLink('quality',report.agent,report.current.agent_version,issue.key)}>跟踪问题</a></header>
       <div className="discovery-evidence-title"><h3>当前有效证据</h3></div>
       <div className="discovery-evidence">{rows.map(row=><article className="discovery-case" key={row.id}>
@@ -32,64 +32,12 @@ function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport
   }
   if(error)return <div className="ws-surface empty"><p role="alert">{error}</p><button onClick={refresh} className="secondary">刷新</button></div>
   if(!data)return <p role="status">正在读取诊断证据…</p>
-  const matching=published(data).find(group=>group.issue_key===issue.key)
+  const matching=groups.find(group=>group.issue_key===issue.key)
   if(!matching||(matching.agent.agent_version??'')!==report.current.agent_version||
       matching.cases.length!==rows.length||!matching.cases.every(c=>rows.some(r=>c.trace_id===r.id&&c.job_id===r.job_id))){
     return <div className="ws-surface empty">证据已变化，请刷新当前版本。<button onClick={refresh} className="secondary">刷新</button></div>
   }
-  return <IssueDetail report={data} issue={matching} versionTotal={total}/>
-}
-
-function Results({report,params,issues}:{report:TrackingReport;params:URLSearchParams;issues:TrackedIssue[]}){
-  const {go}=useWorkspace()
-  const {current,agent}=report
-  const {stats,rows,agent_version}=current
-  const assigned=rows.filter(r=>r.issues.length).length
-  const common=issues.filter(i=>i.count>1),single=issues.filter(i=>i.count===1)
-  const target=issues.find(i=>i.key===params.get('issue'))
-  const singles=!common.length||single.length>0&&(target?target.count===1:params.get('view')==='single')
-  const shown=singles?single:common
-  const active=target||shown[0]
-  const ref=useRef<HTMLButtonElement>(null)
-  useLayoutEffect(()=>{ref.current?.scrollIntoView?.({block:'nearest'})},[active?.key])
-  function show(single:boolean,issue?:string){
-    const query=new URLSearchParams({agent,agent_version})
-    if(single)query.set('view','single')
-    if(issue)query.set('issue',issue)
-    go('/issues?'+query,true)
-  }
-  const tracking=releaseLink('quality',agent,agent_version).slice(1)
-  const ungrouped=stats.failed-assigned
-  return <>
-    <section className="ws-surface discovery-totals" aria-label="当前版本问题概览">
-      <button onClick={()=>go(tracking)}><strong>{stats.total}</strong>条轨迹
-        <small>{stats.succeeded+stats.failed} 条已判定 · {stats.unknown} 条未知</small></button>
-      <button onClick={()=>go(tracking+'&business=failed')}><strong>{stats.failed}</strong>条业务失败
-        <small>{assigned} 条已归组{ungrouped?' · '+ungrouped+' 条未归组':' · 查看诊断证据'}</small></button>
-      <button onClick={()=>show(false)} disabled={!common.length}><strong>{common.length}</strong>个共性问题
-        <small>{common.length?'涉及 '+common.reduce((n,i)=>n+i.count,0)+' 条失败轨迹':'尚无重复证据'}</small></button>
-      <button onClick={()=>show(true)} disabled={!single.length}><strong>{single.length}</strong>个单例
-        <small>各有一条有效诊断</small></button>
-    </section>
-    {params.has('issue')&&!target?<div className="release-origin" role="status">所选问题在当前版本没有有效证据，已显示其他问题。</div>:null}
-    <div className="discovery-panels">
-      <section className="ws-surface discovery-list" aria-label="当前版本问题">
-        <div className="discovery-filter">
-          <IssueTypeFilter common={common.length} single={single.length} singles={singles} onChange={show}/>
-        </div>
-        <div className="discovery-scroll">
-          {shown.map(i=><button key={i.key} className="discovery-choice" type="button" ref={active===i?ref:undefined}
-            aria-pressed={active===i} onClick={()=>show(singles,i.key)}>
-            <span><strong>{i.label}</strong><small><i className={i.priority}/>{priority[i.priority]}
-              {' · '}{i.needs_refresh?'需更新归组':i.advice?adviceTitle(i.advice):'尚无建议'}{i.followed?' · 已关注':''}</small></span>
-            <b>{i.count} 条</b><ChevronRight size={16}/>
-          </button>)}
-        </div>
-        <footer>{common.length?'按优先级和涉及轨迹数排序。':'尚无重复机制，可补充同一版本的失败诊断。'}</footer>
-      </section>
-      {active?<Evidence key={active.key} issue={active} report={report} total={assigned}/>:null}
-    </div>
-  </>
+  return <IssueDetail key={issue.key} report={data} issue={matching} versionTotal={total}/>
 }
 
 export default function VersionIssues({params,tasks}:{params:URLSearchParams;tasks:AnalysisTask[]}){
@@ -99,28 +47,35 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
     <a href="#/issues">重新选择版本</a></div>
   if(!report)return <p role="status">正在核对可用诊断…</p>
   const {current,agent}=report
-  const ready=current.rows.filter(r=>r.eligible&&!isAnalyzing(r.diagnosis))
-  const issues=report.issues.filter(i=>i.count>0).sort((a,b)=>rank[a.priority]-rank[b.priority]||b.count-a.count)
-  const changed=ready.some(r=>!r.discovery_id)||issues.some(i=>i.needs_refresh)
-  const history=tasks.filter(t=>t.agent_versions?.some(a=>a.key===agent&&a.agent_version===current.agent_version))
+  const ready=current.rows.filter(r=>r.eligible).length
+  const analyzed=current.rows.filter(r=>r.discovery_id).length
+  const issues=report.issues.filter(i=>i.count>0).map(i=>({...i,
+    meta:[i.needs_refresh?'需更新归组':i.advice?adviceTitle(i.advice):'',i.followed?'已关注':''].filter(Boolean).join(' · ')}))
+  const assigned=current.rows.filter(r=>r.issues.length).length
+  const tracking=releaseLink('quality',agent,current.agent_version)
+  function update(changes:Record<string,string>){
+    const query=new URLSearchParams(params)
+    query.set('agent',agent)
+    query.set('agent_version',current.agent_version)
+    for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key)
+    go('/issues?'+query,true)
+  }
   return <div className="discovery-page">
     <div className="ws-heading">
       <div className="quality-title"><h1>共性问题</h1><button className="icon-button" aria-label="刷新共性问题"
         disabled={busy} onClick={refresh}><RefreshCw size={16}/></button></div>
-      <div className="ws-actions">
-        {history.length===1?<a className="secondary" title={history[0].name} href={'#/issues/'+history[0].id}>挖掘记录</a>:
-        history.length>1?<select aria-label="挖掘记录" value="" className="version-history" onChange={e=>go('/issues/'+e.target.value)}>
-          <option disabled value="">挖掘记录（{history.length}）</option>
-          {history.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>:null}
-        {current.stats.total?<a href={releaseLink('quality',agent,current.agent_version)} className="secondary">质量跟踪</a>:null}
-        {ready.length&&issues.length?(ready.length>libraryLimit?
-          <a className="primary" href={releaseLink('library',agent,current.agent_version)}>选择诊断范围</a>:
-          <button className={changed?'primary':'secondary'} disabled={busy} onClick={()=>openDiscovery({trace_ids:ready.map(r=>r.id)})}>
-            {changed?'更新归组':'重新归组'}（{ready.length}）</button>):null}
-      </div>
+      <ReleaseActions key={agent+current.agent_version} report={report} tasks={tasks}/>
     </div>
-    <VersionScope report={report}><Ungrouped report={report}/></VersionScope>
-    {issues.length?<Results report={report} params={params} issues={issues}/>:<DiscoveryStart report={report}/>}
+    <VersionScope report={report}>
+      <div className="discovery-stats" role="group" aria-label="当前版本问题概览">
+        <a href={tracking+'&business=failed'}>{current.stats.failed} 条业务失败</a>
+        <span>{ready} 条有效诊断</span><span>{analyzed} 条已挖掘</span>
+        {assigned<current.stats.failed?<Ungrouped report={report}/>:null}
+      </div>
+    </VersionScope>
+    {params.has('issue')&&!issues.some(i=>i.key===params.get('issue'))?
+      <div className="release-origin" role="status">所选问题在当前版本没有有效证据。</div>:null}
+    {issues.length?<IssueExplorer issues={issues} params={params} update={update}
+      detail={issue=><Evidence issue={issue} report={report} total={assigned}/>}/>:<DiscoveryStart report={report}/>}
   </div>
 }

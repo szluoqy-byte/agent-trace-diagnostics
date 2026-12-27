@@ -22,6 +22,7 @@ const TaskCreate = lazy(()=>import('./features/tasks/TaskCreate'))
 const InspectionCreate = lazy(()=>import('./features/inspections/InspectionCreate'))
 const InspectionDetail = lazy(()=>import('./features/inspections/InspectionDetail'))
 const Playground = lazy(()=>import('./features/playground/Playground'))
+const DiscoveryCreate = lazy(()=>import('./features/discovery/DiscoveryCreate'))
 const DiscoveryWorkspace = lazy(()=>import('./features/discovery/DiscoveryWorkspace'))
 const QualityWorkspace = lazy(()=>import('./features/quality/QualityWorkspace'))
 
@@ -33,7 +34,7 @@ export default function App(){
   useEffect(()=>{const changed=()=>{setHash(location.hash.slice(1)||home);setError('')};window.addEventListener('hashchange',changed);return()=>window.removeEventListener('hashchange',changed)},[])
   const go=useCallback((path:string,replace=false)=>{
     const state=history.state
-    const origin=state?.discovery?.back??state?.inspection?.back??state?.improvement?.back??state?.inspectionBack
+    const origin=state?.inspection?.back??state?.improvement?.back??state?.inspectionBack
     const createdFromQuality=origin?.startsWith('/quality')&&(path.startsWith('/tasks/')||path.startsWith('/issues/'))
     if(!replace&&!createdFromQuality){location.hash=path;return}
     const keepOrigin=(state?.qualityBack||state?.discoveryBack) && location.hash.split('?')[0]==='#'+path.split('?')[0]
@@ -107,8 +108,8 @@ export default function App(){
     onClick={event=>{event.preventDefault();history.back()}}>← 返回质量跟踪</a></div>:null}
   {workspaceState?.discoveryBack?.startsWith('#/issues')?<div className="ws-breadcrumb"><a href={workspaceState.discoveryBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回共性问题</a></div>:null}
-  {issues&&id==='new'?<ImprovementCreate discover key={url.search} source={url.searchParams.get('source')}
-    selection={workspaceState?.discovery} onCreated={clearLibrarySelection}/>:
+  {issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>
+    <DiscoveryCreate key={url.search} params={url.searchParams}/></Suspense>:
     issues&&id&&parts[2]==='traces'&&parts[3]?<ImprovementEvidence discover id={id} traceId={parts[3]} params={url.searchParams}/>:
     issues?<Suspense fallback={<p role="status">正在读取共性问题…</p>}>
       <DiscoveryWorkspace id={id} params={url.searchParams}/>

@@ -45,6 +45,8 @@ function taskLinks(task:AnalysisTask,href:string){
     if(!links.length&&counts.skipped>0)links.push({href:href+'?record=skipped',label:'已全部跳过',attention:false})
     return links
   }
+  if(kind==='discovery'&&task.publication==='candidate')return [{href,label:'核对差异',attention:true}]
+  if(kind==='discovery'&&task.publication==='stale')return [{href,label:'未发布',attention:true}]
   if(kind&&kind!=='diagnosis')return []
   return [
     {href:href+'?diagnosis=failed',label:counts.failed+' 条分析失败',attention:counts.failed>0},

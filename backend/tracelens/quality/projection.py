@@ -6,6 +6,7 @@ from tracelens.diagnosis.review_policy import review_decision, review_reasons
 from tracelens.diagnosis.synthesis import review_target
 from tracelens.trajectories.execution_model import execution_trace
 from tracelens.trajectories.snapshots import analysis_messages
+from tracelens.workflows.discovery.incremental import fingerprint
 from tracelens.workflows.discovery.scope import HUMAN, clipped, collect_case
 
 from .standards import agent_key
@@ -83,6 +84,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
                      review_target(report, step_count=len(analysis_messages(data, report)), outcome=outcome)[0])
     diagnosis_review = review_decision(report, data=data) if valid and review not in HUMAN else None
     notes = review_reasons(report, assessment=diagnosis_review) if diagnosis_review else []
+    evidence = collect_case(data, report, decision, assessment=diagnosis_review, include_path=True)[1] if valid else None
     row = {
         'id': trace_id, 'title': clipped(data.get('title'), 250), 'agent': agent_key(identity),
         'agent_version': data.get('agent_version', ''), 'agent_name': identity.get('name') or '未识别 Agent', 'input_format': input_format,
@@ -98,7 +100,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
         'conclusion_source': '人工结论' if review in HUMAN else '诊断建议',
         'category': clipped(concluded.get('category'), 120), 'summary': clipped(concluded.get('summary'), 480),
         'step': concluded.get('critical_step'), 'notes': notes, 'layer': warning.get('layer') if valid else None,
-        'eligible': valid and collect_case(data, report, decision, assessment=diagnosis_review)[0] == 'included',
+        'eligible': evidence is not None, 'evidence_digest': fingerprint(evidence) if evidence else None,
         'metrics': performance(data, report),
         'covered': bool(inspection or valid or report.get('process_quality')),
     }

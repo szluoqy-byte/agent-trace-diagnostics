@@ -22,18 +22,27 @@ const advice={...report,id:'a',kind:'improvement',name:'交付建议',has_discov
   results:{entry:{...report.results.entry,suggestions:[{group_id:'G2',problem:'金额错误',change:'校验回执',
     verification:'核对不同币种',priority:'high',trace_count:1,evidence_ids:['E3']}]}}}
 
-function go(hash='#/issues',hasTasks=true){
+const singleGroups=[
+  {...first,member_ids:['E1'],priority:'medium'},
+  {...single,priority:'high'},
+]
+const onlySingles={...report,results:{entry:{...report.results.entry,groups:singleGroups,unassigned_ids:['E2']}}}
+
+function go(hash='#/issues',hasTasks=true,discovery=report){
   history.replaceState(null,'',hash)
+  const groups=discovery.results.entry.groups
   vi.mocked(api).mockImplementation(async (path)=>{
-    if(path==='/tasks?kind=discovery')return hasTasks?[{...example,repeated:1,singletons:1}]:[]
-    if(path==='/discovery-tasks/d')return report
+    if(path==='/tasks?kind=discovery')return hasTasks?[example]:[]
+    if(path==='/discovery-tasks/d')return discovery
+    if(path==='/discovery-tasks/preview')return {revision:'v',plan:{mode:'update',base_id:hasTasks?'d':null,affected:0,model_count:0},
+      activity:{},included:hasTasks?3:0}
     if(path==='/improvement-tasks/a')return advice
     if(path==='/quality/report')return {
       agents:[{key:'agenthash',name:'客服',count:3,versions:[{name:'',count:3}]}],agent:'agenthash',
-      issues:hasTasks?[{key:first.issue_key,label:first.label,count:2,priority:'high',discovery_id:'d'},
-        {key:single.issue_key,label:single.label,count:1,priority:'high',discovery_id:'d'}]:[],
-      current:{name:'未标注',agent_version:'',stats:hasTasks?{total:3,unknown:0,failed:3,succeeded:0}:{total:2,unknown:1,failed:1,succeeded:0},rows:hasTasks?samples.map((s,i)=>({
-        id:s.trace_id,job_id:s.job_id,eligible:true,outcome:'failed',notes:[],issues:[{key:i===2?single.issue_key:first.issue_key}],
+      issues:hasTasks?groups.map(g=>({key:g.issue_key,label:g.label,count:g.member_ids.length,priority:g.priority,discovery_id:'d'})):[],
+      current:{name:'未标注',agent_version:'',stats:hasTasks?{total:3,unknown:0,failed:3,succeeded:0}:{total:2,unknown:1,failed:1,succeeded:0},rows:hasTasks?samples.map(s=>({
+        id:s.trace_id,job_id:s.job_id,eligible:true,outcome:'failed',notes:[],discovery_id:'d',
+        issues:groups.filter(g=>g.member_ids.includes(s.id)).map(g=>({key:g.issue_key})),
       })):[
       {id:'pending',title:'待分析的订单',outcome:'failed',diagnosis:'pending',notes:[],issues:[]},
       {id:'check',outcome:'unknown',inspection_id:'inspection',notes:[],issues:[]}]}}
@@ -69,11 +78,76 @@ it('keeps singleton evidence separate and uses the same durable key for both han
   expect(detail.getByRole('link',{name:'查看步骤 #1'}).getAttribute('href')).toBe('#/issues/d/traces/t1?issue=issue-x')
   expect(detail.getByRole('link',{name:'跟踪问题'}).getAttribute('href')).toBe(trackIssue('d','issue-x','agenthash'))
   expect(detail.getByRole('link',{name:'生成改进建议'}).getAttribute('href')).toBe(adviceLink('d','issue-x'))
-  fireEvent.click(screen.getByRole('button',{name:'单例 1'}))
+  expect(screen.getByText('覆盖 2 条失败轨迹')).toBeTruthy()
+  expect(screen.queryByText(single.label)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:/1 个单例.*查看单例/}))
   expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
   expect(screen.queryByText('诊断结论 2')).toBeNull()
   expect(screen.getByText(/只有一条证据/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'返回共性问题'}))
+  expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
+})
+
+it.each(['#/issues','#/issues/d'])('does not open any singleton by default in %s',async hash=>{
+  go(hash,true,onlySingles)
+  expect(await screen.findByRole('heading',{name:'暂未发现共性问题'})).toBeTruthy()
+  expect(screen.queryByRole('region',{name:'问题详情'})).toBeNull()
+  expect(screen.queryByText(single.label)).toBeNull()
+  expect(screen.getByRole('button',{name:/1 条.*未归组/})).toBeTruthy()
+  if(hash==='#/issues')expect(vi.mocked(api).mock.calls.some(([path])=>path==='/discovery-tasks/d')).toBe(false)
+  fireEvent.click(screen.getByRole('button',{name:/2 个单例.*1 个高优先级.*查看单例/}))
+  expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
+  expect(screen.getByText('核对业务偏差与步骤原文').closest('details')?.open).toBe(false)
+  fireEvent.change(screen.getByRole('combobox',{name:'单例优先级'}),{target:{value:'medium'}})
+  expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox',{name:'搜索单例'}),{target:{value:'金额'}})
+  expect(screen.getByText('没有符合筛选条件的单例')).toBeTruthy()
+  expect(screen.queryByRole('region',{name:'问题详情'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'清除筛选'}))
+  expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'返回共性问题'}))
+  expect(screen.getByText('暂未发现共性问题')).toBeTruthy()
+  expect(location.hash).not.toMatch(/view=|issue=|priority=|q=/)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each(['#/issues?issue=issue-y',discoveryLink('d','issue-y')])('honors a direct singleton link in %s',async hash=>{
+  go(hash)
+  expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'查看步骤 #3'}).getAttribute('href')).toContain('?issue=issue-y')
+  fireEvent.click(screen.getByRole('button',{name:'返回共性问题'}))
+  expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
+})
+
+it('ranks repeated issues by reach, returns to the selected one and separates each Agent',async()=>{
+  const more=[4,5,6].map(n=>({...samples[0],id:'E'+n,trace_id:'t'+n,job_id:'j'+n,title:'样本 '+n}))
+  const widespread={...first,id:'G3',label:'多次漏查退货凭证',issue_key:'issue-z',
+    member_ids:more.map(s=>s.id),priority:'medium'}
+  const service={...agent,samples:[...samples.slice(0,2),...more],count:5}
+  const billing={...agent,key:'billing',agent:{name:'财务'},samples:[samples[2]],count:1}
+  const discovery={...report,snapshot:{...report.snapshot,agents:[service,billing],total:6,included:6,failed:6,
+    records:[...samples,...more]},results:{
+    entry:{status:'completed',groups:[first,widespread]},billing:{status:'completed',groups:[single]},
+  }}
+  go('#/issues/d',true,discovery)
+  expect(await screen.findByRole('heading',{name:widespread.label})).toBeTruthy()
+  expect(screen.getByText('覆盖 5 条失败轨迹')).toBeTruthy()
+  expect(screen.queryByText(single.label)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:/读取明细只看首项/}))
+  fireEvent.click(screen.getByRole('button',{name:/查看单例/}))
+  expect(screen.getByRole('heading',{name:single.label})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'返回共性问题'}))
+  expect(screen.getByRole('heading',{name:first.label})).toBeTruthy()
+  const select=screen.getByRole('combobox',{name:'按 Agent 筛选问题'})
+  fireEvent.change(select,{target:{value:'billing'}})
+  expect(screen.getByText('暂未发现共性问题')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:/查看单例/}))
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'金额'}})
+  fireEvent.change(select,{target:{value:'entry'}})
+  expect(screen.queryByRole('button',{name:/查看单例/})).toBeNull()
+  expect(screen.getByRole('heading',{name:widespread.label})).toBeTruthy()
+  expect(location.hash).not.toMatch(/view=|issue=|priority=|q=|common=/)
 })
 
 it('creates advice using only the server-owned groups, never taking trace IDs from a link',async()=>{
@@ -104,4 +178,69 @@ it('distinguishes a saved task without a recommendation from a usable recommenda
   expect(adviceTitle({...task,suggested:false})).toBe('查看改进建议任务')
   expect(adviceTitle({...task,suggested:true})).toBe('查看改进建议')
   expect(adviceTitle({...task,status:'draft',suggested:false})).toBe('查看建议草稿')
+})
+
+it('offers a bounded regroup from the current release without submitting any traces',async()=>{
+  go()
+  await screen.findByText('已是最新')
+  fireEvent.click(screen.getByRole('button',{name:'更多挖掘操作'}))
+  expect(screen.getByRole('link',{name:'全量重建'}).getAttribute('href')).toContain('mode=rebuild')
+  fireEvent.click(screen.getByRole('button',{name:'局部重新归组'}))
+  const modal=within(screen.getByRole('dialog',{name:'局部重新归组'}))
+  fireEvent.click(modal.getByRole('checkbox',{name:/回复未查证金额/}))
+  fireEvent.click(modal.getByRole('checkbox',{name:/读取明细只看首项/}))
+  expect(modal.getByText('已选 2 组，共 3 条有效诊断')).toBeTruthy()
+  expect(modal.getByRole('link',{name:'核对分析范围'}).getAttribute('href')).toBe(
+    '#/issues/new?agent=agenthash&agent_version=&mode=regroup&issue=issue-y&issue=issue-x')
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('resolves a diagnosis task to one explicit release and submits the entire version',async()=>{
+  history.replaceState(null,'','#/issues/new?task=origin')
+  vi.mocked(api).mockImplementation(async path=>{
+    if(path==='/discovery-tasks/options?task=origin')return [{key:'a',name:'客服',versions:[{name:'v1'},{name:'v2'}]}]
+    if(path==='/model-configurations')return {items:[{id:'model',is_default:true,name:'A',model:'m'}]}
+    if(path==='/discovery-tasks/preview')return {...report.snapshot,revision:'token',
+      records:samples.map((r,i)=>({...r,handling:i===2?'added':'retained'})),agents:[{name:'客服',key:'a',count:3,human:1}],
+      plan:{base_id:'prev',mode:'update',affected:1,model_count:1,added:1,retained:2},activity:{}}
+    if(path==='/discovery-tasks/d')return report
+    if(path==='/tasks?kind=discovery')return []
+    return {}
+  })
+  vi.mocked(post).mockResolvedValue({id:'d'})
+  render(<App/>)
+  const version=await screen.findByRole<HTMLSelectElement>('combobox',{name:'Agent 版本'})
+  expect(screen.queryByText('选择轨迹')).toBeNull()
+  expect(vi.mocked(api).mock.calls.some(([path])=>path.endsWith('/preview'))).toBe(false)
+  fireEvent.change(version,{target:{value:'vv2'}})
+  const submit=await screen.findByRole<HTMLButtonElement>('button',{name:'更新共性问题'})
+  await waitFor(()=>expect(submit.disabled).toBe(false))
+  expect(screen.getByText('交给模型判断').nextElementSibling?.textContent).toBe('1 条')
+  fireEvent.click(screen.getByRole('button',{name:'轨迹明细'}))
+  fireEvent.change(screen.getByRole('combobox',{name:'按分析范围筛选'}),{target:{value:'added'}})
+  expect(screen.getByText('样本 3')).toBeTruthy()
+  expect(screen.queryByText('样本 1')).toBeNull()
+  fireEvent.click(submit)
+  await waitFor(()=>expect(post).toHaveBeenCalledWith('/discovery-tasks',expect.objectContaining({
+    agent:'a',agent_version:'v2',mode:'update',revision:'token',start:true,
+  })))
+  const body=vi.mocked(post).mock.calls[0][1]
+  expect(body).not.toHaveProperty('trace_ids')
+  expect(body).not.toHaveProperty('source_task_id')
+})
+
+it('requires reviewing the diff and sending the expected publication before switching',async()=>{
+  const publication={state:'candidate',current_id:'previous',compare_id:'previous',applicable:true,
+    diff:{unassigned_before:1,unassigned_after:0,issues:[
+      {key:'issue-x',label:first.label,kind:'promoted',before:1,after:2,added:['样本 2'],removed:[],changed:[]},
+    ]}}
+  const pending={...report,publication}
+  go('#/issues/d',true,pending)
+  const review=await screen.findByRole('button',{name:'核对差异并发布（1）'})
+  expect(screen.queryByRole('link',{name:'生成改进建议'})).toBeNull()
+  fireEvent.click(review)
+  expect(screen.getByText('单例升为共性')).toBeTruthy()
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'确认发布'}))
+  expect(post).toHaveBeenCalledWith('/discovery-tasks/d/publish',{current_id:'previous'})
 })

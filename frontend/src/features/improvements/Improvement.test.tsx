@@ -2,6 +2,7 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import ImprovementCreate from './ImprovementCreate'
+import DiscoveryCreate from '../discovery/DiscoveryCreate'
 import ImprovementDetail from './ImprovementDetail'
 import {api, post} from '../../api'
 import {WorkspaceContext} from '../../workspace'
@@ -23,13 +24,13 @@ const report = {id:'r', name:'专项', config:{}, available_jobs:['j'], status:'
     b:{status:'completed', suggestions:[]}}}
 
 function show(create=false, available=true, discoveryPreview?:unknown) {
-  vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'
+  vi.mocked(api).mockImplementation(async path=>path==='/discovery-tasks/options'?[{key:'a',name:'客服',versions:[{name:''}]}]:path==='/model-configurations'
     ? {items:[{id:'a',name:'A',model:'unit',is_default:true}]}:path.endsWith('/preview')?discoveryPreview??preview:
       {...report,available_jobs:available?['j']:[]})
   const go=vi.fn()
   render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go,
     action:async work=>work(),openSettings:vi.fn()}}>
-    {create?<ImprovementCreate discover={!!discoveryPreview} selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>:
+    {discoveryPreview?<DiscoveryCreate params={new URLSearchParams()}/>:create?<ImprovementCreate selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>:
       <ImprovementDetail id="r" params={new URLSearchParams()}/>}
   </WorkspaceContext>)
   return go
@@ -37,7 +38,7 @@ function show(create=false, available=true, discoveryPreview?:unknown) {
 
 it('shows pending reviews inside the included discovery scope, separately from exclusions',async()=>{
   const reason='各引擎均指向步骤 #2，但 TrajDebug-S 的引用只匹配到压缩文本。'
-  show(true,true,{version:'diagnosis-issues-v1',revision:'v',included:2,total:3,failed:3,exclusions:{missing_evidence:1},
+  show(true,true,{version:'diagnosis-issues-v1',plan:{affected:2,model_count:2,retained:0,added:2,mode:'update'},activity:{},revision:'v',included:2,total:3,failed:3,exclusions:{missing_evidence:1},
     agents:[{key:'a',name:'客服',count:2,human:1}],records:[
       {trace_id:'pending',job_id:'job-2',title:'调用异常',source:'ai_unsettled',
         review_reasons:[{code:'incomplete_evidence',message:reason,steps:[2]}]},

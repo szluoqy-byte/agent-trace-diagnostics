@@ -2,7 +2,7 @@ import {trackTask} from '../quality/navigation'
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
 import type {DiagnosisLevel,DiagnosisMode} from '../../types'
-import {improvementPath,openDiscovery} from '../improvements/improvements'
+import {improvementPath} from '../improvements/improvements'
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
@@ -97,9 +97,9 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
     <div className="ws-heading">
       <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{displayTaskName(task.name)}</h1><Badge value={run?.status??task.status}/></div>
       <div className="ws-actions">
-      {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>查看本轮挖掘结果</a>:null}
-      {run&&!successOnly&&run.counts.completed>0?<button className={task.discovery?'secondary':'primary'} disabled={busy||active}
-        title="以本轮诊断为范围，先核对归因证据" onClick={()=>openDiscovery({source_task_id:id,source_run_id:run.id})}>{taskKindNames.discovery}</button>:null}
+      {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>历史挖掘报告</a>:null}
+      {run&&!successOnly&&run.counts.completed>0?<a className={task.discovery?'secondary':'primary'}
+        title="选择此任务涉及的 Agent 版本，核对该版本全部有效诊断" href={'#/issues/new?task='+encodeURIComponent(id)}>{taskKindNames.discovery}</a>:null}
       <TaskActions kind="diagnosis" id={id} name={task.name}
         exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
         blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}
@@ -259,8 +259,6 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
       disabled={selectionBusy||!data} onAll={checked=>checked?void allSelection.load<string>(select):select([])}>
       <div className="ws-actions">
         {showDiagnosis&&!readonly?<button className="primary small" disabled={selectionBusy} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
-        {showDiagnosis?<button className="secondary small" disabled={selectionBusy}
-          onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>共性挖掘（所选诊断）</button>:null}
         {!readonly?<button className="secondary small" disabled={selectionBusy} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>:null}
         <a className="text-button" href={exportSelected} download>导出所选</a>
       </div>

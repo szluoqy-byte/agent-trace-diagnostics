@@ -1,7 +1,7 @@
 import {useLayoutEffect, useMemo, useRef, useState} from 'react'
 import Pagination from '../../components/Pagination'
 import {libraryResultPath} from '../traces/libraryState'
-import {evidencePath, evidenceSets, exclusions, fullScope, pendingInScope, sources, type ScopeRecord, type Improvement} from './improvements'
+import {evidencePath, evidenceSets, exclusions, fullScope, handlingLabels, pendingInScope, sources, type ScopeRecord, type Improvement} from './improvements'
 
 type IssueFilter = {agent:string; id:string; label:string; count:number; value:string}
 
@@ -43,7 +43,10 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
   const selected=issues.find(issue=>issue.value===problem)
   const requested=params?.get('filter')??''
   const discovery=report?.kind==='discovery'
-  const filters=['all','included','excluded','pending',...(discovery?['assigned','ungrouped']:['sampled','cited'])]
+  const actions=Object.entries(handlingLabels).map(([value,label])=>({
+    value,label,count:rows.filter(r=>r.handling===value).length,
+  })).filter(item=>item.count)
+  const filters=[...actions.map(a=>a.value),'all','included','excluded','pending',...(discovery?['assigned','ungrouped']:['sampled','cited'])]
   const [filter,setFilter]=useState(filters.includes(requested)?requested:initialFilter)
   const [search,setSearch]=useState(params?.get('search')??'')
   const [page,setPage]=useState(Math.max(1,parseInt(params?.get('page')??'1',10)||1))
@@ -59,6 +62,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
   }
   const assigned=scope.filter(isAssigned).length
   function matches(row:ScopeRecord){
+    if(Object.hasOwn(handlingLabels,filter))return row.handling===filter
     if(filter==='excluded')return !!row.reason
     if(filter==='included')return !row.reason
     if(filter==='pending')return pendingInScope(row)
@@ -89,15 +93,16 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
             <option key={issue.id} value={issue.value}>{issue.label}（{issue.count}）</option>)}</optgroup>:null
         })}
       </select>:null}
-      {report?<select aria-label="按分析范围筛选" value={filter} onChange={e=>{setFilter(e.target.value);setPage(1)}}>
+      {report||actions.length&&initialFilter==='all'?<select aria-label="按分析范围筛选" value={filter} onChange={e=>{setFilter(e.target.value);setPage(1)}}>
         <option value="all">全部轨迹（{scope.length}）</option>
+        {actions.map(item=><option key={item.value} value={item.value}>{item.label}（{item.count}）</option>)}
         <option value="included">已纳入（{included}）</option>
         {pending||filter==='pending'?<option value="pending">已纳入且待复核（{pending}）</option>:null}
-        {discovery&&['completed','partial','failed'].includes(report.status)?<>
+        {report&&discovery&&['completed','partial','failed'].includes(report.status)?<>
           <option value="assigned">已归组（{assigned}）</option>
           <option value="ungrouped">未归组（{included-assigned}）</option>
         </>:null}
-        {report.kind!=='discovery'?<><option value="sampled">{allCases?'代表证据':'已抽样'}（{scope.filter(r=>representatives.has(r.trace_id)).length}）</option>
+        {report&&report.kind!=='discovery'?<><option value="sampled">{allCases?'代表证据':'已抽样'}（{scope.filter(r=>representatives.has(r.trace_id)).length}）</option>
         <option value="cited">已引用（{scope.filter(r=>cited.has(r.trace_id)).length}）</option></>:null}
         <option value="excluded">未纳入（{scope.length-included}）</option>
       </select>:null}
@@ -109,7 +114,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
         <table className={issues.length?'imp-with-issues':filter==='pending'?'imp-pending':undefined}><thead><tr><th>轨迹 / 来源诊断</th><th>Agent</th>
           {issues.length?<th>主要问题</th>:null}<th>纳入情况</th><th>{filter==='pending'?'待复核原因':'结论来源 / 未纳入原因'}</th></tr></thead>
           <tbody>{filtered.slice((current-1)*size,current*size).map(row=>{
-            const href=report?evidencePath(report,row,back):row.job_id&&row.review_reasons?.length
+            const href=report?evidencePath(report,row,back):row.job_id&&(row.handling||row.review_reasons?.length)
               ?'#'+libraryResultPath(row.trace_id,new URLSearchParams(),row.job_id):null
             const review=report?.kind==='discovery'&&row.reason==='pending_review'&&row.job_id&&
               report.reviewable_jobs?.includes(row.job_id)?libraryResultPath(row.trace_id,new URLSearchParams(),row.job_id):null
@@ -125,6 +130,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
               {issues.length?<td>{issueByTrace.get(row.trace_id)?.label??'—'}</td>:null}
               <td>{row.reason?<span className="muted">未纳入</span>:<>
                 <span className="ws-badge completed">已纳入</span>
+                {row.handling?<small>{handlingLabels[row.handling]}</small>:null}
                 {representative||referenced?<small>{[representative&&(allCases?'代表证据':'已抽样'),referenced&&'已引用'].filter(Boolean).join(' · ')}</small>:null}</>}</td>
               <td>{row.reason?exclusions[row.reason]??row.reason:filter==='pending'?null:row.source?sources[row.source]:'—'}
                 {row.review_reasons?.map(note=><small className="imp-review-reason" key={note.code}>{note.message}</small>)}

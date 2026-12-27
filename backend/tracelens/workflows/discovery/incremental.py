@@ -1,0 +1,130 @@
+"""Build a stable partition over the release, re-evaluating only unresolved evidence."""
+
+from collections import defaultdict
+
+from .grouping import FIELDS, bigrams
+from .scope import clipped, source_version
+
+
+def fingerprint(case):
+    # Neither task/trace titles nor identifiers are model evidence. A new immutable
+    # job with the same content only changes the link used to read the evidence.
+    return source_version([(k, case.get(k, '')) for k in FIELDS if k not in ('id', 'outcome_deviation')])
+
+
+def by_trace(agent):
+    return {s['trace_id']: s for s in agent.get('samples', [])}
+
+
+def bindings(agent):
+    return sorted((tid, fingerprint(s), s['job_id'], s.get('review_id')) for tid, s in by_trace(agent).items())
+
+
+def members(agent, result):
+    ids = {s['id']: s['trace_id'] for s in agent.get('samples', [])}
+    return {g['issue_key']: (g, [ids[ref] for ref in g['member_ids']]) for g in result.get('groups', [])}
+
+
+def related(unassigned, pending):
+    """Recheck a bounded set of unresolved cases. Similarity never determines membership."""
+    if not pending or not unassigned:
+        return set()
+    terms = [bigrams(c['summary']) for c in pending]
+    ranked = []
+    for case in unassigned:
+        current = bigrams(case['summary'])
+        if len(current) < 3:
+            continue
+        score = max(len(current & other) / len(current | other) for other in terms)
+        if score >= .45:
+            ranked.append((-score, case['trace_id']))
+    return {tid for _, tid in sorted(ranked)[:10]}
+
+
+def plan_update(agent, old, result, mode, keys):
+    previous, current = by_trace(old), by_trace(agent)
+    shared = current.keys() & previous.keys()
+    added = current.keys() - previous.keys()
+    removed = previous.keys() - current.keys()
+    changed = {tid for tid in shared if fingerprint(current[tid]) != fingerprint(previous[tid])}
+    rebound = {tid for tid in shared - changed if any(
+        current[tid].get(k) != previous[tid].get(k) for k in ('job_id', 'review_id'))}
+    groups = members(old, result)
+    unknown = set(result.get('unassigned_ids', []))
+    unresolved = {s['trace_id'] for s in old.get('samples', []) if s['id'] in unknown}
+    pending = set(added | changed)
+    if mode == 'rebuild':
+        pending = set(current)
+    elif mode == 'regroup':
+        if pending or removed or rebound:
+            raise ValueError('版本证据已变化，请先更新共性问题。')
+        selectable = {key: ids for key, (_, ids) in groups.items()}
+        if unresolved:
+            selectable['unassigned'] = unresolved
+        if not keys or set(keys) - selectable.keys():
+            raise ValueError('请选择当前版本中需要重新归组的问题。')
+        pending.update(tid for key in keys for tid in selectable[key])
+    else:
+        pending.update(related([current[tid] for tid in (unresolved & current.keys()) - pending],
+                               [current[tid] for tid in pending]))
+
+    # Remap E-numbers every time. Slot numbers are report-local and can change
+    # when a trace is deleted, moves to another version or becomes eligible.
+    stable = {tid: case['id'] for tid, case in current.items() if tid not in pending}
+    prior = {'groups': [], 'tested': {}, 'unassigned_ids': []}
+    catalog = []
+    for key, (group, ids) in groups.items():
+        kept = [stable[tid] for tid in ids if tid in stable]
+        valid = [current[tid] for tid in ids if tid in current and tid not in changed]
+        local_id = 'H' + str(len(catalog) + 1)
+        if not valid:
+            if changed.intersection(ids):
+                catalog.append({'id': local_id, 'issue_key': key, 'label': group['label']})
+            continue
+        example = valid[0]
+        catalog.append({'id': local_id, 'issue_key': key, 'label': group['label'],
+                        'example': {'summary': clipped(example['summary'], 150),
+                                    'quote': clipped(example['quote'], 90)},
+                        **({'rationale': clipped(group['basis'], 140)} if group.get('basis') and len(valid) == len(ids) else {})})
+        if kept:
+            item = {**group, 'id': local_id, 'member_ids': kept, 'representative_ids': []}
+            if len(kept) < len(ids):
+                item.pop('basis', None)
+            prior['groups'].append(item)
+    for tid, ref in stable.items():
+        if tid in unresolved:
+            prior['unassigned_ids'].append(ref)
+        prior['tested'][ref] = result.get('tested', {}).get(previous[tid]['id'], [])
+    stats = {'mode': mode, 'regroup_keys': keys, 'added': len(added), 'changed': len(changed),
+             'removed': len(removed), 'rebound': len(rebound), 'retained': len(stable),
+             'rechecked': len(pending - added - changed), 'model_count': len(pending),
+             'affected': len(added | changed | removed | rebound | pending)}
+    actions = {tid: ('added' if tid in added else 'changed' if tid in changed else 'recheck' if tid in pending
+                     else 'rebound' if tid in rebound else 'retained') for tid in current}
+    return stats, catalog, prior, actions
+
+
+def differences(old, before, agent, after):
+    """Diff by immutable issue and trace identities, never by label or local slot."""
+    previous, current = members(old, before), members(agent, after)
+    a, b = by_trace(old), by_trace(agent)
+    changed = {tid for tid in a.keys() & b.keys() if fingerprint(a[tid]) != fingerprint(b[tid])}
+    rows = []
+    totals = defaultdict(int)
+    for key in dict.fromkeys([*current, *previous]):
+        first, ids = previous.get(key, ({}, []))
+        last, new = current.get(key, ({}, []))
+        left, right = set(ids), set(new)
+        edits = changed & left & right
+        if left == right and not edits and all(first.get(k) == last.get(k) for k in ('label', 'priority', 'basis')):
+            continue
+        kind = ('new' if not left else 'gone' if not right else 'promoted' if len(left) == 1 < len(right)
+                else 'demoted' if len(left) > 1 == len(right) else 'updated')
+        totals[kind] += 1
+        rows.append({'key': key, 'label': (last or first)['label'], 'kind': kind,
+                     'before': len(left), 'after': len(right), 'old_priority': first.get('priority'),
+                     'priority': last.get('priority'), 'added': [b[t]['title'] for t in new if t not in left],
+                     'removed': [a[t]['title'] for t in ids if t not in right],
+                     'changed': [b[t]['title'] for t in new if t in edits]})
+    return {'issues': rows, 'counts': dict(totals), 'unassigned_before': len(before.get('unassigned_ids', [])),
+            'unassigned_after': len(after.get('unassigned_ids', []))}

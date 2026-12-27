@@ -2,7 +2,6 @@ import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'reac
 import {openInspection} from '../inspections/inspections'
 import {NewTask} from '../tasks/TaskControls'
 import {openQuality} from '../quality/navigation'
-import {openDiscovery} from '../improvements/improvements'
 import {ChartNoAxesCombined, Layers, Play, RefreshCw, Search, SlidersHorizontal, SquarePen, Upload} from 'lucide-react'
 import {playgroundLink} from '../playground/replayRequest'
 import {dateLabel} from '../../api'
@@ -139,9 +138,9 @@ export default function TraceLibrary({params, selected, onSelect}: {
     <div className="ws-heading">
       <div><div className="ws-heading-title"><h1>轨迹库</h1>
         <button className="icon-button" title="刷新轨迹库" aria-label="刷新轨迹库" onClick={refresh}><RefreshCw size={16}/></button>
-      </div>{params.get('intent')==='improvement' ?
-        <p>选择已诊断的失败轨迹，然后选择「新建任务 → 共性挖掘」。可跨任务、跨页选择。</p> : null}</div>
+      </div></div>
       <div className="ws-actions">
+        {agent&&agent!=='unknown'&&release!==null?<a className="secondary" href={releaseLink('issues',agent,release)}>查看版本共性问题</a>:null}
         <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
         <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
       </div>
@@ -210,7 +209,6 @@ export default function TraceLibrary({params, selected, onSelect}: {
           <NewTask disabled={selectionBusy||overLimit} diagnosisBlock={diagnosisBlock} fromSelection={{
             inspection:()=>openInspection([...ids]),
             diagnosis:()=>openLibraryTask(params,currentSelection),
-            discovery:()=>openDiscovery({trace_ids:[...ids]}),
           }}/>
         </div>
       </TableSelection>

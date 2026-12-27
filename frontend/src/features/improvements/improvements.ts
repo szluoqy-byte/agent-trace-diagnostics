@@ -1,3 +1,4 @@
+import type {Publication,Plan} from '../discovery/release'
 import type {AdviceRef} from '../discovery/navigation'
 import type {ReviewReason} from '../../types'
 
@@ -16,7 +17,9 @@ export const statusLabels:Record<ImprovementStatus,string> = {
 export const active = (status:ImprovementStatus) => status==='queued' || status==='running'
 
 export type ScopeRequest = {discovery_id?:string; issue_keys?:string[]; trace_ids?:string[]; source_task_id?:string; source_run_id?:string}
+export const handlingLabels={added:'新增',changed:'证据变化',recheck:'重新判断',rebound:'更新引用',retained:'沿用结果'}
 export type ScopeRecord = {
+  handling?:keyof typeof handlingLabels
   trace_id:string; title:string; job_id?:string|null; task_id?:string|null; task_name?:string|null
   agent_version?:string; agent_name?:string|null; agent_key?:string; reason?:string; step?:number; summary?:string
   source?:keyof typeof sources; using_previous?:number; earlier_review?:number
@@ -37,7 +40,6 @@ type GroupResult = {
 }
 type Counts = {total:number; failed:number; included:number; exclusions:Record<string,number>}
 export type Preview = Counts & {
-  existing?:{id:string;name:string;status:ImprovementStatus}
   discovery_id?:string; discovery_name?:string
   issues?:{key:string;agent:string;agent_version?:string;label:string;count:number;priority:Priority}[]
   version?:string; revision:string; records:ScopeRecord[]
@@ -46,10 +48,10 @@ export type Preview = Counts & {
 export type Improvement = {
   id:string; name:string; status:ImprovementStatus; model:string; created_at:string; error?:string
   run_id?:string|null; kind?:'discovery'|'improvement'; has_discovery?:boolean
-  advice?:Record<string,AdviceRef>
+  publication?:Publication;advice?:Record<string,AdviceRef>
   config:{model_connection_id?:string;prompt_language?:string; timeout?:number; max_tokens?:number; max_retries?:number}
   available_jobs:string[]; reviewable_jobs?:string[]
-  snapshot:Counts & {version:string; discovery_id?:string; discovery_name?:string; issue_keys?:string[]; agents:AgentGroup[]; goal:string; source_task_id?:string; source_run_id?:string; records?:ScopeRecord[]}
+  snapshot:Counts & {plan?:Plan;version:string; discovery_id?:string; discovery_name?:string; issue_keys?:string[]; agents:AgentGroup[]; goal:string; source_task_id?:string; source_run_id?:string; records?:ScopeRecord[]}
   results:Record<string,GroupResult>
 }
 
@@ -62,12 +64,6 @@ export function evidenceSets(result?:GroupResult) {
   const cited=new Set(result?.suggestions?.flatMap(item=>item.evidence_ids))
   const representatives=result?.groups?new Set(result.groups.flatMap(issue=>issue.representative_ids)):cited
   return {cited, representatives}
-}
-export function openDiscovery(scope:ScopeRequest) {
-  const back = location.hash.slice(1)
-  const query = new URLSearchParams({from:scope.source_run_id?'task':'library'})
-  history.pushState({discovery:{scope,back}},'', '#/issues/new?'+query)
-  window.dispatchEvent(new Event('hashchange'))
 }
 export function evidencePath(report:Improvement, row:ScopeRecord, params:URLSearchParams) {
   if (!row.job_id || row.reason || !report.available_jobs.includes(row.job_id)) return null

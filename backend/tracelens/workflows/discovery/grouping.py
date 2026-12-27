@@ -2,6 +2,7 @@
 
 from collections import Counter
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import ConfigDict, Field
 
@@ -120,20 +121,27 @@ def batches(cases, max_tokens):
         yield batch, duplicates
 
 
+def bigrams(text):
+    text = ''.join(text.casefold().split())
+    return set(zip(text, text[1:]))
+
+
 def catalog(groups, batch):
-    # Keep the prompt bounded on heterogeneous runs. Text overlap only retrieves
-    # candidates, it cannot assign or merge a case on its own.
+    # Rank the complete Agent catalog independently for each case. Round-robin
+    # the best hits so a long diagnosis cannot crowd out another case's match.
     candidates = list(groups.values())
     if len(candidates) > CATALOG_SIZE:
-        def bigrams(text):
-            text = text.casefold()
-            return set(zip(text, text[1:]))
-
-        terms = set().union(*(bigrams(c.get('summary', '')) for c in batch))
-        candidates.sort(key=lambda g: len(g['member_ids']), reverse=True)
-        candidates = candidates[:10] + sorted(candidates[10:], reverse=True,
-                                              key=lambda g: len(terms & bigrams(g['label'])))
-    return [{'id': g['id'], 'label': g['label']} for g in candidates[:CATALOG_SIZE]]
+        features = [bigrams(g['label'] + ' ' + g.get('rationale', '') + ' ' +
+                            g.get('example', {}).get('summary', '')) for g in candidates]
+        rankings = []
+        for case in batch:
+            terms = bigrams(case.get('summary', '') + ' ' + case.get('diagnosis_path', ''))
+            rankings.append(sorted(range(len(features)), key=lambda i: (
+                -len(terms & features[i]) / max(1, len(terms | features[i])), -len(candidates[i]['member_ids']), i
+            ))[:CATALOG_SIZE])
+        hits = dict.fromkeys(i for rank in zip(*rankings) for i in rank)
+        candidates = [candidates[i] for i in list(hits)[:CATALOG_SIZE]]
+    return [{k: g[k] for k in ('id', 'label', 'rationale', 'example') if k in g} for g in candidates]
 
 
 def group_order(group, cases):
@@ -144,10 +152,11 @@ def group_order(group, cases):
 async def discover(model, name, cases, prior, *, history=(), tested=None, rules=''):
     # Retries keep confirmed partitions, so a bad batch never changes the assignment
     # of successful cases or requires another request for them.
-    # Historical groups are candidates only. They never carry past counts, evidence
-    # or severity into this run. External identifiers stay outside the model payload.
+    # A retrieved example is only a comparison aid. Only the current release's
+    # verified seed can contribute members or severity without a model decision.
     groups = {g['id']: {**g, 'member_ids': [], 'representative_ids': [], 'priority': 'low'} for g in history}
-    groups.update({g['id']: {**g, 'member_ids': list(g['member_ids'])} for g in prior.get('groups', [])})
+    for g in prior.get('groups', []):
+        groups[g['id']] = {**groups.get(g['id'], {}), **g, 'member_ids': list(g['member_ids'])}
     unassigned = list(prior.get('unassigned_ids', []))
     resolved = set(unassigned).union(*(g['member_ids'] for g in groups.values()))
     remaining = [c for key, c in cases.items() if key not in resolved]
@@ -163,12 +172,7 @@ async def discover(model, name, cases, prior, *, history=(), tested=None, rules=
             failed.extend(key for c in batch for key in duplicates[c['id']])
             log_event('improvement.batch_failed', level='WARNING', stage='grouping', trace_count=len(batch))
             continue
-        if tested is not None:
-            examined = [groups[g['id']]['issue_key'] for g in payload['existing_groups']
-                        if groups[g['id']].get('issue_key')]
-            for case in batch:
-                for key in duplicates[case['id']]:
-                    tested[key] = examined
+        examined = [g['id'] for g in payload['existing_groups']]
         unassigned.extend(key for ref in result['unassigned_ids'] for key in duplicates[ref])
         for item in result['groups']:
             group_id = item['group_id'] or f'G{len(groups) + 1}'
@@ -176,11 +180,27 @@ async def discover(model, name, cases, prior, *, history=(), tested=None, rules=
                 group_id = 'G' + str(int(group_id[1:]) + 1)
             group = groups.setdefault(group_id, {'id': group_id, 'label': item['label'], 'priority': item['priority'],
                                                  'member_ids': [], 'representative_ids': []})
+            if tested is not None and 'issue_key' not in group:
+                # Give new groups an internal identity before the next batch,
+                # so we can record exactly which candidates a case saw.
+                group['issue_key'] = 'issue-' + uuid4().hex
+                examined.append(group_id)
             group['priority'] = min(group['priority'], item['priority'], key=RANK.get)
             members = [key for ref in item['member_ids'] for key in duplicates[ref]]
             if rules and item.get('basis') and (item['group_id'] or len(members) > 1):
                 group.setdefault('basis', item['basis'])
             group['member_ids'].extend(members)
+            if tested is not None and 'example' not in group:
+                sample = cases[members[0]]
+                group['example'] = {'summary': clipped(sample['summary'], 150), 'quote': clipped(sample['quote'], 90)}
+        if tested is not None:
+            known = [groups[ref]['issue_key'] for ref in examined if groups[ref].get('issue_key')]
+            for case in batch:
+                for key in duplicates[case['id']]:
+                    tested[key] = known
+    for group in groups.values():
+        group.pop('example', None)
+        group.pop('rationale', None)
     ordered = sorted((g for g in groups.values() if g['member_ids']), key=lambda g: group_order(g, cases))
     log_event('improvement.grouped', trace_count=len(cases), failed_count=len(failed),
               completed_count=len(cases) - len(failed) - len(unassigned), invalid_count=len(unassigned))

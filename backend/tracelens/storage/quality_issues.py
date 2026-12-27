@@ -12,12 +12,14 @@ def attach_issue(db, row, review_id):
     # A user may have reset a review, changed the business assessment or
     # re-diagnosed this trace. Never bind another job by title or category.
     found = db.execute("""SELECT m.task_id, m.issue_key, m.tested, g.label, g.priority, g.member_count
-        FROM discovery_members m LEFT JOIN discovery_groups g
+        FROM discovery_members m JOIN discovery_editions d
+            ON d.task_id=m.task_id AND d.agent_version=m.agent_version AND d.agent=? AND d.state='current'
+        LEFT JOIN discovery_groups g
             ON g.task_id=m.task_id AND g.issue_key=m.issue_key
-        WHERE m.trace_id=? AND m.job_id=? AND m.review_id IS ? AND m.agent_version=?
+        WHERE m.trace_id=? AND m.job_id=? AND m.review_id IS ? AND m.agent_version=? AND m.evidence_digest=?
             AND (g.agent=? OR m.issue_key IS NULL)
         ORDER BY m.rowid DESC LIMIT 1""",
-        (row['id'], row['job_id'], review_id, row['agent_version'], row['agent'])).fetchone()
+        (row['agent'], row['id'], row['job_id'], review_id, row['agent_version'], row['evidence_digest'], row['agent'])).fetchone()
     if not found:
         return
     row['discovery_id'] = found['task_id']

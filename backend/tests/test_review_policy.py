@@ -119,7 +119,8 @@ def test_waiver_in_lists_details_exports_discovery_and_review_reset(workspace, s
     assert client.get(job + "/export").json()["job"]["review_status"] == "waived"
     md = client.get(job + "/export?format=md").text
     assert "人工复核：免复核" in md and "暂定关键步骤" not in md and "归因核验提示" not in md
-    preview = client.post("/api/discovery-tasks/preview", json={"trace_ids": [tid]}).json()
+    release = {"agent": store.agent_catalog()[0]["key"], "agent_version": ""}
+    preview = client.post("/api/discovery-tasks/preview", json=release).json()
     record, = preview["records"]
     assert record["source"] == ("ai_agreed" if same else "ai") and not record.get("review_reasons")
     assert not quality_report(client)["current"]["rows"][0]["notes"]

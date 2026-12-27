@@ -5,7 +5,7 @@ import uuid
 
 from tracelens.workflows.discovery.scope import PROMPT_VERSION, source_key, source_version
 from tracelens.storage.improvement_inputs import build_scope, evidence_snapshot, input_rows
-from tracelens.storage import discovery
+from tracelens.storage import discovery, discovery_releases as releases
 from tracelens.workflows.discovery.task import DISCOVERY, ADVICE
 
 
@@ -42,10 +42,12 @@ class TaskImprovementStore:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS task_improvement_active ON task_improvements(run_id)
                           WHERE status IN ('queued','running')""")
         with self.connect() as db:
-            db.executescript(discovery.SCHEMA)
+            db.executescript(discovery.SCHEMA + releases.SCHEMA)
             db.execute('BEGIN IMMEDIATE')
             if not any(r['name'] == 'agent_version' for r in db.execute('PRAGMA table_info(discovery_members)')):
                 db.execute("ALTER TABLE discovery_members ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''")
+
+            releases.migrate(db)
 
     @staticmethod
     def _insert_improvement(db, task_id, name, stamp, config, scope, status, results, *, run_id=None, error=None, model=None):
@@ -62,20 +64,28 @@ class TaskImprovementStore:
         records = scope.get('records')
         if records is None:
             records = [s for group in scope['agents'] for s in group['samples']]
-        ids = dict.fromkeys(item['trace_id'] for item in records)
+        # A version preview lists every exclusion. Only admitted evidence should
+        # attach this task to a trace or prevent deleting an unrelated success.
+        ids = dict.fromkeys(item['trace_id'] for item in records if 'plan' not in scope or not item.get('reason'))
         db.executemany("""INSERT INTO task_traces(task_id,trace_id,position)
             SELECT ?,id,? FROM traces WHERE id=?""", ((task_id, i, tid) for i, tid in enumerate(ids)))
 
         db.executemany('INSERT OR IGNORE INTO improvement_sources SELECT ?,id FROM jobs WHERE id=? AND trace_id=?',
                        ((task_id, r.get('job_id'), r['trace_id']) for r in records if not r.get('reason')))
 
-    def improvement_scope(self, task_id, run_id, trace_ids, goal='', *, discovery_id=None, issue_keys=None,
-                          discover=False):
+    def discovery_scope(self, agent, agent_version, mode='update', regroup_keys=None):
         with self.connect() as db:
             db.execute('BEGIN')
-            if discover:
-                scope = discovery.discovery_scope(db, task_id, run_id, trace_ids)
-                return {**scope, 'existing': discovery.previous_discovery(db, scope['evidence_key'])}
+            return releases.release_scope(db, agent, agent_version, mode, regroup_keys)
+
+    def publish_discovery(self, task_id, expected):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            return releases.publish(db, task_id, expected)
+
+    def improvement_scope(self, task_id, run_id, trace_ids, goal='', *, discovery_id=None, issue_keys=None):
+        with self.connect() as db:
+            db.execute('BEGIN')
             if discovery_id:
                 return discovery.advice_scope(db, discovery_id, issue_keys, goal)
             return build_scope(db, task_id, run_id, trace_ids, goal)
@@ -83,13 +93,29 @@ class TaskImprovementStore:
     def create_improvement(self, name, config, scope, expected, *, start=True):
         from tracelens.storage.sqlite import now
         task_id = uuid.uuid4().hex
-        scope = {k: v for k, v in scope.items() if k != 'existing'}
+        scope = {k: v for k, v in scope.items() if k != 'activity'}
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            discovery.verify_scope(db, scope, expected)
-            if not scope['agents']:
-                raise ValueError('没有符合条件的失败轨迹，请调整选择。')
-            self._insert_improvement(db, task_id, name, now(), config, scope, 'queued' if start else 'draft', {})
+            if plan := scope.get('plan'):
+                releases.verify(db, scope, expected)
+                if not plan['affected']:
+                    if plan['base_id'] and plan['mode'] == 'update':
+                        return plan['base_id']
+                    raise ValueError('当前版本暂无可挖掘的失败诊断。')
+                local = not plan['model_count']
+                seed = scope.pop('seed')
+                agent = scope['agents'][0]
+                results = {agent['key']: {**seed, 'status': 'completed' if local else 'pending', 'retrying': not local}}
+                status = 'completed' if local else 'queued' if start else 'draft'
+                self._insert_improvement(db, task_id, name, now(), config, scope, status, results)
+                db.execute("INSERT INTO discovery_editions VALUES (?,?,?,'pending')", (task_id, *releases.identity(scope)))
+                if local:
+                    releases.activate(db, task_id, scope, results)
+            else:
+                discovery.verify_scope(db, scope, expected)
+                if not scope['agents']:
+                    raise ValueError('没有符合条件的失败轨迹，请调整选择。')
+                self._insert_improvement(db, task_id, name, now(), config, scope, 'queued' if start else 'draft', {})
         return task_id
 
     def start_improvement(self, task_id, config, *, restart):
@@ -103,13 +129,14 @@ class TaskImprovementStore:
                 raise ValueError('历史报告请复制为独立任务后再生成。')
             scope = json.loads(row['snapshot'])
             if scope.get('version') == DISCOVERY and restart:
-                raise ValueError('挖掘结果已固定，请复制任务重新归组。')
+                raise ValueError('挖掘结果已固定，请从版本清单选择局部重新归组或全量重建。')
             if scope.get('version') == DISCOVERY:
-                discovery.verify_evidence(db, scope)
+                releases.verify(db, scope, scope['revision'])
             elif scope.get('version') == ADVICE:
                 discovery.verify_scope(db, scope, scope['revision'])
-            db.execute("""UPDATE task_improvements SET status='queued',error=NULL,results='{}',model=?,config=?
-                          WHERE id=?""", (config['model'], json.dumps(config), task_id))
+            db.execute("""UPDATE task_improvements SET status='queued',error=NULL,
+                          results=CASE WHEN ? THEN results ELSE '{}' END,model=?,config=? WHERE id=?""",
+                       (scope.get('version') == DISCOVERY, config['model'], json.dumps(config), task_id))
             db.execute('UPDATE analysis_tasks SET model_connection_id=? WHERE id=?',
                        (config['model_connection_id'], task_id))
 
@@ -118,6 +145,7 @@ class TaskImprovementStore:
             return {row['id']: {**{k: row[k] for k in row.keys() if k != 'versions_json'},
                                 'agent_versions': json.loads(row['versions_json'])}
                     for row in db.execute("""SELECT i.id,i.status,i.model,
+                (SELECT state FROM discovery_editions WHERE task_id=i.id ORDER BY state='current' DESC LIMIT 1) publication,
                 json_extract(snapshot,'$.total') input_count,json_extract(snapshot,'$.included') included,
                 (SELECT json_group_array(json_object('name',json_extract(value,'$.agent.name'),
                     'key',json_extract(value,'$.tracking_agent'),
@@ -140,6 +168,7 @@ class TaskImprovementStore:
                 return None
             result = self._improvement_record(row)
             if result['kind'] == 'discovery':
+                result['publication'] = releases.publication(db, task_id, result['snapshot'], result['results'])
                 result['advice'] = discovery.advice_links(db, [task_id])[task_id]
                 pending = [r['job_id'] for r in result['snapshot']['records'] if r.get('reason') == 'pending_review']
                 result['reviewable_jobs'] = [r[0] for r in db.execute(
@@ -181,8 +210,10 @@ class TaskImprovementStore:
                     WHERE run_id=? AND status IN ('queued','running')""", (row['run_id'],)).fetchone():
                 raise ValueError('该历史分析已有建议正在生成，请稍后重试。')
             scope = json.loads(row['snapshot'])
-            if scope.get('version') in (DISCOVERY, ADVICE):
-                discovery.verify_evidence(db, scope)
+            if scope.get('version') == DISCOVERY:
+                releases.verify(db, scope, scope['revision'])
+            elif scope.get('version') == ADVICE:
+                discovery.verify_scope(db, scope, scope['revision'])
             results = json.loads(row['results'])
             for result in results.values():
                 if result['status'] != 'completed':
@@ -267,8 +298,10 @@ class TaskImprovementStore:
             if updated.rowcount and status in ('completed', 'partial'):
                 row = db.execute("""SELECT i.snapshot FROM task_improvements i JOIN analysis_tasks t ON t.id=i.id
                     WHERE i.id=? AND t.kind='discovery'""", (report_id,)).fetchone()
-                if row:
-                    discovery.publish(db, report_id, json.loads(row[0]), results)
+                if row and status == 'completed':
+                    scope = json.loads(row[0])
+                    if 'plan' in scope:
+                        releases.finish(db, report_id, scope, results)
 
     @staticmethod
     def _improvement_record(row):

@@ -1,7 +1,5 @@
 """Freeze one primary issue per supported diagnosis. This stage never requests advice."""
 
-from uuid import uuid4
-
 from tracelens.workflows.issue_model import improvement_model
 from .grouping import discover
 
@@ -11,6 +9,7 @@ ADVICE = 'issue-advice-v1'
 RULES = {
     'zh': (
         '\n归组和标题的事实依据限于诊断 summary、关键步骤 quote 与提供的诊断事件链 diagnosis_path。任务说明只交代目标，不能证明实际行为。'
+        '候选的 example 和 rationale 仅用于核对机制，不能作为当前待判断轨迹的事实。'
         '输入是局部证据。没有提及某项动作，不代表该动作没有发生。不要把猜测的原因、缺少的防护措施或建议改动写成事实。'
         '标题只写可核实的失败机制，去掉仅属于该条轨迹的名称、编号和交付物。'
         '仅当各条诊断支持相同触发条件、错误行为和具体干预位置，才跨任务合并。相同的结束状态不构成机制。'
@@ -19,6 +18,7 @@ RULES = {
     ),
     'en': (
         '\nGround assignments and labels in the summary, step quote and supplied diagnosis_path. Task text is the goal. '
+        'Use candidate examples and rationales only to compare mechanisms, never as evidence about a new case. '
         'These are partial observations. Absence from an excerpt never proves an action did not occur. Do not assert '
         'speculative causes, missing safeguards or proposed fixes as facts. Label the observed mechanism without '
         'case-specific names, numbers or deliverables. Merge across topics when the trigger, faulty behavior and '
@@ -38,11 +38,6 @@ async def discover_issues(agent, settings, prior):
         groups, unassigned, failed, error = await discover(
             model, agent['agent']['name'], cases, prior, history=agent.get('catalog', ()), tested=tested,
             rules=RULES[model.language])
-    for group in groups:
-        # G1 is only a model-local identifier. Cross-run reuse requires the model
-        # to assign a diagnosis to a supplied, same-Agent historical mechanism.
-        if 'issue_key' not in group:
-            group['issue_key'] = 'issue-' + uuid4().hex
     return {
         'status': ('partial' if groups or unassigned else 'failed') if failed else 'completed',
         'groups': groups, 'unassigned_ids': unassigned, 'failed_ids': failed, 'tested': tested,

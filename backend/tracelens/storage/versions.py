@@ -48,9 +48,11 @@ def version_rows(db, ids, *, details=False):
 
 
 class VersionStore:
-    def agent_catalog(self):
+    def agent_catalog(self, task_id=None):
         with self.connect() as db:
-            return catalog(db)
+            ids = None if task_id is None else [r[0] for r in db.execute(
+                'SELECT trace_id FROM task_traces WHERE task_id=?', (task_id,))]
+            return catalog(db, ids)
 
     def set_agent_version(self, expected, agent_version):
         """One atomic edit across pages. Neither verdicts nor source fingerprints are rewritten."""

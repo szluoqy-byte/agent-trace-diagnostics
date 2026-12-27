@@ -27,7 +27,7 @@ export function Config({report}:{report:Improvement}) {
     <h3>分析范围</h3><dl>
       {report.name!==displayTaskName(report.name,true)?<><dt>原始名称</dt><dd>{report.name}</dd></>:null}
       {snapshot.goal?<><dt>优化目标</dt><dd>{snapshot.goal}</dd></>:null}
-      <dt>来源</dt><dd>{snapshot.discovery_id?snapshot.discovery_name:!snapshot.records?'历史轨迹诊断任务':snapshot.source_task_id?'指定轨迹诊断任务':'轨迹库选择'}</dd>
+      <dt>来源</dt><dd>{snapshot.plan?'Agent 版本全部轨迹':snapshot.discovery_id?snapshot.discovery_name:!snapshot.records?'历史轨迹诊断任务':snapshot.source_task_id?'指定轨迹诊断任务':'轨迹库选择'}</dd>
       {taskNames.size?<><dt>来源任务</dt><dd>{[...taskNames.values()].join('、')}</dd></>:null}
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
       {snapshot.total>snapshot.included?<><dt>未纳入</dt><dd>{Object.entries(snapshot.exclusions).map(([k,v])=>(exclusions[k]??k)+' '+v+' 条').join(' · ')||'未保留明细'}</dd></>:null}
@@ -35,7 +35,7 @@ export function Config({report}:{report:Improvement}) {
       {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent {snapshot.discovery_id?'原共性挖掘任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按失败机制归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
     </dl>
     <h3>模型与用量</h3><dl>
-      <dt>分析模型</dt><dd>{report.model}</dd>
+      <dt>分析模型</dt><dd>{report.model||'未调用模型'}</dd>
       <dt>提示词语言</dt><dd>{config.prompt_language==='zh'?'中文':config.prompt_language==='en'?'English':'未记录'}</dd>
       <dt>调用次数</dt><dd>{usage.requests} 次</dd>
       <dt>Token 用量</dt><dd>总计 {usage.input+usage.output} · 输入 {usage.input} · 输出 {usage.output}</dd>

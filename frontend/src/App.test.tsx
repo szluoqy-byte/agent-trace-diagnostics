@@ -230,9 +230,9 @@ it('shows only relevant batch actions for unknown outcomes and supports clearing
   expect(selected.queryByRole('button',{name:'批量补充业务结果'})).toBeNull()
   fireEvent.click(selected.getByRole('button',{name:'新建任务'}))
   const menu=within(selected.getByRole('group',{name:'新建任务'}))
-  expect(menu.getAllByRole('button')).toHaveLength(3)
+  expect(menu.getAllByRole('button')).toHaveLength(2)
   expect(menu.getByRole<HTMLButtonElement>('button',{name:'结果质检'}).disabled).toBe(false)
-  expect(menu.getByRole<HTMLButtonElement>('button',{name:'共性挖掘'}).disabled).toBe(false)
+  expect(menu.queryByRole('button',{name:'共性挖掘'})).toBeNull()
   const diagnosis=menu.getByRole<HTMLButtonElement>('button',{name:'轨迹诊断'})
   expect(diagnosis.disabled).toBe(true)
   expect(diagnosis.textContent).toContain('请先在「更多」中补充业务结果')
@@ -247,7 +247,6 @@ it('shows only relevant batch actions for unknown outcomes and supports clearing
 
 it.each([
   ['结果质检','/inspection-tasks/preview'],
-  ['共性挖掘','/discovery-tasks/preview'],
 ])('passes the selected traces and return link to %s without starting a task',async(label,previewPath)=>{
   window.history.replaceState(null,'','#/library?diagnosis=completed')
   const original=vi.mocked(api).getMockImplementation()!

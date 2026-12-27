@@ -3,7 +3,7 @@ import {Star,X} from 'lucide-react'
 import {put} from '../../api'
 import {useWorkspace} from '../../workspace'
 import {businessOutcomes,isAnalyzing,libraryLimit,openLibraryTask} from '../traces/libraryState'
-import {openDiscovery} from '../improvements/improvements'
+import {createLink} from '../discovery/release'
 import {adviceLink,adviceTitle,discoveryLink} from '../discovery/navigation'
 import {openInspection} from '../inspections/inspections'
 import {inspect,viewTrace} from './EvidenceDialog'
@@ -79,7 +79,8 @@ export function IssueList({report,params,update}:Props){
     {activeIssue?.discovery_id?<div className="quality-issue-actions">
       <a href={activeIssue.count?releaseLink('issues',agent,current.agent_version,activeIssue.key):
         discoveryLink(activeIssue.discovery_id,activeIssue.key)}>{activeIssue.count?'查看问题与证据':'查看历史证据'}</a>
-      {!activeIssue.count?<span>当前版本暂无命中证据</span>:activeIssue.needs_refresh?<span>请在共性问题页更新归组</span>:activeIssue.advice?<a href={'#/tasks/improvements/'+activeIssue.advice.id+'?issue='+encodeURIComponent(activeIssue.key)}>{adviceTitle(activeIssue.advice)}</a>:
+      {!activeIssue.count?<span>当前版本暂无命中证据</span>:activeIssue.needs_refresh?<span>请在共性问题页更新归组</span>:activeIssue.advice?.stale?
+        <a href={adviceLink(activeIssue.discovery_id,activeIssue.key)}>更新改进建议</a>:activeIssue.advice?<a href={'#/tasks/improvements/'+activeIssue.advice.id+'?issue='+encodeURIComponent(activeIssue.key)}>{adviceTitle(activeIssue.advice)}</a>:
         <a href={adviceLink(activeIssue.discovery_id,activeIssue.key)}>生成改进建议</a>}
     </div>:null}
     <div className="quality-legend">
@@ -106,9 +107,8 @@ function ChooseTraces({report}:{report:TrackingReport}){
 }
 
 function Discover({rows,report,primary=false}:{rows:RecordRow[];report:TrackingReport;primary?:boolean}){
-  if(rows.length>libraryLimit)return <ChooseTraces report={report}/>
-  return <button className={primary?'primary small':'secondary small'} title="一起归组当前版本中有有效诊断证据的失败轨迹"
-    onClick={()=>openDiscovery({trace_ids:rows.map(r=>r.id)})}>共性挖掘{primary?'':'（'+rows.length+'）'}</button>
+  return <a className={primary?'primary small':'secondary small'} title="按此 Agent 版本核对全部有效诊断"
+    href={createLink({agent:report.agent,agent_version:report.current.agent_version})}>共性挖掘{primary?'':'（'+rows.length+'）'}</a>
 }
 
 export function NextAction({report}:{report:TrackingReport}){
@@ -128,7 +128,7 @@ function Actions({rows,report}:{rows:RecordRow[];report:TrackingReport}){
   const {diagnose}=nextWork(rows)
   const {eligible}=nextWork(report.current.rows)
   const needsGrouping=report.issues.length>0&&eligible.some(r=>!r.discovery_id)
-  if(diagnose.length>libraryLimit||needsGrouping&&eligible.length>libraryLimit)return <ChooseTraces report={report}/>
+  if(diagnose.length>libraryLimit)return <ChooseTraces report={report}/>
   function startDiagnosis(){
     const origin=diagnose[0]?.inspection_id
     const id=origin&&diagnose.every(r=>r.adopted&&r.inspection_id===origin)?origin:undefined

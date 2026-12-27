@@ -105,7 +105,7 @@ def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=Fals
 
 
 def preview(scope):
-    extra = {'existing': scope['existing']} if scope.get('existing') else {}
+    extra = {k: scope[k] for k in ('plan', 'activity') if k in scope}
     if 'discovery_id' in scope:
         extra = {'discovery_id': scope['discovery_id'], 'discovery_name': scope['discovery_name'],
                  'issues': [{'key': g['issue_key'], 'agent': agent['agent']['name'], 'label': g['label'],
