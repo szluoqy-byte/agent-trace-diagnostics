@@ -8,7 +8,49 @@ from .agent_identity import reported_version
 from .identity import fingerprint as fingerprint
 from .models import Message, OriginalFile, Trajectory
 from .originals import retain_json
-from .registry import registered_adapters, workbench_format_error
+from .registry import ImportExpansionLimit, registered_adapters, workbench_format_error
+
+
+MAX_IMPORT_FILES = 50
+MAX_IMPORT_TRACES = 50
+MAX_FILE_BYTES = 10 * 1024**2
+MAX_BATCH_BYTES = 20 * 1024**2
+
+
+class UploadLimit(ValueError):
+    """The request exceeds a shared import limit, including archive expansion."""
+
+
+class UploadBatch:
+    """Apply the same format allowlist and cumulative limits to each upload path."""
+
+    def __init__(self, expanded_limit: int, *, max_traces: int = MAX_IMPORT_TRACES):
+        self.expanded_limit = expanded_limit
+        self.max_traces = max_traces
+        self.total = self.expanded = self.count = self.file_count = 0
+
+    def parse(self, content: bytes, filename: str, *, agent_version: str = "",
+              outcome: str = "unknown") -> list[Trajectory]:
+        self.file_count += 1
+        self.total += len(content)
+        if len(content) > MAX_FILE_BYTES or self.total > MAX_BATCH_BYTES:
+            raise UploadLimit("单个输入最多 10 MiB，每次最多 20 MiB")
+        try:
+            traces = parse_upload(content, filename, workbench=True,
+                                  expanded_archive_limit=self.expanded_limit - self.expanded)
+        except ImportExpansionLimit as exc:
+            raise UploadLimit(str(type(exc)(self.expanded_limit))) from exc
+        self.expanded += expanded_bytes(traces)
+        if self.expanded > self.expanded_limit:
+            raise UploadLimit(str(ImportExpansionLimit(self.expanded_limit)))
+        self.count += len(traces)
+        if self.count > self.max_traces:
+            raise UploadLimit(f"每次最多导入 {self.max_traces} 条轨迹")
+        for trace in traces:
+            trace.agent_version = trace.agent_version or agent_version
+            if trace.outcome == "unknown" and outcome:
+                trace.outcome = outcome
+        return traces
 
 
 def normalize(data: dict, filename: str = "trajectory.json") -> Trajectory:

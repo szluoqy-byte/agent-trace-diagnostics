@@ -1,0 +1,456 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "天罗智能轨迹诊断 · 北向批量导入接口",
+    "description": "同步导入轨迹，整批校验、按内容去重。单个输入最多 10 MiB，合计最多 20 MiB，最多解析 50 条。设置 TRACELENS_NORTHBOUND_TOKEN 后启用 Bearer 认证，留空时无需认证。",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8017",
+      "description": "本机示例，调用前替换为部署地址"
+    }
+  ],
+  "paths": {
+    "/api/northbound/v1/traces/batch-import": {
+      "post": {
+        "tags": [
+          "北向接口"
+        ],
+        "summary": "批量导入轨迹到轨迹库",
+        "description": "整批校验，按采集内容去重，最多 50 条。单项未填写的版本和业务结果继承整批默认值。\n\n返回每条轨迹的入库结果。不会创建任务或触发诊断。",
+        "operationId": "batchImportTraces",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "agent_version": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                    "title": "Agent Version",
+                    "description": "为没有明确版本的轨迹补充 Agent 版本",
+                    "default": ""
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "failed",
+                      "succeeded",
+                      "unknown"
+                    ],
+                    "title": "Outcome",
+                    "description": "为业务结果未知的轨迹补充验收结论",
+                    "default": "unknown"
+                  },
+                  "items": {
+                    "items": {
+                      "properties": {
+                        "agent_version": {
+                          "type": "string",
+                          "maxLength": 80,
+                          "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                          "title": "Agent Version",
+                          "description": "为没有明确版本的轨迹补充 Agent 版本"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed",
+                            "succeeded",
+                            "unknown"
+                          ],
+                          "title": "Outcome",
+                          "description": "为业务结果未知的轨迹补充验收结论"
+                        },
+                        "client_id": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Client Id",
+                          "description": "随回执返回的关联 ID，不参与去重"
+                        },
+                        "data": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            {
+                              "items": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          ],
+                          "title": "Data",
+                          "description": "原生轨迹 JSON 对象或同一来源的记录数组"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "title": "ImportItem"
+                    },
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "title": "Items"
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "title": "JsonBatch"
+              },
+              "example": {
+                "agent_version": "v2.1",
+                "outcome": "succeeded",
+                "items": [
+                  {
+                    "client_id": "order-101",
+                    "data": {
+                      "traceId": "trace-101",
+                      "id": "reply-101",
+                      "type": "GENERATION",
+                      "name": "答复",
+                      "input": [
+                        {
+                          "role": "user",
+                          "content": "订单 101 发货了吗？"
+                        }
+                      ],
+                      "output": {
+                        "role": "assistant",
+                        "content": "已发货。"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "agent_version": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                    "title": "Agent Version",
+                    "description": "为没有明确版本的轨迹补充 Agent 版本",
+                    "default": ""
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "failed",
+                      "succeeded",
+                      "unknown"
+                    ],
+                    "title": "Outcome",
+                    "description": "为业务结果未知的轨迹补充验收结论",
+                    "default": "unknown"
+                  },
+                  "files": {
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "type": "array",
+                    "maxItems": 50,
+                    "minItems": 1
+                  }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "files"
+                ],
+                "title": "ImportDefaults"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求体损坏",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "令牌缺失或无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "写入冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "超过导入上限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的媒体类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数或轨迹无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "NorthboundBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ImportErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_body",
+              "unauthorized",
+              "write_conflict",
+              "limit_exceeded",
+              "unsupported_media_type",
+              "invalid_request",
+              "invalid_trace"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ImportErrorDetail"
+      },
+      "ImportErrorResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ImportErrorDetail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ImportErrorResponse"
+      },
+      "ImportResult": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "reused": {
+            "type": "integer",
+            "title": "Reused"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedTrace"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total",
+          "added",
+          "reused",
+          "items"
+        ],
+        "title": "ImportResult"
+      },
+      "ImportedTrace": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index",
+            "description": "输入序号，从 0 开始。同一输入可解析出多条轨迹"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "source_task_id": {
+            "type": "string",
+            "title": "Source Task Id",
+            "description": "来源任务、会话或追踪 ID"
+          },
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id",
+            "description": "轨迹库 ID"
+          },
+          "input_format": {
+            "type": "string",
+            "title": "Input Format"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "created",
+              "reused"
+            ],
+            "title": "Status"
+          },
+          "agent_version": {
+            "type": "string",
+            "title": "Agent Version"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "succeeded",
+              "unknown"
+            ],
+            "title": "Outcome"
+          },
+          "conflicts": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "agent_version",
+                "outcome"
+              ]
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "复用时未被采纳的字段"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index",
+          "client_id",
+          "source_task_id",
+          "trace_id",
+          "input_format",
+          "status",
+          "agent_version",
+          "outcome",
+          "conflicts"
+        ],
+        "title": "ImportedTrace"
+      }
+    },
+    "securitySchemes": {
+      "NorthboundBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

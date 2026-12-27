@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .api.cache_settings import attach_cache_settings_routes
 from .api.diagnoses import attach_diagnosis_routes, job_detail
 from .api.model_settings import MODEL_SETTINGS_PATH, attach_model_settings_routes
+from .api.northbound import attach_northbound_routes
 from .api.patterns import attach_pattern_routes
 from .api.playground import attach_playground_routes, validation_detail
 from .api.runtime_settings import attach_runtime_settings_routes
@@ -88,6 +89,7 @@ def create_app(settings=None, *, frontend_dir=None):
                 "upstream_commit": UPSTREAM_COMMIT, "upstream_url": UPSTREAM_URL}
 
     attach_trace_routes(app, store, settings)
+    attach_northbound_routes(app, store, settings)
     attach_diagnosis_routes(app, store, settings)
     attach_task_routes(app, store, settings, partial(job_detail, store))
     attach_pattern_routes(app, store)

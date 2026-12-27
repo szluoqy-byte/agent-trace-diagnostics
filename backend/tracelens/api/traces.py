@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import AwareDatetime, Field, ValidationError, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from tracelens.contracts import Contract
 from tracelens.evaluation.samples import load_official_samples
@@ -14,10 +14,10 @@ from tracelens.observability import log_event
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.trajectories.conversation_view import conversation_view
 from tracelens.trajectories.execution_view import workbench_execution
-from tracelens.trajectories.ingest import expanded_bytes, parse_upload
+from tracelens.trajectories.ingest import MAX_FILE_BYTES, MAX_IMPORT_FILES, UploadBatch, UploadLimit
 from tracelens.trajectories.models import AgentVersion, OutcomeDeviation, trajectory_format
 from tracelens.trajectories.originals import stored_original
-from tracelens.trajectories.registry import ImportExpansionLimit, registered_adapters
+from tracelens.trajectories.registry import registered_adapters
 from tracelens.trajectories.sources import trace_with_source_summary
 
 from .records import require_trace, write_or_conflict
@@ -171,38 +171,27 @@ def attach_trace_routes(app, store, settings):
                            agent_version: Annotated[AgentVersion, Form()] = ""):
         if outcome not in {"", "failed", "succeeded"}:
             raise HTTPException(422, "运行结果必须为 failed 或 succeeded")
-        if len(files) > 50:
-            raise HTTPException(413, "每次最多导入 50 个文件")
-        parsed, total, expanded = [], 0, 0
-        expanded_limit = settings.archive_import_max_bytes
+        if len(files) > MAX_IMPORT_FILES:
+            raise HTTPException(413, f"每次最多导入 {MAX_IMPORT_FILES} 个文件")
+        parsed = []
+        batch = UploadBatch(settings.archive_import_max_bytes)
         try:
             for file in files:
-                content = await file.read(10 * 1024 * 1024 + 1)
-                total += len(content)
-                if total > 20 * 1024 * 1024 or len(content) > 10 * 1024 * 1024:
-                    raise HTTPException(413, "单文件最多 10MB，每次最多 20MB")
-                trajectories = parse_upload(content, file.filename or "trajectory.json", workbench=True,
-                                            expanded_archive_limit=expanded_limit - expanded)
-                expanded += expanded_bytes(trajectories)
-                parsed.extend(trajectories)
-                if len(parsed) > 50:
-                    raise HTTPException(413, "每次最多导入 50 条轨迹")
-        except ImportExpansionLimit as e:
+                content = await file.read(MAX_FILE_BYTES + 1)
+                parsed.extend(batch.parse(content, file.filename or "trajectory.json",
+                                          agent_version=agent_version, outcome=outcome))
+        except UploadLimit as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
-            raise HTTPException(413, str(type(e)(expanded_limit))) from e
-        except (ValueError, UnicodeDecodeError, ValidationError) as e:
+            raise HTTPException(413, str(e)) from e
+        except ValueError as e:
             log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(e).__name__)
             raise HTTPException(422, str(e)) from e
         if not parsed:
             raise HTTPException(422, "文件中没有轨迹")
-        for trajectory in parsed:
-            trajectory.agent_version = trajectory.agent_version or agent_version
-            if trajectory.outcome == "unknown" and outcome:
-                trajectory.outcome = outcome
         # Validate the entire batch before writing anything.
         result = write_or_conflict(lambda: store.import_traces(parsed))
         trace_ids = result["trace_ids"]
-        log_event("trace.imported", file_count=len(files), trace_count=len(trace_ids), request_bytes=total,
+        log_event("trace.imported", file_count=len(files), trace_count=len(trace_ids), request_bytes=batch.total,
                   trace_id=trace_ids[0] if len(trace_ids) == 1 else None)
         return result
 

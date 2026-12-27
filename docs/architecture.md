@@ -11,6 +11,7 @@ flowchart LR
 
     subgraph Tianluo["天罗智能轨迹诊断"]
         Workbench["工作台与 API<br/>轨迹库 · 分析任务 · 共性问题 · 质量跟踪"]
+        Northbound["北向批量导入 API"]
         Quality["质量跟踪<br/>业务结果、问题复现与版本对比"]
         Adapter["适配器注册与来源证据读取"]
         Inspection["智能质检任务<br/>业务分析优先 · 业务判定建议与验收分析"]
@@ -21,6 +22,7 @@ flowchart LR
         Logs[("运维日志<br/>请求、任务、引擎与模型调用")]
 
         Workbench -->|导入并批量标注版本| Adapter
+        Northbound -->|整批校验与版本标注| Adapter
         Workbench <-->|按入口 Agent 管理轨迹版本| Store
         Workbench -->|当前 Agent 版本、对比版本与验收要求| Quality
         Quality <-->|执行指标、版本内有效证据与关注| Store
@@ -41,11 +43,11 @@ flowchart LR
         Analysis -->|按用途读取证据| Adapter
         Analysis <-->|任务、轨迹、验收快照与报告| Store
         Workbench <-->|查询与复核| Store
-        Workbench -->|请求与操作| Logs
+        Workbench & Northbound -->|请求与操作| Logs
         Inspection & Analysis & Discovery & Advice -->|运行与故障元数据| Logs
     end
 
-    Source --> Workbench
+    Source --> Workbench & Northbound
     Inspection & Analysis & Discovery & Advice <-->|共享模型并发额度| Model
     Workbench <-->|Playground 单次调试| Model
 ```
@@ -58,6 +60,7 @@ flowchart TB
     Modules --> Registry["启动发现并校验 ADAPTER<br/>按格式 ID 建立只读注册表"]
     Registry -->|名称、扩展名与模板| UI["轨迹库与新建任务"]
     UI --> Upload["JSON / JSONL、CSV 或归档"]
+    External["北向批量导入"] --> Upload
     Registry -->|识别与转换| Import["按文件、会话或追踪 ID 归组"]
     Upload --> Import
     Import --> Store[("轨迹库 Trajectory<br/>原始采集或归档索引 · 业务验收 · 步骤投影")]
@@ -93,6 +96,7 @@ flowchart TB
     Merge & Q --> Report["报告与原始证据回查"]
 ```
 
+- **两种导入流程共用轨迹库。** 工作台支持预览和人工确认。[北向接口](northbound-api.md)面向外部采集系统，一次请求完成校验与入库，避免外部系统管理预览状态。[北向路由](../backend/tracelens/api/northbound.py)负责鉴权、请求解析和逐条回执。两条路径共用[导入校验与格式识别](../backend/tracelens/trajectories/ingest.py)、内容指纹和 SQLite 写入事务。北向导入不创建任务，也不调用模型。
 - **一个格式，一个入口。** 每个[适配器脚本](../backend/tracelens/trajectories/adapters/)负责识别、分组、转换和能力声明。服务启动时由[注册表](../backend/tracelens/trajectories/registry.py)统一发现和校验。导入按内容选择适配器，读取按入库时的稳定 ID 分派。这样新增格式时，页面、任务路由与诊断引擎可继续使用通用契约。详见[接入新格式](trajectory-adapters.md)。
 - **Langfuse 轨迹与观测。** [Langfuse 适配器](../backend/tracelens/trajectories/adapters/langfuse_adapter.py)在同一文件内按 trace ID 归组，用观测 ID 保留调用、父子关系和时间。没有独立消息的容器仍可展开查看。请求历史与模型答复、工具返回合并为可引用的步骤，评估器子树、评分和评论留在原件中，避免将评测信息引入诊断。
 - **共用读取与历史兼容。** 两种 AMS 共用消息和工具映射，调用的时间与父子顺序由[时序模块](../backend/tracelens/trajectories/span_layout.py)统一处理。GDEClaw 的[归档读取模块](../backend/tracelens/trajectories/gdeclaw/)供多个视图与引擎复用。旧数据库的来源字段、指纹算法及[原生报文接口](../backend/tracelens/api/trace_sources.py)保持兼容，让已经生成的报告和附件链接在服务升级后仍可回查。
@@ -182,6 +186,8 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 算法缓存与正式报告分别保存。TrajDebug-S 使用上游的分阶段模型响应缓存。AgentDebugX-S、CHIEF-S 和 TRACE-S 可复用已校验的引擎结果，按引擎和提示词版本、轨迹证据及模型配置隔离。失败引擎还按实际使用的验收说明区分缓存。单条重新生成直接运行引擎，多路综合仍使用本次的各路结果独立评估。「系统设置 → 缓存管理」按引擎查看占用和清理，并与后台任务领取协调。
 
 启动脚本默认监听本机回环地址。对外部署时，访问范围由监听地址和反向代理配置决定。可访问工作台的用户共享该实例的轨迹、任务和模型配置操作。
+
+仅开放采集能力时，网关只转发北向导入路径。北向令牌按实例配置，独立于模型凭据，仅校验该路径。通过此入口导入的原始内容和版本与工作台共用存储，工作台用户可以查看这些轨迹。
 
 模型连接按诊断分析和 Playground 分开存储，各自有默认配置。用户从诊断模型列表选择任务使用的连接，默认诊断模型用于预选。草稿保存连接选择，启动分析时保存连接、运行参数和自定义 JSON 请求参数。运行时从选定的连接读取 API Key 和自定义 Header。使用远程模型时，推理所需的轨迹内容会发往该服务。任务建议使用 Agent 名称、已核验的代表性证据和诊断摘要，已有任务目标可作为补充上下文。
 

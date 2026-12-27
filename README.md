@@ -54,6 +54,8 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 
 先在轨迹库导入真实执行记录。系统识别入口 Agent，在预览中填写一次「Agent 版本」即可应用到全部待标注轨迹。混合文件可点击「分别设置」，按 Agent 或任意勾选范围填写。版本不确定可留空，以后在「版本管理」中补充，也可勾选轨迹后点击「更多 → 批量设置版本」。
 
+外部系统可调用 [北向批量导入接口](docs/northbound-api.md) `POST /api/northbound/v1/traces/batch-import`，一次提交 JSON 或多个文件，直接写入轨迹库并获取逐条入库结果。每批最多 50 条，支持按内容去重。
+
 从业务判定沿着失败诊断、共性问题和改进建议找到要改的环节。在外部改完 Agent 后，导入新版本的执行记录。进入「质量跟踪」，选同一 Agent 的两个版本，查看问题复现、改善和回退用例。参见[质量跟踪与版本验证](docs/quality-tracking.md)。
 
 从左侧导航的「轨迹库」可跨任务筛选已有轨迹、查看原文和历史诊断，也可跨页勾选轨迹新建分析任务。保存任务时写入的轨迹会直接出现在库中。
@@ -139,6 +141,7 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 | DIAG_MAX_RETRIES | SDK 瞬时请求重试 | 2 |
 | TRACELENS_DATA_DIR | 数据与运行产物 | 未设置时为 ./data，所附配置文件使用 ./data/production |
 | TRACELENS_GDECLAW_IMPORT_MAX_MIB | 每批 GDEClaw ZIP 归档、事件数据和索引的总容量（MiB），修改后重启服务 | 1024 |
+| TRACELENS_NORTHBOUND_TOKEN | [北向批量导入](docs/northbound-api.md)专用 Bearer 令牌，修改后重启服务。只保护该入口 | 空，关闭校验 |
 | TRACELENS_ENABLE_VALIDATION_DATA | 启用评测数据导入接口，仅用于独立验证工作区 | false |
 
 上游自身的解析重试和回退保持原样。实际 HTTP 请求数、服务端输入/输出 token 和缓存命中分别记录。

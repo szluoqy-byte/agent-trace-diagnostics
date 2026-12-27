@@ -1,0 +1,45 @@
+{
+  "agent_version": "v2.1",
+  "outcome": "succeeded",
+  "items": [
+    {
+      "client_id": "order-101",
+      "data": {
+        "traceId": "trace-101",
+        "id": "reply-101",
+        "type": "GENERATION",
+        "name": "答复",
+        "input": [
+          {
+            "role": "user",
+            "content": "订单 101 发货了吗？"
+          }
+        ],
+        "output": {
+          "role": "assistant",
+          "content": "已发货。"
+        }
+      }
+    },
+    {
+      "client_id": "order-102",
+      "outcome": "failed",
+      "data": {
+        "traceId": "trace-102",
+        "id": "reply-102",
+        "type": "GENERATION",
+        "name": "答复",
+        "input": [
+          {
+            "role": "user",
+            "content": "订单 102 发货了吗？"
+          }
+        ],
+        "output": {
+          "role": "assistant",
+          "content": "未能查询到物流信息。"
+        }
+      }
+    }
+  ]
+}

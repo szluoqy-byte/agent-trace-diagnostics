@@ -13,9 +13,11 @@ from tracelens.trajectories.models import AgentVersion, OutcomeDeviation, Trajec
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.storage.versions import task_versions
-from tracelens.trajectories.ingest import expanded_bytes, parse_upload, fingerprint
+from tracelens.trajectories.ingest import (
+    MAX_FILE_BYTES, MAX_IMPORT_FILES, MAX_IMPORT_TRACES, UploadBatch, UploadLimit, fingerprint,
+)
 from tracelens.trajectories.identity import has_source
-from tracelens.trajectories.registry import ImportExpansionLimit, adapter_for, workbench_format_error
+from tracelens.trajectories.registry import adapter_for, workbench_format_error
 from tracelens.observability import log_event
 from tracelens.model_runtime.execution import selected_execution, snapshot, run_settings
 from tracelens.evaluation.samples import load_official_samples
@@ -181,37 +183,29 @@ def attach_task_routes(app, store, settings, job_view):
 
     @router.post('/import/preview')
     async def preview_import(files: list[UploadFile] = File(...)):
-        if len(files)>50:
-            raise HTTPException(413, '每次最多上传 50 个文件')
-        total, count, expanded, results = 0, 0, 0, []
-        expanded_limit = settings.archive_import_max_bytes
+        if len(files) > MAX_IMPORT_FILES:
+            raise HTTPException(413, f'每次最多上传 {MAX_IMPORT_FILES} 个文件')
+        results = []
+        batch = UploadBatch(settings.archive_import_max_bytes, max_traces=500)
         for index,file in enumerate(files):
-            content = await file.read(10*1024*1024+1)
-            total += len(content)
-            if len(content)>10*1024*1024 or total>20*1024*1024:
-                raise HTTPException(413, '单文件最多 10MB，每次最多 20MB')
+            content = await file.read(MAX_FILE_BYTES + 1)
             parsed, errors = [], []
             try:
-                parsed = parse_upload(content, file.filename or 'trajectory.json', workbench=True,
-                                      expanded_archive_limit=expanded_limit - expanded)
+                parsed = batch.parse(content, file.filename or 'trajectory.json')
                 if not parsed:
                     errors.append('文件中没有可用轨迹')
-            except ImportExpansionLimit as exc:
+            except UploadLimit as exc:
                 log_event("trace.import_rejected", level="WARNING", file_count=len(files), error_type=type(exc).__name__)
-                raise HTTPException(413, str(type(exc)(expanded_limit))) from exc
-            except (ValueError, UnicodeDecodeError) as exc:
+                raise HTTPException(413, str(exc)) from exc
+            except ValueError as exc:
                 errors.append(str(exc))
-            expanded += expanded_bytes(parsed)
-            count += len(parsed)
-            if count>500:
-                raise HTTPException(413, '每个任务最多 500 条轨迹')
             values = [t.preview_data() for t in parsed]
             results.append({'id': str(index), 'name': file.filename or 'trajectory.json', 'errors': errors,
                             'count': len(parsed), 'formats': sorted({trajectory_format(value) for value in values}),
                             'traces': values})
         invalid = sum(bool(file["errors"]) for file in results)
         log_event("trace.import_preview", level="WARNING" if invalid else "INFO", file_count=len(files),
-                  trace_count=count, request_bytes=total, invalid_file_count=invalid)
+                  trace_count=batch.count, request_bytes=batch.total, invalid_file_count=invalid)
         return stage_preview(results)
 
     def confirmed_traces(token, versions, excluded=(), *, official=False):
@@ -249,8 +243,8 @@ def attach_task_routes(app, store, settings, job_view):
     @router.post('/import/confirm')
     def confirm_import(body: ConfirmImport):
         traces = list(confirmed_traces(body.preview_id, body.agent_versions))
-        if not 1 <= len(traces) <= 50:
-            raise HTTPException(422, '每次可导入 1 至 50 条轨迹')
+        if not 1 <= len(traces) <= MAX_IMPORT_TRACES:
+            raise HTTPException(422, f'每次可导入 1 至 {MAX_IMPORT_TRACES} 条轨迹')
         result = checked(lambda: store.import_traces(traces, details=True))
         log_event("trace.imported", trace_count=len(traces))
         return result
