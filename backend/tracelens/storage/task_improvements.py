@@ -3,8 +3,8 @@
 import json
 import uuid
 
-from tracelens.workflows.discovery.scope import PROMPT_VERSION, snapshot_for_rows, source_key, source_version
-from tracelens.storage.improvement_inputs import build_scope, input_rows
+from tracelens.workflows.discovery.scope import PROMPT_VERSION, source_key, source_version
+from tracelens.storage.improvement_inputs import build_scope, evidence_snapshot, input_rows
 from tracelens.storage import discovery
 from tracelens.workflows.discovery.task import DISCOVERY, ADVICE
 
@@ -197,7 +197,7 @@ class TaskImprovementStore:
 
     def task_improvement_snapshot(self, run_id, goal):
         with self.connect() as db:
-            return snapshot_for_rows(self._improvement_rows(db, run_id, details=True), goal)
+            return evidence_snapshot(db, self._improvement_rows(db, run_id, details=True), goal)
 
     def enqueue_task_improvement(self, task_id, run_id, model, snapshot):
         from tracelens.storage.sqlite import now
@@ -242,7 +242,7 @@ class TaskImprovementStore:
                 saved = report['snapshot']
                 stale = saved.get('version') != PROMPT_VERSION or saved.get('source_version') != current
             if not report or stale:
-                scope = snapshot_for_rows(self._improvement_rows(db, run_id, details=True), '')
+                scope = evidence_snapshot(db, self._improvement_rows(db, run_id, details=True), '')
                 preview = {k: scope[k] for k in ('total', 'failed', 'included', 'exclusions')}
                 preview['agents'] = [
                     {'key': group['key'], 'name': group['agent']['name'], 'count': group['count'],

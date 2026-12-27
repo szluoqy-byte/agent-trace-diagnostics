@@ -1,9 +1,9 @@
 """Human-readable export; the raw model output is exported separately unchanged."""
 
 from .synthesis import (AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS,
-                        preferred_report, project_synthesis, review_target)
+                        preferred_report, review_target)
 from .modes import ENGINE_LABELS
-from .review_policy import job_review_status, review_reasons
+from .review_policy import reviewed_report
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
@@ -54,7 +54,7 @@ def markdown_report(trace, job, reviews, feedback=None):
     data = trace.get("data", {})
     messages = data.get("messages")
     step_count = len(messages) if messages is not None else None
-    result = project_synthesis(job["result"], step_count=step_count, outcome=data.get("outcome"))
+    result, status, reasons = reviewed_report({"status": "completed", **job}, reviews, data)
     ai = result["attribution"]
     final = reviews[0]["data"] if reviews else review_target(result, step_count=step_count, outcome=data.get("outcome"))[0]
     step = final.get("critical_step")
@@ -74,8 +74,6 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"根因 Agent：{agent}", ""]
     synthesis = result.get("synthesis") or {}
     step_summary = legacy_step_summary(result, synthesis)
-    status = job_review_status({"status": "completed", **job}, reviews, messages=messages)
-    reasons = review_reasons(job["result"], messages=messages)
     if reasons:
         lines += ["## 原诊断的归因核验提示", ""]
         for note in reasons:

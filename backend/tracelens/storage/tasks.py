@@ -1,6 +1,7 @@
 """Persistent task scopes and analysis rounds; diagnosis artifacts stay in jobs."""
 import json
 from base64 import b64decode
+from functools import partial
 import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
@@ -41,6 +42,18 @@ _REVIEW_REPORT = f"""
             FROM json_each(j.result,'$.engine_runs'))))
 """
 _SYNTHESIS_STEP = "json_extract(j.result,'$.synthesis.critical_step')"
+
+
+def review_input(db, job_id):
+    # Only the evidence exceptions need the full sequence or native execution links.
+    row = db.execute("""
+        SELECT COALESCE(json_extract(j.result,'$.input_snapshot.messages'),json_extract(t.data,'$.messages')),
+               json_extract(t.data,'$.deepagent')
+        FROM jobs j JOIN traces t ON t.id=j.trace_id WHERE j.id=?
+        """, (job_id,)).fetchone()
+    if not row or not row[0]:
+        return {}
+    return {'messages': json.loads(row[0]), 'deepagent': json.loads(row[1]) if row[1] else None}
 
 
 SCHEMA = """
@@ -761,6 +774,8 @@ class TaskStore:
 
     def run_rows(self, run_id):
         with self.connect() as db:
+            # A reanalysis must not mix a list row with evidence from a later update.
+            db.execute("BEGIN")
             rows = [dict(r) for r in db.execute(f"""
             SELECT t.id,t.title,t.created_at,x.position,
              json_extract(t.data,'$.dataset') dataset,json_extract(t.data,'$.task_id') task_id,
@@ -794,6 +809,10 @@ class TaskStore:
                 AND json_extract(v.data,'$.decision') IS NOT 'reset'
             WHERE x.run_id=? ORDER BY x.position
             """, (run_id,))]
+            return self._review_rows(db, rows)
+
+    @staticmethod
+    def _review_rows(db, rows):
         for row in rows:
             saved = row.pop('review_report')
             content = row.pop('review_step_text')
@@ -812,7 +831,8 @@ class TaskStore:
                 chosen = json.loads(review)
             elif saved:
                 report = json.loads(saved)
-                issue = review_issue(report, step_count=row['steps'], content=content)
+                issue = review_issue(report, step_count=row['steps'], content=content,
+                                     load_trace=partial(review_input, db, row['job_id']))
                 if issue:
                     row['review_reason'] = review_label(issue)
                 else:

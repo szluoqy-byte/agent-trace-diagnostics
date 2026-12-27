@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 import json
+import re
 
 from .protocols.deepagent import call_scope
 from .diagnostic_content import decoded, model_choice, obj, payload
@@ -86,3 +87,44 @@ def observation_summary(row):
         return text[:800] + "…" if len(text) > 800 else text
     return {"name": row["name"], "arguments": excerpt(row["arguments"]), "result": excerpt(row["result"]),
             "request_span": row["request"]["span_id"]}
+
+
+def empty_delegation(trace, agent, reply, reply_text):
+    """Bind an empty result to a single delegated agent and its caller's terminal response."""
+    name = agent.attributes.get("gen_ai.agent.name")
+    tool = agent.attributes.get("tool.type")
+    if not name or not tool or not agent.parent_span_id or reply.as_call().get("finish_reason") != "stop":
+        return False
+    spans = {span.span_id: span for span in trace.spans}
+    # The child's parent is the issuing step. Two parallel children with the
+    # same identity cannot safely be assigned to a particular observed call.
+    siblings = [s for s in trace.spans if s.parent_span_id == agent.parent_span_id
+                and s.operation == "invoke_agent" and s.attributes.get("gen_ai.agent.name") == name]
+    if len(siblings) != 1:
+        return False
+    related = []
+    for event in trace.events:
+        if event.name != "gen_ai.tool.message" or event.evidence_kind != "observed":
+            continue
+        request = spans.get(event.source_refs[0].record)
+        attrs = event.attributes
+        if (request and request.parent_span_id == agent.parent_span_id
+                and attrs.get("gen_ai.tool.name") == tool
+                and obj(attrs.get("gen_ai.tool.call.arguments")).get("subagent_type") == name):
+            related.append(event)
+    if len(related) != 1 or related[0].source_refs[1].record != reply.span_id:
+        return False
+    event, = related
+    value = event.attributes.get("gen_ai.tool.call.result")
+    if not isinstance(value, str) or not re.fullmatch(
+            r"(?:task_id:[^\n]*\n\s*)?<task_result>\s*</task_result>", value.strip()):
+        return False
+    # The job snapshot must also contain the matching observation. A later
+    # successful result or another main answer makes this hand-off inconclusive.
+    call_id = event.attributes["gen_ai.tool.call.id"]
+    if f"tool_call_id: {call_id}\n{value.strip()}" not in reply_text:
+        return False
+    return not any(e.span_id == event.span_id and e is not event
+                   and e.attributes.get("gen_ai.tool.name") == tool
+                   and obj(e.attributes.get("gen_ai.tool.call.arguments")).get("subagent_type") == name
+                   for e in trace.events)

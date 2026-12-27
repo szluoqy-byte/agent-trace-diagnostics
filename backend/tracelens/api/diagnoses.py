@@ -8,9 +8,9 @@ from pydantic import Field
 
 from tracelens.contracts import Contract, Review
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
-from tracelens.trajectories.snapshots import analysis_messages, trace_for_report
-from tracelens.diagnosis.review_policy import active_reviews, job_review_status, review_reasons, valid_review_step
-from tracelens.diagnosis.synthesis import project_synthesis, review_target
+from tracelens.trajectories.snapshots import trace_for_report
+from tracelens.diagnosis.review_policy import active_reviews, reviewed_report, valid_review_step
+from tracelens.diagnosis.synthesis import review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
 from tracelens.diagnosis.reporting import markdown_report
 from tracelens.trajectories.sources import trace_with_source_summary
@@ -42,18 +42,12 @@ def job_detail(store, job_id: str, *, library_view=False, reviews=None):
         read_only = True
     if reviews is None:
         reviews = store.reviews(job_id)
-    result = current.get('result')
-    messages = None
-    if result and result.get('comparison'):
+    trace = {}
+    if (current.get('result') or {}).get('comparison'):
         trace = with_analysis_business(require_trace(store, current['trace_id']), current)['data']
-        messages = analysis_messages(trace, result)
-        result = project_synthesis(result, step_count=len(messages), outcome=trace['outcome'])
-    status = job_review_status(current, reviews, messages=messages)
-    reasons = []
-    if current['status'] == 'completed' and result and not status:
-        reasons = review_reasons(current['result'], messages=messages)
+    result, status, reasons = reviewed_report(current, reviews, trace)
     return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': status,
-            'review_reasons': reasons,
+            'review_reasons': [] if status else reasons,
             'feedback': store.completed_feedback(job_id),
             'read_only': read_only, 'business_outdated': library_view and store.job_business_outdated(job_id)}
 
@@ -223,9 +217,7 @@ def attach_diagnosis_routes(app, store, settings):
         feedback = store.completed_feedback(job_id)
         headers = {"Content-Disposition": f'attachment; filename="tianluo-diagnosis-{job_id[:8]}.{format}"'}
         if format == "json":
-            messages = trace["data"]["messages"]
-            result = project_synthesis(job["result"], step_count=len(messages), outcome=trace["data"]["outcome"])
-            status = job_review_status(job, reviews, messages=messages)
+            result, status, _ = reviewed_report(job, reviews, trace["data"])
             payload = {"trace": trace_with_source_summary(trace, for_export=True),
                        "job": {**job, "result": public_report(result), "review_status": status},
                        "reviews": reviews, "feedback": feedback, "feedback_history": store.feedback_history(job_id)}

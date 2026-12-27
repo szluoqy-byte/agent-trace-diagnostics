@@ -1,7 +1,9 @@
 """Read the same completed result as the library, or pin an explicit diagnosis run."""
 
+from functools import partial
+
 from tracelens.storage.business_results import outdated_business_sql
-from tracelens.storage.tasks import LATEST_TRACE_JOB, LATEST_TRACE_RESULT
+from tracelens.storage.tasks import LATEST_TRACE_JOB, LATEST_TRACE_RESULT, review_input
 from tracelens.workflows.discovery.scope import PROMPT_VERSION, snapshot_for_rows, source_version
 
 
@@ -81,6 +83,11 @@ def revision(db, run_id, ids, *, require_current=False):
     return scope_revision(run_id, keys)
 
 
+def evidence_snapshot(db, rows, goal, *, inventory=False, include_path=False):
+    return snapshot_for_rows(rows, goal, inventory=inventory, include_path=include_path,
+                             load_trace=partial(review_input, db))
+
+
 def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=False):
     ids = selection(db, task_id, run_id, trace_ids)
     keys = []
@@ -90,7 +97,7 @@ def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=Fals
             keys.append(revision_key(row))
             yield row
 
-    scope = snapshot_for_rows(rows(), goal, inventory=True, include_path=require_current)
+    scope = evidence_snapshot(db, rows(), goal, inventory=True, include_path=require_current)
     if len(keys) != len(ids):
         raise ValueError('部分轨迹已删除，请重新选择。')
     token = scope_revision(run_id, keys)

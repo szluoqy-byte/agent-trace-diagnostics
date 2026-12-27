@@ -1,8 +1,11 @@
 """Resolve review status from the saved diagnosis, source evidence and human decisions."""
 
+from dataclasses import dataclass
+
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from .evidence import root_evidence, step_references
 from .modes import ENGINE_LABELS
+from .review_evidence import cited_failure, linked_events, matches
 from .synthesis import AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, project_synthesis
 
 
@@ -57,11 +60,18 @@ def review_label(code):
     return REVIEW_REASONS.get(code, "归因依据需核对")
 
 
-def _matches(ref, step, content):
-    quote = ref.get("quote")
-    return (type(ref.get("step")) is int and ref["step"] == step and ref.get("original_matched") is True
-            and ref.get("source_kind") in (None, "original") and isinstance(quote, str) and quote.strip()
-            and (content is None or quote in content))
+@dataclass(frozen=True)
+class ReviewDecision:
+    issue: str | None
+    chain: list | None = None
+
+    def project(self, report):
+        """Display the verified link without rewriting a saved synthesis or its chosen step."""
+        if not self.chain:
+            return report
+        synthesis = report["synthesis"]
+        diagnosis = {**synthesis["diagnosis"], "causal_chain": self.chain}
+        return {**report, "synthesis": {**synthesis, "diagnosis": diagnosis}}
 
 
 def _support_issue(state, steps, synthesis, citing):
@@ -81,59 +91,81 @@ def _support_issue(state, steps, synthesis, citing):
     return None if high & citing else "missing_engine_evidence"
 
 
-def review_issue(report, *, messages=None, step_count=None, content=None):
-    """Return the reason for manual review, or None when the AI result can stand.
+def _two_of_three(steps, synthesis):
+    levels = (synthesis.get("assessments") or {}).values()
+    return (len(steps) == 3 and list(steps.values()).count(synthesis["critical_step"]) == 2
+            and len(levels) == 3 and all(item["support"] == "high" for item in levels))
 
-    A verified synthesis excerpt can establish the cause but cannot substitute for
-    a participating engine's own citation. Never count historical reference runs.
-    """
+
+def review_decision(report, *, data=None, messages=None, step_count=None, content=None, load_trace=None):
+    """Use the saved candidate first, loading extra execution facts only for the two exceptions."""
     comparison = report.get("comparison") or {}
     state = comparison.get("state")
     check = report.get("attribution_check") or {}
     codes = [note.get("code") for note in check.get("notes") or []]
     gap_only = state == "same_step" and set(codes) == {"incomplete_evidence"}
     if not gap_only and (codes or check.get("needs_review")):
-        return next((code for code in codes if code and code != "incomplete_evidence"), "review")
+        return ReviewDecision(next((code for code in codes if code and code != "incomplete_evidence"), "review"))
     if state not in AGREEMENT_STATES and state != "different":
-        return state or "single"
+        return ReviewDecision(state or "single")
 
     saved = report.get("synthesis") or {}
     # Preserve existing waivers for legacy agreement reports with text-only conclusions.
     if (state in AGREEMENT_STATES and not gap_only and "diagnosis" not in saved
             and (not check or saved.get("status") == "completed")):
-        return None
+        return ReviewDecision(None)
     if saved.get("status") != "completed":
-        return "different" if not saved and state == "different" else "incomplete_synthesis"
+        return ReviewDecision("different" if not saved and state == "different" else "incomplete_synthesis")
 
     runs = report.get("engine_runs") or {}
     names = comparison.get("engines") or LEGACY_COMPARISON_ENGINES
     if len(set(names)) < 2 or any((runs.get(name) or {}).get("status") != "completed" for name in names):
-        return "incomplete"
+        return ReviewDecision("incomplete")
     engines = {name: report if name == comparison.get("primary") else runs[name].get("report") or {}
                for name in names}
     steps = {name: (engine.get("attribution") or {}).get("critical_step") for name, engine in engines.items()}
-    messages = (report.get("input_snapshot") or {}).get("messages", messages)
+    messages = (report.get("input_snapshot") or {}).get("messages", (data or {}).get("messages", messages))
     if messages is not None:
         step_count = len(messages)
     if any(type(n) is not int or n < 0 or (step_count is not None and n >= step_count) for n in steps.values()):
-        return "unresolved"
+        return ReviewDecision("unresolved")
     synthesis = project_synthesis(report, step_count=step_count).get("synthesis") or {}
     step = synthesis.get("critical_step")
     if type(step) is not int or step not in steps.values() or step != saved.get("critical_step"):
-        return "missing_root"
+        return ReviewDecision("missing_root")
     if messages is not None:
         content = messages[step]["content"]
     citing = {name for name, engine in engines.items()
-              if steps[name] == step and any(_matches(ref, step, content) for ref in root_evidence(engine))}
-    if issue := _support_issue(state, steps, synthesis, citing):
-        return issue
+              if steps[name] == step and any(matches(ref, step, content) for ref in root_evidence(engine))}
+    issue = _support_issue(state, steps, synthesis, citing)
+    split = issue == "conflicting_support" and bool(citing) and _two_of_three(steps, synthesis)
+    if issue and not split and issue != "missing_engine_evidence":
+        return ReviewDecision(issue)
     diagnosis = synthesis.get("diagnosis") or {}
     if not (diagnosis.get("root_cause") or "").strip() or not any(
-        ref.get("role", "candidate") == "candidate" and _matches(ref, step, content)
+        ref.get("role", "candidate") == "candidate" and matches(ref, step, content)
         for event in diagnosis.get("causal_chain") or [] if (ref := event.get("evidence"))
     ):
-        return "missing_root"
-    return None
+        return ReviewDecision("missing_root")
+    if not issue:
+        return ReviewDecision(None)
+
+    if load_trace is not None:
+        data = load_trace()
+        messages = data.get("messages")
+    if (not messages or any(n >= len(messages) for n in steps.values())
+            or messages[step].get("content") != content):
+        return ReviewDecision(issue)
+    if split:
+        chain = linked_events(data or {}, messages, synthesis, engines, steps)
+        return ReviewDecision(None, chain) if chain else ReviewDecision(issue)
+    if cited_failure(data or {}, messages, synthesis):
+        return ReviewDecision(None)
+    return ReviewDecision(issue)
+
+
+def review_issue(report, **kwargs):
+    return review_decision(report, **kwargs).issue
 
 
 def _engine_reports(report):
@@ -165,13 +197,13 @@ def _evidence_gap(report, note):
     return {**note, "message": f"各引擎均指向{target}，但 " + "，".join(gaps) + "。请核对该步原文。"}
 
 
-def review_reasons(report, *, messages=None):
+def review_reasons(report, *, messages=None, data=None, assessment=None):
     """Explain a pending AI decision from saved data, without changing its review status."""
     state = (report.get("comparison") or {}).get("state")
     check = report.get("attribution_check") or {}
     if not report.get("attribution") or state == "succeeded" or report.get("analysis_kind") == PROCESS_QUALITY:
         return []
-    issue = review_issue(report, messages=messages)
+    issue = (assessment or review_decision(report, messages=messages, data=data)).issue
     if not issue:
         return []
     notes = []
@@ -206,11 +238,28 @@ def review_reasons(report, *, messages=None):
     return notes
 
 
-def job_review_status(job, reviews, *, messages=None):
+def job_review_status(job, reviews, *, messages=None, data=None, assessment=None):
     if job["status"] != "completed":
         return None
     report = job.get("result") or {}
     if report.get("analysis_kind") == PROCESS_QUALITY:
         return "not_applicable"
     decision = reviews[0]["data"].get("decision") if reviews else None
-    return decision or (None if review_issue(report, messages=messages) else "waived")
+    if decision:
+        return decision
+    issue = (assessment or review_decision(report, messages=messages, data=data)).issue
+    return None if issue else "waived"
+
+
+def reviewed_report(job, reviews, data):
+    """Common projection for the workbench and both report exports."""
+    report = job.get("result")
+    if not report or job["status"] != "completed":
+        return report, None, []
+    assessment = review_decision(report, data=data)
+    status = job_review_status(job, reviews, assessment=assessment)
+    reasons = review_reasons(report, assessment=assessment)
+    messages = (report.get("input_snapshot") or {}).get("messages", data.get("messages"))
+    projected = project_synthesis(report, step_count=len(messages) if messages is not None else None,
+                                  outcome=data.get("outcome"))
+    return assessment.project(projected), status, reasons

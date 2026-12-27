@@ -1,13 +1,14 @@
 """Freeze a bounded evidence record for every eligible trajectory of each Agent."""
 
 from collections import Counter, defaultdict
+from functools import partial
 from hashlib import sha256
 from itertools import zip_longest
 import json
 
 from tracelens.trajectories.snapshots import analysis_messages
 from tracelens.diagnosis.evidence import step_references
-from tracelens.diagnosis.review_policy import review_issue, review_reasons
+from tracelens.diagnosis.review_policy import review_decision, review_reasons
 from tracelens.diagnosis.synthesis import AGREEMENT_STATES, review_target
 
 
@@ -65,7 +66,7 @@ def diagnosis_path(report, messages, step):
     return f'{module} · {path}' if module else path
 
 
-def collect_case(data, report, review, *, include_path=False):
+def collect_case(data, report, review, *, include_path=False, assessment=None):
     if not report or report.get('schema_version') != 2 or not report.get('attribution'):
         return 'missing_diagnosis', None
     decision = review.get('decision')
@@ -90,9 +91,12 @@ def collect_case(data, report, review, *, include_path=False):
     if not agent:
         return 'unknown_agent', None
     comparison = (report.get('comparison') or {}).get('state')
+    if not human_conclusion:
+        assessment = assessment or review_decision(report, data=data)
+        report = assessment.project(report)
     if human_conclusion:
         source = decision
-    elif review_issue(report, messages=messages) not in (None, 'single'):
+    elif assessment.issue not in (None, 'single'):
         source = 'ai_unsettled'
     elif comparison in AGREEMENT_STATES:
         source = 'ai_agreed'
@@ -148,7 +152,7 @@ def source_version(keys):
     return digest.hexdigest()
 
 
-def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False):
+def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False, load_trace=None):
     """Freeze provenance separately from the bounded evidence sent to the model."""
     exclusions = Counter()
     groups = defaultdict(list)
@@ -181,9 +185,11 @@ def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False):
             data['outcome'] = row['outcome']
             report = json.loads(row['report'] or '{}')
             review = json.loads(row['review'] or '{}')
-            state, case = collect_case(data, report, review, include_path=include_path)
+            loader = partial(load_trace, row['job_id']) if load_trace else None
+            assessment = review_decision(report, data=data, load_trace=loader) if not review else None
+            state, case = collect_case(data, report, review, include_path=include_path, assessment=assessment)
             # Keep the explanation in the UI snapshot, outside the model samples.
-            if inventory and not review and (reasons := review_reasons(report, messages=analysis_messages(data, report))):
+            if inventory and not review and (reasons := review_reasons(report, assessment=assessment)):
                 record['review_reasons'] = reasons
         if case is None:
             record['reason'] = state
