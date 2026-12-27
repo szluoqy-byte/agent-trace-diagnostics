@@ -11,9 +11,9 @@ from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .acceptance import acceptance_guidance
-from .review_policy import AGREEMENT_STATES
 from .evidence import evidence_field
 
+AGREEMENT_STATES = {"aligned", "same_step"}
 SUPPORT_LABELS = {"high": "高", "medium": "中", "low": "低"}
 SUPPORT_ALIASES = {**{label: key for key, label in SUPPORT_LABELS.items()}, "insufficient": "low", "证据不足": "low"}
 SUPPORT_RANK = {"high": 3, "medium": 2, "low": 1}

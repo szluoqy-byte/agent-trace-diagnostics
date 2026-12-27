@@ -81,7 +81,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
     if valid:
         concluded = (decision if review in HUMAN else
                      review_target(report, step_count=len(analysis_messages(data, report)), outcome=outcome)[0])
-    notes = review_reasons(report) if valid and review not in HUMAN else []
+    notes = review_reasons(report, messages=analysis_messages(data, report)) if valid and review not in HUMAN else []
     row = {
         'id': trace_id, 'title': clipped(data.get('title'), 250), 'agent': agent_key(identity),
         'agent_version': data.get('agent_version', ''), 'agent_name': identity.get('name') or '未识别 Agent', 'input_format': input_format,

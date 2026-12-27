@@ -9,7 +9,6 @@ from tracelens.contracts import Contract
 from tracelens.api.diagnoses import job_detail
 from tracelens.api.records import require_job, require_trace
 from tracelens.trajectories.snapshots import trace_for_report
-from tracelens.diagnosis.review_policy import job_review_status
 from tracelens.storage.business_results import with_analysis_business
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.model_runtime.execution import selected_execution, snapshot, run_settings
@@ -135,11 +134,11 @@ def register_reports(router, store, settings, checked, kind):
         if not record or record.get('job_id') not in result['available_jobs']:
             raise HTTPException(404, '原诊断记录不可用，请查看报告保留的证据。')
         job_id = record['job_id']
-        job = job_detail(store, job_id)
+        reviews = [r for r in store.reviews(job_id, include_history=True) if r['id'] == record.get('review_id')]
+        job = job_detail(store, job_id, reviews=reviews)
         if job['trace_id'] != trace_id:
             raise HTTPException(404, '证据与原诊断不匹配。')
-        reviews = [r for r in store.reviews(job_id, include_history=True) if r['id'] == record.get('review_id')]
-        job.update(read_only=True, reviews=reviews, review_status=job_review_status(job, reviews))
+        job['read_only'] = True
         trace = with_analysis_business(require_trace(store, trace_id), job)
         trace = trace_for_report(trace, require_job(store, job_id).get('result'))
         return {'trace': trace_with_source_summary(trace), 'job': job, 'name': result['name'], 'step': record['step']}

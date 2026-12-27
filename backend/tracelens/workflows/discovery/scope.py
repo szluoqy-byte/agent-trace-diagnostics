@@ -7,8 +7,8 @@ import json
 
 from tracelens.trajectories.snapshots import analysis_messages
 from tracelens.diagnosis.evidence import step_references
-from tracelens.diagnosis.review_policy import AGREEMENT_STATES, UNSETTLED_STATES, review_reasons
-from tracelens.diagnosis.synthesis import review_target
+from tracelens.diagnosis.review_policy import review_issue, review_reasons
+from tracelens.diagnosis.synthesis import AGREEMENT_STATES, review_target
 
 
 PROMPT_VERSION = 'agent-improvements-v5'
@@ -92,7 +92,7 @@ def collect_case(data, report, review, *, include_path=False):
     comparison = (report.get('comparison') or {}).get('state')
     if human_conclusion:
         source = decision
-    elif comparison in UNSETTLED_STATES or (report.get('attribution_check') or {}).get('needs_review'):
+    elif review_issue(report, messages=messages) not in (None, 'single'):
         source = 'ai_unsettled'
     elif comparison in AGREEMENT_STATES:
         source = 'ai_agreed'
@@ -183,7 +183,7 @@ def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False):
             review = json.loads(row['review'] or '{}')
             state, case = collect_case(data, report, review, include_path=include_path)
             # Keep the explanation in the UI snapshot, outside the model samples.
-            if inventory and not review and (reasons := review_reasons(report)):
+            if inventory and not review and (reasons := review_reasons(report, messages=analysis_messages(data, report))):
                 record['review_reasons'] = reasons
         if case is None:
             record['reason'] = state

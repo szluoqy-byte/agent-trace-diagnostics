@@ -5,8 +5,8 @@ import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
-from tracelens.diagnosis.review_policy import review_label, review_status, valid_review_step
-from tracelens.diagnosis.synthesis import participating_attributions, resolve_synthesis, review_target
+from tracelens.diagnosis.review_policy import review_issue, review_label, valid_review_step
+from tracelens.diagnosis.synthesis import review_target
 from tracelens.contracts import Review
 from tracelens.trajectories.models import LEGACY_SOURCES, Trajectory
 from tracelens.trajectories.identity import fingerprint, has_source
@@ -20,6 +20,27 @@ _LEGACY_FORMATS = " ".join(
     f"WHEN json_type(t.data,'$.{key}')='object' THEN '{format_id}'" for key, format_id in LEGACY_SOURCES
 )
 _TRACE_FORMAT = f"COALESCE(json_extract(t.data,'$.input_format'), CASE {_LEGACY_FORMATS} ELSE 'messages' END)"
+
+
+def _review_fields(source, prefix):
+    # These are the only engine fields used by review_target and root_evidence.
+    return ", ".join(f"'{key}', json_extract({source},'{prefix}.{key}')"
+                     for key in ('attribution', 'evidence', 'triggers', 'instances'))
+
+
+# Keep official outputs, compression views and full message arrays out of task lists.
+# The primary report is stored at the top level, unlike other completed engines.
+_REVIEW_REPORT = f"""
+    json_object({_review_fields('j.result', '$')},
+        'comparison', json_extract(j.result,'$.comparison'),
+        'attribution_check', json_extract(j.result,'$.attribution_check'),
+        'synthesis', json_extract(j.result,'$.synthesis'),
+        'engine_runs', json((SELECT json_group_object(key, json_object(
+            'status', json_extract(value,'$.status'),
+            'report', json_object({_review_fields('value', '$.report')})))
+            FROM json_each(j.result,'$.engine_runs'))))
+"""
+_SYNTHESIS_STEP = "json_extract(j.result,'$.synthesis.critical_step')"
 
 
 SCHEMA = """
@@ -757,18 +778,14 @@ class TaskStore:
              json_extract(j.result,'$.attribution.category') category,
              json_extract(j.result,'$.attribution.summary') summary,
              json_extract(v.data,'$.decision') review_status,
-             json_extract(j.result,'$.comparison.state') comparison_state,
-             json_extract(j.result,'$.attribution_check.needs_review') attribution_warning,
+             CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.comparison.state')='text'
+                  THEN {_REVIEW_REPORT} END review_report,
+             CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.synthesis.critical_step')='integer'
+                        AND {_SYNTHESIS_STEP}>=0 THEN
+                COALESCE(json_extract(j.result,'$.input_snapshot.messages[' || {_SYNTHESIS_STEP} || '].content'),
+                         json_extract(t.data,'$.messages[' || {_SYNTHESIS_STEP} || '].content'), '')
+             END review_step_text,
              json_extract(j.result,'$.attribution_check.notes[0].code') warning_code,
-             json_extract(j.result,'$.comparison.primary') comparison_primary,
-             json_extract(j.result,'$.comparison.engines') comparison_engines,
-             json_extract(j.result,'$.synthesis.status') synthesis_status,
-             json_extract(j.result,'$.synthesis.critical_step') synthesis_step,
-             json_extract(j.result,'$.synthesis.summary') synthesis_summary,
-             json_extract(j.result,'$.synthesis.assessments') candidate_assessments,
-             json_extract(j.result,'$.synthesis.model_recommendation') model_recommendation,
-             (SELECT json_group_object(key,json_extract(value,'$.report.attribution'))
-              FROM json_each(j.result,'$.engine_runs') WHERE json_extract(value,'$.status')='completed') candidate_attributions,
              v.data review_data
             FROM run_items x JOIN traces t ON t.id=x.trace_id
             LEFT JOIN run_attempts a ON a.job_id=(SELECT job_id FROM run_attempts WHERE run_id=x.run_id AND trace_id=x.trace_id ORDER BY attempt DESC LIMIT 1)
@@ -778,44 +795,32 @@ class TaskStore:
             WHERE x.run_id=? ORDER BY x.position
             """, (run_id,))]
         for row in rows:
-            comparison_state = row.pop('comparison_state')
-            needs_review = row.pop('attribution_warning')
+            saved = row.pop('review_report')
+            content = row.pop('review_step_text')
             warning_code = row.pop('warning_code')
-            primary = row.pop('comparison_primary')
-            participants = row.pop('comparison_engines')
-            synthesis_status = row.pop('synthesis_status')
-            synthesis_step = row.pop('synthesis_step')
-            synthesis_summary = row.pop('synthesis_summary')
-            assessments = row.pop('candidate_assessments')
-            recommendation = row.pop('model_recommendation')
-            alternatives = row.pop('candidate_attributions')
             review = row.pop('review_data')
-            if row['diagnosis'] == 'completed':
-                row['review_status'] = ('not_applicable' if row['analysis_kind'] == PROCESS_QUALITY
-                                        else review_status(comparison_state, row['review_status'], needs_review=needs_review))
             row['attempts'] = row['attempts'] or 0
             row['step_pending_review'] = False
-            if row['diagnosis'] != 'completed' or row['outcome'] != 'failed':
+            if row['diagnosis'] != 'completed':
                 continue
-            if not row['review_status']:
-                row['review_reason'] = review_label(comparison_state, warning_code)
+            if row['analysis_kind'] == PROCESS_QUALITY:
+                row['review_status'] = 'not_applicable'
+                continue
+            if row['outcome'] != 'failed':
+                continue
             if review:
                 chosen = json.loads(review)
-            elif comparison_state and comparison_state != 'succeeded':
-                comparison = {'state': comparison_state, 'primary': primary, 'engines': json.loads(participants or 'null')}
-                sources = participating_attributions(comparison, row, json.loads(alternatives or '{}'))
-                synthesis = resolve_synthesis(comparison, sources, {
-                    'status': synthesis_status, 'critical_step': synthesis_step, 'summary': synthesis_summary,
-                    'assessments': json.loads(assessments or '{}'),
-                    'model_recommendation': json.loads(recommendation or 'null'),
-                }, step_count=row['steps'])
-                chosen = {
-                    'critical_step': synthesis['critical_step'],
-                    'category': sources.get(synthesis['preferred_engine'], {}).get('category', ''),
-                    'summary': synthesis['summary'],
-                }
+            elif saved:
+                report = json.loads(saved)
+                issue = review_issue(report, step_count=row['steps'], content=content)
+                if issue:
+                    row['review_reason'] = review_label(issue)
+                else:
+                    row['review_status'] = 'waived'
+                chosen, _ = review_target(report, step_count=row['steps'], outcome=row['outcome'])
             else:
-                chosen = row
+                row['review_reason'] = review_label(warning_code or 'single')
+                continue
             row.update({key: chosen.get(key) for key in ('critical_step', 'category', 'summary')})
         return rows
 

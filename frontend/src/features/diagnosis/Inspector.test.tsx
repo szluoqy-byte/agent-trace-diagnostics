@@ -190,6 +190,24 @@ it('shows the waiver and keeps manual review available for aligned results', () 
   expect(review).toHaveBeenCalledTimes(1)
 })
 
+it('keeps the waiver on the synthesis when the primary engine chose another step', () => {
+  const combined:Report = {...report,comparison:{state:'different',primary:'trajdebug'},
+    engine_runs:{trajdebug:{status:'completed'},agentdebugx:{status:'completed'},chief:{status:'completed'}},
+    synthesis:{status:'completed',summary:'综合诊断',critical_step:2,preferred_engine:'agentdebugx',
+      evidence:[],model:'fixture',calls:1,assessments:{trajdebug:{support:'high',reason:'步骤 7'},
+        agentdebugx:{support:'high',reason:'步骤 2'},chief:{support:'low',reason:'未见相关证据'}}}}
+  const review = vi.fn()
+  render(<Inspector job={{...job,result:combined,review_status:'waived'}} report={combined} onJump={vi.fn()} onReview={review}/>)
+  expect(screen.getByText('免复核')).toBeTruthy()
+  expect(screen.getByRole('button',{name:/综合关键步骤 #2.*定位轨迹/})).toBeTruthy()
+  expect(screen.queryByText('待复核原因')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'仍要人工复核'}))
+  expect(review).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
+  expect(screen.getByText('引擎原始结论')).toBeTruthy()
+  expect(screen.queryByText('免复核')).toBeNull()
+})
+
 it.each(['completed', 'failed'] as const)('shows the clickable agreed step with missing quotes and %s synthesis', status => {
   const dual: Report = {...report, comparison:{state:'same_step',primary:'trajdebug'},
     engine_runs:{trajdebug:{status:'completed'},agentdebugx:{status:'completed'},chief:{status:'completed'}},

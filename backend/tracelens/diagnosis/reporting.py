@@ -1,8 +1,9 @@
 """Human-readable export; the raw model output is exported separately unchanged."""
 
-from .synthesis import LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS, preferred_report, project_synthesis, review_target
+from .synthesis import (AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS,
+                        preferred_report, project_synthesis, review_target)
 from .modes import ENGINE_LABELS
-from .review_policy import AGREEMENT_STATES, review_reasons, review_status
+from .review_policy import job_review_status, review_reasons
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
@@ -73,9 +74,8 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"根因 Agent：{agent}", ""]
     synthesis = result.get("synthesis") or {}
     step_summary = legacy_step_summary(result, synthesis)
-    check = result.get("attribution_check") or {}
-    status = review_status(comparison.get("state"), final.get("decision"), needs_review=check.get("needs_review"))
-    reasons = review_reasons(result)
+    status = job_review_status({"status": "completed", **job}, reviews, messages=messages)
+    reasons = review_reasons(job["result"], messages=messages)
     if reasons:
         lines += ["## 原诊断的归因核验提示", ""]
         for note in reasons:
@@ -90,7 +90,7 @@ def markdown_report(trace, job, reviews, feedback=None):
         preferred_step = synthesis.get("critical_step")
         if preferred_step is not None:
             label = ("一致关键步骤" if comparison.get("state") in AGREEMENT_STATES
-                     else "模型候选步骤" if reviews else "暂定关键步骤")
+                     else "模型候选步骤" if reviews else "综合关键步骤" if status == "waived" else "暂定关键步骤")
             lines += [f"{label}：#{preferred_step}", ""]
         else:
             lines += ["暂无有效候选步骤。", ""]

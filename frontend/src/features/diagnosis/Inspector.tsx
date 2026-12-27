@@ -51,7 +51,7 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
   const conclusion = review?.data ?? ai
   const completed = job?.status === 'completed'
   const reviewWaived = job?.review_status === 'waived'
-  const showWaiver = reviewWaived && (!dual || engine === primary)
+  const showWaiver = reviewWaived && (!dual || (engine === primary && combined?.comparison?.state !== 'different'))
   const legacy = completed && report?.schema_version !== 2
   const instances = report?.instances ?? []
   const modelInstance = ai?.critical_instance_id ? instances.find(item => item.id === ai.critical_instance_id) : undefined
