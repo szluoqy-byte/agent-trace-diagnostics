@@ -9,7 +9,8 @@ flowchart LR
     Store --> Scope["独立质检任务核对业务分析"]
     Scope -->|已填写| Skip["跳过并记录原因"]
     Scope -->|未填写| Inspect["按可见步骤检查风险与证据缺口"]
-    Inspect --> InspectionReport["质检报告与独立复核"]
+    Inspect --> InspectionReport["对照目标与交付生成业务建议"]
+    InspectionReport -->|人工采纳成败与分析| Store
     Facts -.->|映射和可见性核验| Failure
     Facts -.->|调用和观察事件| Success
     Queue --> Failure["失败诊断输入"]
@@ -83,9 +84,10 @@ flowchart LR
 1. **任务配置与分流。** 队列读取任务保存的模型连接、提示词语言和运行参数。任务在首次启动时固定业务结果与验收说明，任务内重试和重新分析沿用这份输入。轨迹库中修改的业务结果用于后续新任务。业务失败时 Fast 运行 AgentDebugX-S，Standard 加入 CHIEF-S，Deep 再加入 TrajDebug-S。业务成功时运行 TRACE-S。 [队列](../../backend/tracelens/workflows/queue.py) · [任务存储](../../backend/tracelens/storage/tasks.py) · [执行快照](../../backend/tracelens/model_runtime/execution.py) · [引擎编排](../../backend/tracelens/diagnosis/orchestrator.py)
 2. **新增 · GDEClaw 失败证据投影。** ZIP 和已入库的历史 JSONL 在三个失败引擎启动前使用 `gdeclaw-evidence-v7`，无模型调用。按事件类型筛选字段，归档展开后再次筛选正文。重复上下文按连续位置合并为来源引用，保留新增正文和发生的上下文变更。同一次工具调用可回指已完整纳入的相同报文。同一步只显示一次相同的工具入参或出参副本，标题已展示的操作名无需再写入正文。无异常的空操作使用简短记录。新增的快照差分在归档展开后、引擎适配前执行，逐块核对同一轨迹内的助手消息前缀。新用户消息、真实压缩或缺失引用会中断前缀复用。系统指令和模型设置一致时，复用前次位置并记录当前消息顺序。已裁剪的来源标明节选。超过 32 步时按事件类型分配正文预算，对首个模型请求、异常调用的配对入参及收尾阶段加权。沿用原步骤号、证据字段和缺失标记。报告保存本次诊断输入的快照。Playground 通过原始调用索引和归档还原已采集报文。 [来源投影](../../backend/tracelens/trajectories/gdeclaw/projection.py) · [报告回查](../../backend/tracelens/trajectories/snapshots.py)
 3. **改造 · 失败引擎公共输入。** 来源投影在多路分发前准备一次，检查步骤号与来源位置。各引擎使用 [`diagnosis_input`](../../backend/tracelens/diagnosis/input.py) 读取可见任务和消息。第 0 步可见的运行时输入放到任务上下文，其余只在首次可见步骤追加。AgentDebugX-S 和 CHIEF-S 结合可选的[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)分别生成事件流和执行历史。仅 [TrajDebug-S 适配器](../../backend/tracelens/diagnosis/engines/trajdebug/input.py)生成和校验 Unified。旧 `to_unified` 导入路径保留兼容转发。无额外模型调用。
-4. **新增 · 事后验收上下文。** 失败轨迹的 `outcome_deviation` 是用户补充的验收观察，最多 5,000 字符，与任务描述和运行时输入分别保存。轨迹内容去重忽略说明。三个失败引擎在诊断提示词里使用所选语言的独立段落，说明用于确定待解释的偏差，步骤与原文引用仍按执行记录核验。报告与复核引用分析请求中的业务结果和说明。修改后按新说明区分引擎缓存。留空时保留原请求、缓存键和诊断路径。此步骤复用已有模型请求。 [公共上下文](../../backend/tracelens/diagnosis/acceptance.py) · [报告编排](../../backend/tracelens/diagnosis/orchestrator.py)
+4. **新增 · 事后验收上下文。** 失败轨迹的 `outcome_deviation` 是用户填写或采纳的验收观察，最多 5,000 字符，与任务描述和运行时输入分别保存。轨迹内容去重忽略说明。三个失败引擎在诊断提示词里使用所选语言的独立段落，说明用于确定待解释的偏差，步骤与原文引用仍按执行记录核验。报告与复核引用分析请求中的业务结果和说明。修改后按新说明区分引擎缓存。留空时保留原请求、缓存键和诊断路径。此步骤复用已有模型请求。 [公共上下文](../../backend/tracelens/diagnosis/acceptance.py) · [报告编排](../../backend/tracelens/diagnosis/orchestrator.py)
 5. **改造 · 过程评估输入。** 成功分支通过 [`QualitySource`](../../backend/tracelens/trajectories/quality_evidence.py) 读取调用、归属、最终交付和工具结果。来源层解析原生报文，TRACE-S 负责候选选择、预算、分批评估和引用核验。GDEClaw ZIP 先按索引选取候选，再读取所需正文。读取本身不调用模型。[TRACE-S 引擎流程](trace-s.md#原始阶段与服务侧改动)
 6. **新增 · 独立质检输入。** 智能质检与三个失败引擎共用[串行投影与来源映射](../../backend/tracelens/trajectories/registry.py)。[质检入口](../../backend/tracelens/diagnosis/inspection/runner.py)先检查失败偏差分析 `outcome_deviation` 和其他业务结果分析 `business_analysis`，任一有内容均跳过。其余轨迹按[质检证据预算](inspection.md#证据范围)选择原文，保留运行时输入的首次可见位置。业务判定与执行正文分别提供。无法可靠还原历史或缺少可用动作时返回证据不足，无模型请求。只有智能质检在初次选取后按答复词项补选[长回执中段](inspection.md#长回执补选)。GDEClaw 的 [projected_tool_results](../../backend/tracelens/trajectories/gdeclaw/projection.py) 复用归档读取、白名单和结果归一化，仅返回指定步骤的工具结果字段。该步骤不调用模型，三个失败引擎和 TRACE-S 的输入保持不变。
+7. **业务建议转入诊断。** [核验和采纳](../../backend/tracelens/storage/inspections.py)位于独立质检之后、诊断任务创建之前。新建任务时校验所选记录仍与采纳时一致。失败分析沿用 TrajDebug-S、AgentDebugX-S、CHIEF-S 和综合分析已有的 `outcome_deviation` 通道，成功说明留在业务记录和任务快照中，不进入 TRACE-S 的模型输入和缓存键。四个引擎的判定阶段、证据池和提示词保持不变。只有用户启动诊断后才调度相应引擎。
 
 ## 3. 引擎运行
 

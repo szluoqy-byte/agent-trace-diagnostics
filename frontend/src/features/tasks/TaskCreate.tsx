@@ -14,7 +14,7 @@ import type {LibrarySelection} from '../traces/libraryState'
 import {useTrajectoryFormats,useResource,useWorkspace} from '../../workspace'
 import type {AnalysisTask,ImportPreview} from '../../workspace'
 
-type Props={source:string|null;library?:{items:LibrarySelection[];back:string;onCreated?:()=>void}}
+type Props={source:string|null;library?:{items:LibrarySelection[];back:string;inspectionId?:string;onCreated?:()=>void}}
 
 export default function TaskCreate(props:Props){
   const {data:original,error}=useResource<AnalysisTask>(props.source?`/tasks/${props.source}`:null)
@@ -91,7 +91,8 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
     const note = hasUnknown && fallback === 'failed' ? deviation.trim() : ''
     const inputs=library?{trace_ids:library.items.map(row=>row.id),reject_active:true}:source?{source_task_id:source}:{preview_id:preview!.id,excluded_files:excluded,unknown_outcome:fallback,...(note ? {unknown_outcome_deviation:note} : {})}
     const result=await action(()=>post<{task_id:string;run_id:string|null}>('/tasks',{name,prompt_language:promptLanguage,diagnosis_mode:diagnosisMode,model_connection_id:models.selected?.id,
-      ...inputs,start}),start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
+      ...inputs,...(library?.inspectionId?{inspection_task_id:library.inspectionId}:{}),start}),
+      start?'任务已创建，轨迹已加入分析队列':'草稿已保存，尚未启动诊断',setSubmitError)
     if(result){library?.onCreated?.();go(`/tasks/${result.task_id}${result.run_id?'?run='+result.run_id:''}`)}
   }
   const successOnly=total>0&&total===succeeded
@@ -110,6 +111,8 @@ function CreateForm({source,library,original}:Props & {original:AnalysisTask|nul
             <h2><span>1</span>分析范围</h2>
             {!library?<a href={source?'#/tasks/new':'#/library'}>{source?'上传新文件':'从轨迹库选择'}</a>:null}
           </header>
+          {library?.inspectionId?<p className="ws-info"><FileCheck size={17}/>已带入质检采纳的业务结果。
+            {failed>0?'失败偏差分析将作为根因诊断的验收依据。':''}{succeeded>0?'成功轨迹进入过程质量评估。':''}</p>:null}
           {library ? total?<details className="library-inputs" open={total<=5}>
             <summary>已选 {total} 条轨迹</summary>
             <ul>{library.items.map(row=><li key={row.id}><span>{row.title}</span>

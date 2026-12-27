@@ -97,7 +97,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
         </section>
         <section className="ws-surface ws-form-section inspection-settings">
           <h2><span>2</span>质检配置</h2>
-          <p className="ws-info"><ListChecks size={17}/>核对用户意图、操作授权、执行回执、交付完整性和答复依据。质检结果供人工复核，不会更改业务结果。</p>
+          <p className="ws-info"><ListChecks size={17}/>对照业务目标和实际交付，生成成败建议、分析与原文依据。采纳后写入轨迹库，可直接新建诊断。证据不足时列出待核实项。</p>
           <div className="ws-model-options">
             <div><DiagnosisModelField label="质检模型" options={models} onChange={setModel} disabled={busy}/></div>
             <PromptLanguage value={language} onChange={setLanguage}/>

@@ -12,19 +12,57 @@ from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event
 from tracelens.trajectories.models import Trajectory
 
+from .business import assess_business, business_input, business_prompt, unavailable
 from .evidence import compact, has_action, prepare
 from .facts import observations
-from .focus import action_choices, comparisons, review_packet
+from .focus import action_choices, comparisons, delivery_context, review_packet
 from .fragments import packet
 from .impact import apply_impact, disputed_clarification
 from .prompts import clarification_prompt, pair_prompt, prompt
 from .protocol import assess, combine, validate as validate
 from .review import add_pair_findings, apply_review, reconcile_delivery, review_input, uncovered_pairs
 
-ENGINE_VERSION = "inspection-v5.6"
+ENGINE_VERSION = "inspection-v6.3"
 
 
-async def request_checks(trace, execution, settings, language, usage):
+async def request_business(ask, complete, trace, wire, facts, checks, rows, catalog, language, usage):
+    payload = business_input(wire, facts, checks, catalog)
+    for attempt in range(2):
+        try:
+            content = await ask(complete, payload, business=True)
+        except APIStatusError as exc:
+            hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")
+            raise ModelError(f"业务判定请求失败（HTTP {exc.status_code}）。{hint}", usage=usage) from exc
+        except (APIError, httpx.HTTPError) as exc:
+            raise ModelError("业务判定请求失败，请检查模型连接和超时设置。", usage=usage) from exc
+        try:
+            assessment = assess_business(content, trace, rows, catalog, facts, language)
+        except ValueError as exc:
+            payload["correction"] = str(exc)
+            log_event("model.response_rejected", level="WARNING", operation="inspection",
+                      error_code=str(exc), retry_index=attempt)
+            continue
+        if attempt:
+            if "audit" in payload:
+                assessment["reviewed_from"] = payload["audit"]["candidate"]["basis"]
+            return assessment
+        # A disagreement warrants a second read, never an automatic reversal.
+        clarification = checks and all(c.get("basis") == "clarified" for c in checks)
+        if assessment["basis"] == "interrupted" and clarification:
+            payload["correction"] = "recheck_required_action_failure_vs_exploration_before_clarification"
+            continue
+        # All reviews share the one retry budget with protocol repairs.
+        if (assessment["basis"] == "deviation"
+                or (assessment["scope"] == "needs_input" and not clarification)
+                or (assessment["outcome"] == "succeeded" and any(c["verdict"] == "risk" for c in checks))):
+            candidate = {k: assessment[k] for k in ("scope", "basis", "goal", "actual", "finding", "missing")}
+            payload["audit"] = {"candidate": candidate, **delivery_context(wire, rows, catalog, trace)}
+            continue
+        return assessment
+    raise ModelError("业务判定格式或交付证据校验未通过，请重试。", usage=usage)
+
+
+async def request_checks(trace, execution, settings, language, usage, progress=None, report=None):
     wire, catalog = packet(trace, execution)
     data = {"business_outcome": trace.outcome, "execution": wire}
     rows = {m["step"]: m for m in execution["messages"]}
@@ -36,8 +74,10 @@ async def request_checks(trace, execution, settings, language, usage):
     async def count_request(_request):
         usage["requests"] += 1
 
-    async def ask(complete, payload, *, repair=False, review=False):
-        if "dispute" in payload:
+    async def ask(complete, payload, *, repair=False, review=False, business=False):
+        if business:
+            instructions = business_prompt(language)
+        elif "dispute" in payload:
             instructions = clarification_prompt(language)
         elif "comparisons" in payload:
             instructions = pair_prompt(language)
@@ -103,9 +143,12 @@ async def request_checks(trace, execution, settings, language, usage):
             payload = {**data, "repair": {"rewrite": not accepted, "errors": list(pending.values()) or [{"error": code}]}}
             if not repair and any(item["error"] == "missing_current_action" for item in pending.values()):
                 payload["repair"]["action_choices"] = action_choices(catalog, rows)
-        if not accepted:
-            raise ModelError("智能质检结果格式或原文引用校验未通过，请重试。", usage=usage)
+        # A malformed risk pass cannot prove either safety or business failure.
+        # Never pass invalid leads into the independently validated decision.
         validation["unresolved"] = len(pending)
+        if not accepted:
+            validation["risk_unavailable"] = True
+            validation["unresolved"] = max(1, len(pending))
 
         proposals = review_input(accepted, rows, catalog, execution["coverage"], facts)
         if proposals:
@@ -147,11 +190,14 @@ async def request_checks(trace, execution, settings, language, usage):
                     log_event("model.response_rejected", level="WARNING", operation="inspection",
                               error_code="impact_unavailable")
                 validation["clarification_notes"] = int(apply_impact(content, dispute, accepted, catalog, trace))
-    if reconcile_delivery(accepted, facts, trace, rows, catalog, language):
-        validation["delivery_gap_added"] = 1
-    checks = combine(accepted, rows)
-    validation["merged"] = len(accepted) - len(checks)
-    return checks, validation
+        if reconcile_delivery(accepted, facts, trace, rows, catalog, language):
+            validation["delivery_gap_added"] = 1
+        checks = combine(accepted, rows)
+        validation["merged"] = len(accepted) - len(checks)
+        if progress:
+            await progress("核对业务目标与实际交付", 80, report)
+        assessment = await request_business(ask, complete, trace, wire, facts, checks, rows, catalog, language, usage)
+    return checks, validation, assessment
 
 
 def summarize(checks, coverage, failed, zh, unresolved=0):
@@ -198,7 +244,8 @@ async def inspect_trace(trace: Trajectory, settings, progress=None) -> dict:
             raise ModelError("请先配置诊断模型再运行智能质检。", usage=usage)
         if progress:
             await progress("检查轨迹风险", 50, report)
-        checks, validation = await request_checks(projected, execution, settings, language, usage)
+        checks, validation, assessment = await request_checks(
+            projected, execution, settings, language, usage, progress, report)
         coverage = execution["coverage"]
         status, summary = summarize(checks, coverage, trace.outcome == "failed", zh, validation["unresolved"])
     else:
@@ -207,7 +254,8 @@ async def inspect_trace(trace: Trajectory, settings, progress=None) -> dict:
         summary = (trace.linear_error or "缺少可核验的执行正文。") if zh else (
             "The recorded history cannot be reliably ordered." if trace.linear_error else "No execution text is available.")
         checks = []
+        assessment = unavailable(summary, zh)
     report["inspection"] = {"status": status, "summary": summary, "scope": "general",
-                            "checks": checks, "coverage": coverage, "validation": validation}
+                            "assessment": assessment, "checks": checks, "coverage": coverage, "validation": validation}
     report["duration_seconds"] = round(monotonic() - started, 2)
     return report

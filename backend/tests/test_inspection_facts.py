@@ -14,10 +14,9 @@ from tracelens.diagnosis.inspection.review import apply_review, independent_rece
 from tracelens.trajectories.ingest import parse_upload
 from test_deepagent import completion, span
 from test_gdeclaw_archive import encode, event, packed
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import spans, transcript
 from test_inspection_review import finding, scripted
-from test_trajdebug import provider
 
 
 def inspect_input(trace):

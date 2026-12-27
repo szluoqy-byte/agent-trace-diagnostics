@@ -20,7 +20,7 @@ const preview={revision:'r1',items:[assessed,eligible]}
 const report={id:'i',name:'订单检查',status:'completed',items:[assessed,risk],prompt_language:'zh',
   counts:{total:2,included:1,skipped:1,failed:0,risk:1,review_pending:1,clear:0,insufficient:0}}
 const button=(name:string|RegExp)=>screen.getByRole<HTMLButtonElement>('button',{name})
-function show({filter='',create=false,task=report,scope=preview,copy=false,model=true}={}){
+function show({filter='',record='',trace='',create=false,task=report,scope=preview,copy=false,model=true}={}){
   const go=vi.fn(),onCreated=vi.fn()
   vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'?
     {items:model?[{id:'local',name:'测试',model:'test',is_default:true}]:[]}:path.endsWith('/preview')?scope:task)
@@ -30,7 +30,7 @@ function show({filter='',create=false,task=report,scope=preview,copy=false,model
     }}}>
     {create?<InspectionCreate source={copy?'i':null} onCreated={onCreated}
       selection={copy?undefined:{ids:['a','b'],back:'/library'}}/>:
-      <InspectionDetail id="i" params={new URLSearchParams({filter})}/>}
+      <InspectionDetail id="i" params={new URLSearchParams({filter,...(record?{record}:{}),trace})}/>}
   </WorkspaceContext>)
   return {go,onCreated}
 }
@@ -77,12 +77,13 @@ it('exposes the business reason on skipped rows without model findings or review
   expect(screen.getByText(assessed.business_analysis)).toBeTruthy()
   expect(screen.queryByRole('button',{name:'确认质检结论'})).toBeNull()
   expect(screen.queryByText('核对授权')).toBeNull()
-  fireEvent.click(button(/待复核 1/))
-  expect(go).toHaveBeenCalledWith('/tasks/inspections/i?filter=pending',true)
+  expect(screen.getByLabelText<HTMLSelectElement>('按处理记录筛选').value).toBe('skipped')
+  fireEvent.click(button(/发现风险 1/))
+  expect(go).toHaveBeenCalledWith('/tasks/inspections/i?filter=risk',true)
 })
 
 it('reviews only the inspection and preserves the note across the evidence view',async()=>{
-  show({filter:'pending'})
+  show({filter:'risk'})
   await screen.findByText('核对授权')
   expect(screen.queryByText('已跳过质检')).toBeNull()
   expect(screen.queryByRole('button',{name:'新建诊断任务'})).toBeNull()
@@ -108,7 +109,7 @@ it('preserves verified findings and their sources when merging and excluding unv
       {title:'调用中断',dimension:'execution',category:'execution_failure',verdict:'risk',reason:'执行中断',evidence:[]},
       {title:'缺少附件',dimension:'delivery',category:'delivery_gap',verdict:'risk',reason:'附件未交付',evidence:[]}]}
   const task={...report,config:{engine:'inspection-v2'},items:[assessed,{...risk,result:{inspection}}]}
-  show({task,filter:'pending'})
+  show({task,filter:'risk'})
   await screen.findByText('质检版本 inspection-v2')
   expect(screen.getByText('业务风险')).toBeTruthy()
   expect(screen.getByText('执行故障')).toBeTruthy()
@@ -135,7 +136,7 @@ it.each(['matched','other step','stale','unverified'])('selects only a verified 
   const inspection={...original,checks:[{...original.checks[0],statement,evidence:[
     {step:2,start:10,end:18,quote},{step:2,start:42,end:50,quote}]}]}
   const task={...report,items:[assessed,{...risk,result:{inspection}}]}
-  show({filter:'pending',task})
+  show({filter:'risk',task})
   await screen.findByText('核对授权')
   const blocks=document.querySelectorAll('.inspection-check blockquote')
   expect(Array.from(blocks,b=>b.querySelector('code')?.textContent)).toEqual([quote,quote])
@@ -162,7 +163,7 @@ it('keeps each verification prompt with its reason and distinguishes a gap from 
   expect(gap.getByText('未见到账回执')).toBeTruthy()
   expect(gap.getByText('待核实')).toBeTruthy()
   expect(gap.getByText('Check the settlement receipt.')).toBeTruthy()
-  expect(button(/待复核 1/)).toBeTruthy()
+  expect(button(/发现风险 1/).getAttribute('aria-pressed')).toBe('true')
   expect(button('确认质检结论')).toBeTruthy()
   expect(button('驳回')).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
@@ -181,13 +182,13 @@ it('hides empty verification prompts and never adds a verification request to a 
   expect(screen.queryByText(/待核实|复核建议|核实用户意图/)).toBeNull()
 })
 
-it('uses report status for pending review and distinguishes a critical gap from invalid output',async()=>{
+it('shows the evidence gap verdict and distinguishes a critical gap from invalid output',async()=>{
   const inspection={status:'insufficient',summary:'缺少最终回执',
     checks:[{title:'未见回执',dimension:'execution',category:'evidence_gap',verdict:'insufficient',reason:'缺少最终回执',evidence:[]},
       {title:'下单意图',dimension:'intent',category:'verified',verdict:'clear',reason:'用户要求下单',evidence:[{step:1,quote:'下单'}]}],
     coverage:{included_steps:2,total_steps:5,limited:true,critical_limited:true}}
   const task={...report,items:[{...eligible,result:{inspection}}],counts:{...report.counts,risk:0,insufficient:1}}
-  show({task,filter:'pending'})
+  show({task,filter:'insufficient'})
   await screen.findByText(/关键证据不足，请核对原始轨迹/)
   expect(screen.getByText('证据缺口')).toBeTruthy()
   expect(screen.getByText('核验通过')).toBeTruthy()
@@ -200,7 +201,7 @@ it('explains when unresolved items prevent a clear verdict without leaking inval
   const inspection={status:'insufficient',summary:'RAW_REJECTED_RESPONSE',validation:{unresolved:2},
     coverage:{included_steps:3,total_steps:3,limited:false},checks:[]}
   const task={...report,items:[{...eligible,result:{inspection}}],counts:{...report.counts,risk:0,insufficient:1}}
-  show({task,filter:'pending'})
+  show({task,filter:'insufficient'})
   await screen.findByText(/2 项未通过校验/)
   expect(screen.queryByText(/RAW_REJECTED_RESPONSE|关键证据不足/)).toBeNull()
   expect(button('确认质检结论')).toBeTruthy()
@@ -215,13 +216,14 @@ it('shows legacy coverage without inventing a reason or version for a historical
   expect(screen.queryByText(/质检版本|关键证据不足|背景已节选|同源合并|待核实|复核建议/)).toBeNull()
 })
 
-it('keeps background-only excerpts out of pending review when the report is clear',async()=>{
+it('opens an old pending link on all results even when a legacy report has no risk',async()=>{
   const inspection={status:'clear',summary:'已核对交付',checks:[],
     coverage:{included_steps:3,total_steps:4,limited:true,critical_limited:false}}
   const task={...report,items:[{...eligible,result:{inspection}}],counts:{...report.counts,review_pending:0,risk:0,clear:1}}
   show({task,filter:'pending'})
-  await screen.findByText('暂无待复核的质检结果。')
-  expect(screen.queryByText('退款核查')).toBeNull()
+  await screen.findByText('已核对交付')
+  expect(button(/全部 2/).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
 })
 
 it('keeps a failed response separate from a completed report with evidence gaps',async()=>{
@@ -229,6 +231,8 @@ it('keeps a failed response separate from a completed report with evidence gaps'
   const task={...report,status:'failed',items:[failed],counts:{...report.counts,review_pending:0,risk:0,failed:1}}
   show({task,filter:'failed'})
   expect((await screen.findByRole('alert')).textContent).toContain('校验未通过')
+  expect(button(/质检失败 1/).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByRole('button',{name:/建议失败|发现风险/})).toBeNull()
   expect(button('重试失败项')).toBeTruthy()
   expect(screen.queryByRole('button',{name:'确认质检结论'})).toBeNull()
 })
@@ -258,7 +262,137 @@ it('keeps a wording note and its evidence on a cleared clarification without sen
   expect(finding.getByText('措辞说明')).toBeTruthy()
   expect(finding.getByText(/仍需确认日期，选择不变/)).toBeTruthy()
   expect(finding.getByText('暂时停用').tagName).toBe('MARK')
-  expect(button(/待复核 0/)).toBeTruthy()
+  expect(button(/未见异常 1/).getAttribute('aria-pressed')).toBe('true')
   // A cleared item still supports voluntary feedback.
   expect(button('确认质检结论')).toBeTruthy()
+})
+
+const businessDraft={outcome:'failed',goal:'预订两张票',actual:'仅出票一张',finding:'缺少一张，无法同行',
+  analysis:'预期　预订两张票\n实际　仅出票一张\n偏差与影响　缺少一张，无法同行',
+  missing:'',adoptable:true,conflict:false,evidence:[{step:2,quote:'issued 1'}]}
+function currentReport(draft=businessDraft) {
+  const inspection={...risk.result.inspection,status:'clear',assessment:draft}
+  return {...report,items:[assessed,{...risk,result:{inspection}}],counts:{...report.counts,assessed:1,
+    suggested_succeeded:0,suggested_failed:Number(draft.outcome==='failed'&&!draft.conflict),
+    suggested_unknown:Number(draft.outcome==='unknown'),conflicts:Number(draft.conflict),
+    ready_to_adopt:Number(draft.adoptable),adopted:0,deferred:0}}
+}
+
+it('shows only business results in the main filters and moves skip history to the sidebar',async()=>{
+  const {go}=show({task:currentReport()})
+  const results=within(await screen.findByRole('group',{name:'按质检结果筛选'}))
+  expect(results.getAllByRole('button').map(b=>b.textContent)).toEqual(['全部 2','建议失败 1','建议成功 0','待补证 0'])
+  expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
+  const records=screen.getByLabelText('按处理记录筛选')
+  expect(within(records).getAllByRole('option').map(o=>o.textContent)).toEqual(['全部处理记录','已跳过'])
+  fireEvent.change(records,{target:{value:'skipped'}})
+  expect(go).toHaveBeenCalledWith('/tasks/inspections/i?record=skipped',true)
+  fireEvent.click(button(/建议失败 1/))
+  expect(go).toHaveBeenCalledWith('/tasks/inspections/i?filter=suggested_failed',true)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it.each(['pending','ready'])('maps the old %s filter to all without losing the selected trace',async filter=>{
+  show({task:currentReport(),filter,trace:'a'})
+  await screen.findByText('已跳过质检')
+  expect(button(/全部 2/).getAttribute('aria-pressed')).toBe('true')
+  expect(within(screen.getByRole('group',{name:'质检轨迹'})).getAllByRole('button')).toHaveLength(2)
+  expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
+})
+
+it('combines the original suggestion with the processing record and resumes on the same trace',async()=>{
+  const original=currentReport()
+  const review={decision:'deferred',notes:'等回执',created_at:'2026-11-18T06:00:00Z'}
+  const task={...original,items:[...original.items,{...original.items[1],trace_id:'c',title:'等待补充',review}],
+    counts:{...original.counts,total:3,assessed:2,suggested_failed:2,deferred:1}}
+  const {go}=show({task,filter:'suggested_failed',record:'deferred'})
+  await screen.findByText('等回执')
+  expect(button(/建议失败 2/).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByText('退款核查')).toBeNull()
+  expect(screen.queryByRole('option',{name:'已跳过'})).toBeNull()
+  vi.mocked(post).mockResolvedValueOnce({decision:'reset'})
+  fireEvent.click(button('取消暂缓'))
+  await waitFor(()=>expect(go).toHaveBeenCalledWith('/tasks/inspections/i?filter=suggested_failed&trace=c',true))
+  expect(post).toHaveBeenCalledExactlyOnceWith('/inspection-tasks/i/reviews',{trace_id:'c',decision:'reset',notes:''})
+})
+
+it('keeps one processing note per row and makes a changed outcome explicit',async()=>{
+  const original=currentReport()
+  const accepted=(outcome:string,revision=2)=>({
+    ...original.items[1],agent_name:'订单助手',outdated:true,current_outcome:outcome,
+    current_business_analysis:'人工核对',current_business_revision:revision,
+    review:{decision:outcome==='failed'?'adopted':'modified',notes:'',created_at:'2026-11-18T06:00:00Z',
+      adoption:{outcome,analysis:'人工核对',business_revision:2}},
+  })
+  const task={...original,items:[assessed,accepted('failed'),{...accepted('succeeded'),trace_id:'c'},
+    {...accepted('failed',3),trace_id:'d'}],counts:{...original.counts,total:4,assessed:3,suggested_failed:3,adopted:3}}
+  show({task,record:'adopted'})
+  const queue=within(await screen.findByRole('group',{name:'质检轨迹'}))
+  expect(queue.getAllByRole('button')).toHaveLength(3)
+  expect(queue.getByText('订单助手 · 已采纳')).toBeTruthy()
+  expect(queue.getByText('订单助手 · 已判为业务成功')).toBeTruthy()
+  expect(queue.getByText('订单助手 · 业务记录已更新')).toBeTruthy()
+  expect(queue.getAllByText('建议失败')).toHaveLength(3)
+})
+
+it('opens the diagnosis form with the accepted outcome even when the original was unknown and no risk was found',async()=>{
+  history.replaceState(null,'','#/tasks/inspections/i?filter=suggested_failed')
+  show({task:currentReport(),filter:'suggested_failed'})
+  await screen.findByText(businessDraft.finding)
+  expect(screen.queryByLabelText('按处理记录筛选')).toBeNull()
+  expect(screen.queryByRole('button',{name:'确认质检结论'})).toBeNull()
+  vi.mocked(post).mockResolvedValue({outcome:'failed',business_revision:2,analysis:businessDraft.analysis})
+  fireEvent.click(button('采纳并新建诊断'))
+  await waitFor(()=>expect(location.hash).toBe('#/tasks/new?from=library'))
+  expect(post).toHaveBeenCalledExactlyOnceWith('/inspection-tasks/i/adopt',{trace_id:'b'})
+  expect(history.state.librarySelection[0]).toMatchObject({id:'b',outcome:'failed'})
+  expect(history.state.inspectionId).toBe('i')
+  expect(history.state.inspectionBack).toBe('/tasks/inspections/i?filter=suggested_failed&trace=b')
+  expect(JSON.stringify(history.state)).not.toContain(businessDraft.finding)
+  history.replaceState(null,'','#/tasks')
+})
+
+it('prefills the proposed deviation, separates outcome edits and shows server conflicts without navigating',async()=>{
+  show({task:currentReport(),filter:'suggested_failed'})
+  await screen.findByText(businessDraft.finding)
+  fireEvent.click(button('编辑后采纳'))
+  const form=within(screen.getByRole('dialog'))
+  expect(form.getByRole<HTMLTextAreaElement>('textbox').value).toBe(businessDraft.analysis)
+  fireEvent.change(form.getByRole('combobox'),{target:{value:'succeeded'}})
+  expect(form.getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
+  expect(button('保存并新建诊断').disabled).toBe(true)
+  fireEvent.change(form.getByRole('textbox'),{target:{value:'两张已出票'}})
+  vi.mocked(post).mockRejectedValueOnce(new Error('业务记录已更新'))
+  fireEvent.click(button('保存并新建诊断'))
+  expect((await screen.findByRole('alert')).textContent).toContain('业务记录已更新')
+  expect(post).toHaveBeenCalledWith('/inspection-tasks/i/adopt',{trace_id:'b',outcome:'succeeded',analysis:'两张已出票'})
+  expect(location.hash).not.toContain('/new')
+})
+
+it('requests specific proof for an unknown outcome and supports deferral without business edits',async()=>{
+  const draft={...businessDraft,outcome:'unknown',analysis:'',missing:'请补出票回执',adoptable:false}
+  show({task:currentReport(draft),filter:'suggested_unknown'})
+  await screen.findByText('请补出票回执')
+  expect(screen.queryByRole('button',{name:'仅采纳'})).toBeNull()
+  fireEvent.click(button('暂不判定'))
+  fireEvent.change(within(screen.getByRole('dialog')).getByRole('textbox'),{target:{value:'等待票务方答复'}})
+  vi.mocked(post).mockResolvedValueOnce({decision:'deferred'})
+  fireEvent.click(button('确认暂缓'))
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+  expect(post).toHaveBeenCalledExactlyOnceWith('/inspection-tasks/i/reviews',
+    {trace_id:'b',decision:'deferred',notes:'等待票务方答复'})
+})
+
+it('does not let contradictory evidence overwrite a known label',async()=>{
+  const original=currentReport({...businessDraft,conflict:true,adoptable:false})
+  const task={...original,items:[assessed,{...original.items[1],outcome:'succeeded',current_outcome:'succeeded'}]}
+  show({task,filter:'conflicts'})
+  await screen.findByText(/与原业务结果冲突/)
+  expect(button(/结果冲突 1/).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.queryByRole('button',{name:'采纳并新建诊断'})).toBeNull()
+  fireEvent.click(button('补充判定与分析'))
+  const form=within(screen.getByRole('dialog'))
+  expect(form.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
+  expect(form.getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
+  expect(button('仅保存').disabled).toBe(true)
 })

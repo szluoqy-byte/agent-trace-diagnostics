@@ -9,9 +9,8 @@ from tracelens.diagnosis.inspection.evidence import compact, prepare
 from tracelens.diagnosis.inspection.fragments import packet
 from tracelens.diagnosis.inspection.protocol import validate
 from test_deepagent import completion, span
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import spans, transcript
-from test_trajdebug import provider
 
 
 def run():

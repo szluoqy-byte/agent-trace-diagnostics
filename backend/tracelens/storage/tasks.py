@@ -543,6 +543,8 @@ class TaskStore:
                 'SELECT COUNT(*) FROM traces WHERE id IN (SELECT value FROM json_each(?))', (json.dumps(ids),)
             ).fetchone()[0]:
                 raise ValueError('所选轨迹已删除，请刷新后重试')
+            if inspection_id := fields.get('inspection_task_id'):
+                self.check_inspection_adoptions(db, inspection_id, ids)
             if reject_active and config is not None:
                 active = db.execute("""SELECT COUNT(DISTINCT trace_id) FROM jobs
                     WHERE trace_id IN (SELECT value FROM json_each(?)) AND status IN ('queued','running')""",

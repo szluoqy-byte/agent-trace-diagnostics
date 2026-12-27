@@ -10,9 +10,8 @@ from tracelens.diagnosis.inspection.fragments import packet
 from tracelens.diagnosis.inspection.protocol import validate
 from tracelens.diagnosis.inspection.review import independent_receipt
 from test_deepagent import completion, span
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import spans, transcript
-from test_trajdebug import provider
 
 
 def finding(basis, *ids, **extra):
@@ -34,7 +33,7 @@ async def test_request_plus_answer_can_disprove_gap_without_creating_a_pending_i
     url, calls = scripted(provider, [finding("material_gap", verify="Check the posted hours")],
                           [finding("satisfied", "E0.1", "E2.1", slot=1, verify="ignore")])
     result = await inspect_trace(trace, settings(tmp_path, url, "en", True))
-    assert result["engine_version"] == "inspection-v5.6"
+    assert result["engine_version"] == "inspection-v6.3"
     assert result["usage"] == {"requests": 2, "prompt_tokens": 20, "completion_tokens": 10}
     assert result["inspection"]["status"] == "clear" and result["inspection"]["validation"]["changed"] == 1
     assert "verify" not in result["inspection"]["checks"][0]

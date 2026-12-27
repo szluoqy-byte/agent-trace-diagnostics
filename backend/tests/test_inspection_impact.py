@@ -7,11 +7,10 @@ import pytest
 from tracelens.diagnosis.inspection import inspect_trace
 from tracelens.diagnosis.inspection.impact import apply_impact, disputed_clarification
 from tracelens.diagnosis.inspection.protocol import resolve
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import transcript
 from test_inspection_facts import inspect_input
 from test_inspection_review import finding
-from test_trajdebug import provider
 
 
 CLAIM = "The sensor is asleep."

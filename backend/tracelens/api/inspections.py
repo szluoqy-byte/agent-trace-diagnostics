@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from fastapi.responses import Response
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from tracelens.api.records import require_trace
 from tracelens.contracts import Contract
@@ -13,6 +13,7 @@ from tracelens.diagnosis import inspection
 from tracelens.model_runtime.execution import run_settings, selected_execution, snapshot
 from tracelens.observability import log_event
 from tracelens.storage.business_results import with_analysis_business
+from tracelens.trajectories.models import OutcomeDeviation
 from tracelens.trajectories.snapshots import trace_for_report
 from tracelens.trajectories.sources import trace_with_source_summary
 
@@ -38,8 +39,20 @@ class InspectionCreate(InspectionScope, InspectionModel):
 
 class InspectionReview(Contract):
     trace_id: str = Field(min_length=1, max_length=100)
-    decision: Literal['confirmed', 'rejected', 'reset']
+    decision: Literal['confirmed', 'rejected', 'reset', 'deferred']
     notes: str = Field(default='', max_length=5000)
+
+
+class InspectionAdoption(Contract):
+    trace_id: str = Field(min_length=1, max_length=100)
+    outcome: Literal['succeeded', 'failed'] | None = None
+    analysis: OutcomeDeviation | None = None
+
+    @model_validator(mode='after')
+    def require_edited_pair(self):
+        if (self.outcome is None) != (self.analysis is None) or self.analysis == '':
+            raise ValueError('编辑采纳时需同时提交业务结果和对应分析。')
+        return self
 
 
 def register_inspections(router, store, settings, checked):
@@ -114,6 +127,11 @@ def register_inspections(router, store, settings, checked):
     @router.post('/inspection-tasks/{task_id}/reviews')
     def review(task_id: str, body: InspectionReview):
         return checked(lambda: store.review_inspection(task_id, body.trace_id, body.decision, body.notes.strip()))
+
+    @router.post('/inspection-tasks/{task_id}/adopt')
+    def adopt(task_id: str, body: InspectionAdoption):
+        return checked(lambda: store.adopt_inspection(task_id, body.trace_id, outcome=body.outcome,
+                                                      analysis=body.analysis))
 
     @router.get('/inspection-tasks/{task_id}/traces/{trace_id}')
     def trace(task_id: str, trace_id: str):

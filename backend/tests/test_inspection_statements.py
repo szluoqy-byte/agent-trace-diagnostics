@@ -10,11 +10,10 @@ from tracelens.diagnosis.inspection.focus import review_packet
 from tracelens.diagnosis.inspection.protocol import combine, resolve
 from tracelens.diagnosis.inspection.prompts import prompt
 from test_deepagent import completion, span
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import spans, transcript
 from test_inspection_facts import followed_call, inspect_input, search_trace
 from test_inspection_review import finding, scripted
-from test_trajdebug import provider
 
 
 def test_statement_uses_original_positions_even_with_repeated_ids_and_unicode():

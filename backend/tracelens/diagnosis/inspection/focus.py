@@ -1,10 +1,11 @@
 """Select counterevidence for a second read while preserving first-pass fragment IDs."""
 
 import re
+from collections import Counter
 
 from .evidence import compact
 from .passages import BREAKS
-from .protocol import result_fragment
+from .protocol import assistant_prose, result_fragment
 
 
 REVIEW_BYTES = 44 * 1024
@@ -141,3 +142,56 @@ def review_packet(wire, catalog, rows, facts, proposals):
         if keep:
             subset["messages"].append(m if len(keep) == len(m["parts"]) else {**m, "parts": keep, "truncated": True})
     return subset, {key: part for key, part in catalog.items() if key in selected}
+
+
+def delivery_context(wire, rows, catalog, trace):
+    """Find separate main replies and candidate receipts anywhere in the visible execution."""
+    earlier, replies, receipts = {}, {}, {}
+    for message in wire["messages"]:
+        row = rows[message["step"]]
+        kind = row["evidence_kind"]
+        for part in message["parts"]:
+            key = part["id"]
+            frag = catalog[key]
+            if kind == "output" and assistant_prose(frag, row, trace.messages[frag.step]):
+                earlier.setdefault(frag.step, []).append(part)
+            elif result_fragment(frag, row):
+                if kind == "final_candidate":
+                    replies[key] = part
+                elif kind == "receipt":
+                    receipts[key] = part
+    # Repeat only a bounded sample of full parts with their original IDs. Include
+    # earlier main replies even when the last message is just a status update.
+    hints = {}
+    if earlier:
+        turns = list(earlier.values())[-4:]
+        hints["earlier_main_output"] = [p for group in turns for p in group[:max(2, 8 // len(turns))]]
+
+    def anchors(part):
+        text = part["text"]
+        return terms(text) | set(re.findall(r"\d[\d.:,/-]{0,38}\d", text))
+
+    receipt_terms = {key: anchors(p) for key, p in receipts.items()}
+    frequency = Counter(term for tokens in receipt_terms.values() for term in tokens)
+    pairs = {}
+    for key, reply in replies.items():
+        tokens = anchors(reply)
+        for ref, words in receipt_terms.items():
+            shared = sorted((w for w in tokens & words if frequency[w] <= 3), key=lambda w: (-len(w), w))
+            if not shared or (len(shared) == 1 and len(shared[0]) < 4):
+                continue
+            score = sum(min(len(w), 16) / frequency[w] for w in shared)
+            if ref not in pairs or pairs[ref][0] < score:
+                pairs[ref] = (score, key, shared[:5])
+    if pairs:
+        hints["possible_support"] = [
+            {"reply_id": pairs[ref][1], "receipt": receipts[ref], "shared": pairs[ref][2],
+             "request_step": rows[catalog[ref].step].get("request_step")}
+            for ref in sorted(pairs, key=lambda c: -pairs[c][0])[:6]
+        ]
+    # The audit can point to the complete original selection above, even
+    # when a repeated excerpt would exceed this separate byte budget.
+    for key in ("possible_support", "earlier_main_output"):
+        while hints.get(key) and len(compact(hints).encode()) > 8192:
+            hints[key].pop()
+    return hints

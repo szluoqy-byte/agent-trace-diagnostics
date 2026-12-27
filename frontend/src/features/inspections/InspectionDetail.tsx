@@ -2,15 +2,16 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowLeft, Play, RotateCcw, Search} from 'lucide-react'
 import {post} from '../../api'
 import {Dialog} from '../../components/Dialog'
-import {Badge,reviewStatus,useResource,useWorkspace} from '../../workspace'
+import {Badge,useResource,useWorkspace} from '../../workspace'
 import type {Evidence,Trace} from '../../types'
 import {TaskActions} from '../tasks/TaskControls'
 import {displayTaskName} from '../tasks/taskNames'
 import DiagnosisModelField,{useDiagnosisModels} from '../tasks/DiagnosisModelField'
-import {businessOutcomes,isAnalyzing} from '../traces/libraryState'
+import {businessOutcomes,isAnalyzing,openLibraryTask} from '../traces/libraryState'
 import ExecutionTrace from '../traces/ExecutionTrace'
 import InspectionReport,{InspectionBadge} from './InspectionReport'
-import {apiPath,inspectionPath,taskLabels,verdicts,type InspectionItem,type InspectionTask} from './inspections'
+import {adoptedCurrent,apiPath,inspectionPath,inspectionResultFilters,inspectionReviews,outcomeTarget,taskLabels,
+  type InspectionFilter,type InspectionItem,type InspectionTask} from './inspections'
 import './inspection.css'
 
 const poll=(task:InspectionTask)=>isAnalyzing(task.status)?2200:0
@@ -58,10 +59,28 @@ function Source({taskId,item,selection,onBack}:{
   </div>
 }
 
-const isPending=(item:InspectionItem)=>!item.review&&['risk','insufficient'].includes(item.result?.inspection.status??'')
+const recordLabels={adopted:'已采纳',deferred:'已暂缓',skipped:'已跳过'}
+function recordOf(item:InspectionItem) {
+  if(item.skipped)return 'skipped'
+  if(item.review?.adoption)return 'adopted'
+  if(item.review?.decision==='deferred')return 'deferred'
+}
+
+function rowContext(item:InspectionItem) {
+  const agent=item.agent_name||'未识别 Agent'
+  const draft=item.result?.inspection.assessment
+  const decision=item.review&&inspectionReviews[item.review.decision]
+  if(!draft)return [agent,businessOutcomes[item.outcome],decision||(item.outdated?'已更新':'')].filter(Boolean).join(' · ')
+  if(item.outdated&&!adoptedCurrent(item))return agent+' · 业务记录已更新'
+  if(item.review?.adoption&&item.current_outcome!==draft.outcome)return agent+' · 已判为'+businessOutcomes[item.current_outcome]
+  if(decision)return agent+' · '+decision
+  return item.outcome==='unknown'?agent:agent+' · 原判'+businessOutcomes[item.outcome]
+}
+
 function matches(item:InspectionItem, filter:string) {
-  if(filter==='pending')return isPending(item)
-  if(filter==='skipped')return item.skipped
+  const draft=item.result?.inspection.assessment
+  if(filter==='conflicts')return draft?.conflict
+  if(filter.startsWith('suggested_'))return draft&&!draft.conflict&&filter==='suggested_'+draft.outcome
   if(filter==='failed')return item.status==='failed'
   return filter==='all'||item.result?.inspection.status===filter
 }
@@ -77,21 +96,26 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
   const {id,name,counts,status}=task
   const active=isAnalyzing(status)
   const draft=status==='draft'
-  const filters=[
-    ['all','全部',counts.total],['pending','待复核',counts.review_pending],
-    ['risk',verdicts.risk,counts.risk],['insufficient',verdicts.insufficient,counts.insufficient],
-    ['clear',verdicts.clear,counts.clear],['skipped','已跳过',counts.skipped],
-    ['failed','质检失败',counts.failed],
-  ] as const
-  const filter=filters.find(([key])=>key===params.get('filter')&&(key!=='failed'||counts.failed))?.[0]??'all'
+  const businessMode=counts.assessed>0
+  const filters:InspectionFilter[]=[['all','全部',counts.total]]
+  if(!draft)filters.push(...inspectionResultFilters(counts))
+  const requested=params.get('filter')
+  const filter=filters.find(([key])=>key===requested)?.[0]??'all'
+  const results=task.items.filter(row=>matches(row,filter))
+  const records=Object.entries(recordLabels).filter(([key])=>results.some(row=>recordOf(row)===key))
+  // Older links stored the processing record in the main filter.
+  const record=records.find(([key])=>key===(params.get('record')??requested))?.[0]??''
   const query=search.trim().toLowerCase()
-  const items=task.items.filter(row=>matches(row,filter)&&(!business||row.outcome===business)
+  const items=results.filter(row=>(!record||recordOf(row)===record)&&(!business||row.outcome===business)
     &&(!query||[row.title,row.trace_id,row.agent_name].some(text=>text?.toLowerCase().includes(query))))
-  const item=items.find(row=>row.trace_id===params.get('trace'))??items[0]
+  const accepted=task.items.filter(row=>adoptedCurrent(row)&&!isAnalyzing(row.diagnosis)
+    &&!(row.current_outcome==='failed'&&row.linear_error))
+  const item=items.find(row=>row.trace_id===params.get('trace'))??items.find(row=>row.result)??items[0]
   useEffect(()=>{selected.current?.scrollIntoView?.({block:'nearest'})},[item?.trace_id,source])
-  function update(key:string,trace?:string) {
+  function update(key:string,trace?:string,recordFilter='') {
     const q=new URLSearchParams()
     if(key!=='all')q.set('filter',key)
+    if(recordFilter)q.set('record',recordFilter)
     if(trace)q.set('trace',trace)
     go(inspectionPath(id,q),true)
   }
@@ -103,12 +127,16 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
         <div>
           <div className="ws-heading-title ws-task-title"><h1 title={name}>{displayTaskName(name)}</h1>
             <Badge value={status}>{taskLabels[status]}</Badge></div>
-          <p>纳入 {counts.included} 条 · 跳过 {counts.skipped} 条
+          <p>纳入 {counts.included} 条{counts.skipped>0?' · 跳过 '+counts.skipped+' 条':''}
             {active?' · 已处理 '+(counts.completed+counts.failed)+' / '+counts.included+' 条':''}
             {task.model?' · '+task.model:''}{' · '+(task.prompt_language==='zh'?'中文':'English')}
             {task.config?.engine?<> · <span>质检版本 {task.config.engine}</span></>:null}</p>
         </div>
         <div className="ws-actions">
+          {accepted.length>1?<button className="secondary" disabled={busy}
+            title="包含本任务内所有已采纳、业务记录未变更且当前可诊断的轨迹，不受筛选影响"
+            onClick={()=>openLibraryTask(new URLSearchParams(),accepted.map(outcomeTarget),location.hash.slice(1),id)}>
+            诊断已采纳的 {accepted.length} 条</button>:null}
           {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动质检</button>:null}
           {counts.failed>0&&!active?<button className="secondary" disabled={busy}
             onClick={()=>void action(()=>post(apiPath(id)+'/retry'),'已重新检查失败项的质检范围')}>
@@ -118,7 +146,7 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
         </div>
       </div>
       <div className="ws-tabs inspection-filters" role="group" aria-label="按质检结果筛选">
-        {filters.map(([key,label,n])=>key==='failed'&&!n||draft&&key!=='all'&&key!=='skipped'?null:
+        {filters.map(([key,label,n])=>
           <button key={key} aria-pressed={filter===key} onClick={()=>{setSearch('');setBusiness('');update(key)}}>
             {label} <span>{n}</span></button>)}
       </div>
@@ -128,25 +156,30 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
             <label><Search size={16}/><input type="search" value={search} onChange={e=>setSearch(e.target.value)}
               placeholder="搜索轨迹或 Agent" aria-label="搜索轨迹或 Agent"/></label>
             <select value={business} onChange={e=>setBusiness(e.target.value)} aria-label="按创建时的业务结果筛选">
-              <option value="">全部业务结果</option>
+              <option value="">{businessMode?'全部原始业务结果':'全部业务结果'}</option>
               {Object.entries(businessOutcomes).map(([key,label])=><option key={key} value={key}>{label}</option>)}
             </select>
+            {records.length>0?<select value={record} aria-label="按处理记录筛选"
+              onChange={e=>update(filter,undefined,e.target.value)}>
+              <option value="">全部处理记录</option>
+              {records.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+            </select>:null}
           </div>
           <div className="inspection-rows" role="group" aria-label="质检轨迹">
             {items.map(row=><button key={row.trace_id} aria-pressed={item===row} ref={item===row?selected:null}
-              onClick={()=>update(filter,row.trace_id)}>
+              onClick={()=>update(filter,row.trace_id,record)}>
               <span><strong title={row.title}>{row.title}</strong>
-                <small>{row.agent_name||'未识别 Agent'} · {businessOutcomes[row.outcome]}
-                  {row.review?' · '+reviewStatus[row.review.decision]:isPending(row)?' · 待复核':''}</small>
+                <small>{rowContext(row)}</small>
               </span>
               <InspectionBadge item={row}/>
             </button>)}
           </div>
         </aside>
         {item?<InspectionReport key={item.trace_id} item={item} taskId={id} onView={selection=>setSource({item,selection:selection??null})}
+          onResume={()=>update(filter,item.trace_id)}
           notes={notes[item.trace_id]??''} setNotes={value=>setNotes(previous=>({...previous,[item.trace_id]:value}))}/>:
           <div className="ws-surface empty" role="status">
-            <p>{filter==='pending'&&!counts.review_pending?'暂无待复核的质检结果。':'没有符合条件的轨迹。'}</p>
+            <p>没有符合条件的轨迹。</p>
             <button className="text-button" onClick={()=>{setSearch('');setBusiness('');update('all')}}>查看全部轨迹</button>
           </div>}
       </div>

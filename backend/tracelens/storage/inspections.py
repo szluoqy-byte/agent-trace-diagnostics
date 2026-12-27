@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS inspection_reviews (
     id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES inspection_items(id) ON DELETE CASCADE,
     decision TEXT NOT NULL, notes TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS inspection_review_history ON inspection_reviews(item_id);
+CREATE TABLE IF NOT EXISTS inspection_adoptions (
+    review_id TEXT PRIMARY KEY REFERENCES inspection_reviews(id) ON DELETE CASCADE,
+    outcome TEXT NOT NULL, analysis TEXT NOT NULL, business_revision INTEGER NOT NULL);
 """
 
 BUSINESS = """json_extract(t.data,'$.outcome') AS outcome,
@@ -46,6 +49,16 @@ DIAGNOSIS = f"COALESCE((SELECT status FROM jobs WHERE id=({LATEST_TRACE_JOB})),'
 LATEST_REVIEW = """LEFT JOIN inspection_reviews v ON v.rowid=(
     SELECT rowid FROM inspection_reviews WHERE item_id=i.id ORDER BY rowid DESC LIMIT 1)
     AND v.decision!='reset'"""
+ADOPTION_FIELDS = """a.outcome accepted_outcome,a.analysis accepted_analysis,a.business_revision accepted_revision"""
+
+
+def _review(row, trace_id):
+    review = {'id': row['review_id'], 'trace_id': trace_id, 'decision': row['decision'],
+              'notes': row['notes'], 'created_at': row['created_at']}
+    if row['accepted_outcome']:
+        review['adoption'] = {'outcome': row['accepted_outcome'], 'analysis': row['accepted_analysis'],
+                              'business_revision': row['accepted_revision']}
+    return review
 
 
 def inspection_business(snapshot):
@@ -100,9 +113,19 @@ def _summary(rows):
     counts = Counter(row['status'] for row in rows)
     counts.update(row['verdict'] for row in rows if row['verdict'])
     counts.update(row['decision'] for row in rows if row['decision'])
+    for row in rows:
+        if row['suggestion']:
+            counts['assessed'] += 1
+            counts['conflicts' if row['conflict'] else 'suggested_' + row['suggestion']] += 1
+            if not row['decision'] and not row['outdated']:
+                counts['review_pending'] += 1
+                if not row['conflict'] and row['suggestion'] != 'unknown':
+                    counts['ready_to_adopt'] += 1
+        elif row['verdict'] in ('risk', 'insufficient') and not row['decision']:
+            counts['review_pending'] += 1
+    counts['adopted'] += counts['modified']
     counts.update(total=len(rows), included=len(rows) - counts['skipped'],
-                  reviewed=counts['confirmed'] + counts['rejected'],
-                  review_pending=sum(r['verdict'] in ('risk', 'insufficient') and not r['decision'] for r in rows))
+                  reviewed=counts['confirmed'] + counts['rejected'] + counts['adopted'] + counts['deferred'])
     if counts['draft']:
         status = 'draft'
     elif counts['running'] or counts['queued']:
@@ -113,7 +136,8 @@ def _summary(rows):
         status = 'completed'
     agents = dict.fromkeys(r['agent_name'] for r in rows if r['agent_name'])
     keys = ('draft', 'queued', 'running', 'failed', 'completed', 'total', 'included', 'skipped', 'reviewed', 'review_pending',
-            'confirmed', 'rejected', 'risk', 'clear', 'insufficient')
+            'confirmed', 'rejected', 'risk', 'clear', 'insufficient', 'assessed', 'suggested_succeeded',
+            'suggested_failed', 'suggested_unknown', 'conflicts', 'ready_to_adopt', 'adopted', 'modified', 'deferred')
     return {'counts': {k: counts[k] for k in keys}, 'status': status, 'input_count': len(rows),
             'agent_names': ' '.join(agents), 'agent_count': len(agents), 'runs': []}
 
@@ -241,8 +265,16 @@ class InspectionStore:
         groups = defaultdict(list)
         with self.connect() as db:
             for row in db.execute(f"""SELECT i.task_id,i.status,i.verdict,v.decision,
+                json_extract(i.result,'$.inspection.assessment.outcome') suggestion,
+                json_extract(i.result,'$.inspection.assessment.conflict') conflict,
+                CASE WHEN v.id IS NULL AND json_type(i.result,'$.inspection.assessment')='object' THEN
+                    json_extract(t.data,'$.outcome') != json_extract(i.snapshot,'$.outcome')
+                    OR COALESCE(json_extract(t.data,'$.business_revision'),0) != json_extract(i.snapshot,'$.business_revision')
+                    OR TRIM(COALESCE(json_extract(t.data,'$.business_analysis'),''))!=''
+                    OR TRIM(COALESCE(json_extract(t.data,'$.outcome_deviation'),''))!='' END outdated,
                 json_extract(i.snapshot,'$.agent_name') agent_name,json_extract(x.config,'$.model') model
-                FROM inspection_items i JOIN inspection_tasks x ON x.id=i.task_id {LATEST_REVIEW}"""):
+                FROM inspection_items i JOIN inspection_tasks x ON x.id=i.task_id
+                JOIN traces t ON t.id=i.trace_id {LATEST_REVIEW}"""):
                 groups[row['task_id']].append(row)
         return {key: {**_summary(rows), 'model': rows[0]['model']} for key, rows in groups.items()}
 
@@ -261,11 +293,11 @@ class InspectionStore:
             live_fields = '' if for_export else f',{BUSINESS},{DIAGNOSIS}'
             live_source = '' if for_export else 'JOIN traces t ON t.id=i.trace_id'
             rows = db.execute(f"""SELECT i.snapshot,i.status,i.attempts,i.error,i.result,i.verdict,
-                v.id review_id,v.decision,v.notes,v.created_at{live_fields}
+                v.id review_id,v.decision,v.notes,v.created_at,{ADOPTION_FIELDS}{live_fields}
                 FROM task_traces x JOIN inspection_items i ON i.trace_id=x.trace_id AND i.task_id=x.task_id
-                {live_source} {LATEST_REVIEW}
+                {live_source} {LATEST_REVIEW} LEFT JOIN inspection_adoptions a ON a.review_id=v.id
                 WHERE x.task_id=? ORDER BY x.position""", (task_id,))
-            items = []
+            items, summaries = [], []
             for r in rows:
                 snapshot = json.loads(r['snapshot'])
                 if not for_export:
@@ -273,18 +305,23 @@ class InspectionStore:
                                'business_analysis': _analysis(r)}
                     snapshot['outdated'] = any(snapshot[k] != v for k, v in current.items())
                     snapshot.update({f'current_{k}': v for k, v in current.items()}, diagnosis=r['diagnosis'])
-                review = {'id': r['review_id'], 'trace_id': snapshot['trace_id'], 'decision': r['decision'],
-                          'notes': r['notes'], 'created_at': r['created_at']} if r['review_id'] else None
+                review = _review(r, snapshot['trace_id']) if r['review_id'] else None
+                report = json.loads(r['result']) if r['result'] else None
+                assessment = (report or {}).get('inspection', {}).get('assessment', {})
                 items.append({**snapshot, 'status': r['status'], 'error': r['error'],
-                              'attempts': r['attempts'], 'result': json.loads(r['result']) if r['result'] else None,
+                              'attempts': r['attempts'], 'result': report,
                               'review': review, 'verdict': r['verdict'], 'decision': r['decision']})
-            result = {**row, 'config': public, 'model': config.get('model', ''), 'items': items, **_summary(items)}
+                summaries.append({**items[-1], 'outdated': snapshot.get('outdated', False),
+                                  'suggestion': assessment.get('outcome'), 'conflict': assessment.get('conflict')})
+            result = {**row, 'config': public, 'model': config.get('model', ''), 'items': items, **_summary(summaries)}
             if result['status'] == 'draft':
                 # A draft has no engine results yet. Starting it freezes the installed version.
                 public['engine'] = inspection.ENGINE_VERSION
             if for_export:
-                result['review_history'] = [dict(r) for r in db.execute("""SELECT v.id,i.trace_id,v.decision,
-                    v.notes,v.created_at FROM inspection_reviews v JOIN inspection_items i ON i.id=v.item_id
+                result['review_history'] = [_review(r, r['trace_id']) for r in db.execute(f"""SELECT
+                    v.id review_id,i.trace_id,v.decision,v.notes,v.created_at,{ADOPTION_FIELDS}
+                    FROM inspection_reviews v JOIN inspection_items i ON i.id=v.item_id
+                    LEFT JOIN inspection_adoptions a ON a.review_id=v.id
                     WHERE i.task_id=? ORDER BY v.rowid""", (task_id,))]
             return result
 
@@ -303,10 +340,72 @@ class InspectionStore:
                   'notes': notes, 'created_at': now()}
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("""SELECT id FROM inspection_items
-                WHERE task_id=? AND trace_id=? AND status='completed'""", (task_id, trace_id)).fetchone()
+            row = db.execute(f"""SELECT i.id,v.decision,json_type(i.result,'$.inspection.assessment') assessment
+                FROM inspection_items i {LATEST_REVIEW}
+                WHERE i.task_id=? AND i.trace_id=? AND i.status='completed'""", (task_id, trace_id)).fetchone()
             if not row:
                 raise ValueError('只能复核本任务中已完成的质检结论。')
+            if row['decision'] in ('adopted', 'modified'):
+                raise ValueError('已采纳的记录保留验收历史。如需修正，请编辑业务结果。')
+            if row['assessment'] and decision not in ('deferred', 'reset'):
+                raise ValueError('请采纳或编辑业务判定，也可以暂不判定。')
+            if not row['assessment'] and decision == 'deferred':
+                raise ValueError('旧版质检不支持暂缓业务判定。')
             db.execute('INSERT INTO inspection_reviews VALUES (?,?,?,?,?)',
                        (review['id'], row['id'], decision, notes, review['created_at']))
         return review
+
+    def adopt_inspection(self, task_id, trace_id, *, outcome=None, analysis=None):
+        """Apply exactly one reviewed proposal and its audit record in a single transaction."""
+        from tracelens.storage.sqlite import now
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute(f"""SELECT i.id,i.snapshot,i.result,v.decision,{BUSINESS}
+                FROM inspection_items i JOIN traces t ON t.id=i.trace_id {LATEST_REVIEW}
+                WHERE i.task_id=? AND i.trace_id=? AND i.status='completed'""", (task_id, trace_id)).fetchone()
+            if not row or not (proposal := json.loads(row['result'])['inspection'].get('assessment')):
+                raise ValueError('该记录没有可采纳的业务判定，请按当前版本重新质检。')
+            if row['decision']:
+                raise ValueError('这条质检已处理，请刷新后查看。')
+            snapshot = json.loads(row['snapshot'])
+            if (_analysis(row) or row['outcome'] != snapshot['outcome']
+                    or row['business_revision'] != snapshot['business_revision']):
+                raise ValueError('业务记录已更新，不能采纳旧建议。请刷新后核对当前业务结果。')
+            if outcome is None:
+                if not proposal['adoptable']:
+                    raise ValueError('证据不足或与原结果冲突，请核实后填写业务判定和分析。')
+                outcome, analysis = proposal['outcome'], proposal['analysis']
+            if outcome not in ('failed', 'succeeded') or not analysis or not analysis.strip():
+                raise ValueError('请填写明确的业务结果和分析。')
+            if row['outcome'] not in ('unknown', outcome):
+                raise ValueError('采纳不能覆盖已有成败标签，如需修正，请单独编辑业务结果。')
+            if outcome != proposal['outcome'] and analysis == proposal['analysis']:
+                raise ValueError('业务结果与建议不同，请重新填写对应的分析。')
+            decision = ('adopted' if (outcome, analysis) == (proposal['outcome'], proposal['analysis'])
+                        else 'modified')
+            self._fill_trace_outcome(db, trace_id, outcome, analysis if outcome == 'failed' else '',
+                                     edit_existing=True, expected_revision=snapshot['business_revision'],
+                                     business_analysis=analysis if outcome == 'succeeded' else '')
+            revision = db.execute("""SELECT COALESCE(json_extract(data,'$.business_revision'),0)
+                FROM traces WHERE id=?""", (trace_id,)).fetchone()[0]
+            review_id, timestamp = uuid.uuid4().hex, now()
+            db.execute('INSERT INTO inspection_reviews VALUES (?,?,?,?,?)',
+                       (review_id, row['id'], decision, '', timestamp))
+            db.execute('INSERT INTO inspection_adoptions VALUES (?,?,?,?)', (review_id, outcome, analysis, revision))
+        return {'trace_id': trace_id, 'decision': decision, 'outcome': outcome,
+                'analysis': analysis, 'business_revision': revision}
+
+    @staticmethod
+    def check_inspection_adoptions(db, task_id, ids):
+        # Run inside task creation, before freezing the diagnosis inputs. A success
+        # note can change without incrementing the process evaluation revision.
+        rows = db.execute(f"""SELECT i.trace_id,{ADOPTION_FIELDS},{BUSINESS}
+            FROM inspection_items i JOIN traces t ON t.id=i.trace_id {LATEST_REVIEW}
+            JOIN inspection_adoptions a ON a.review_id=v.id
+            WHERE i.task_id=? AND i.trace_id IN (SELECT value FROM json_each(?))""",
+                          (task_id, json.dumps(ids))).fetchall()
+        if len(rows) != len(ids) or any(
+            r['outcome'] != r['accepted_outcome'] or r['business_revision'] != r['accepted_revision']
+            or _analysis(r) != r['accepted_analysis'] for r in rows
+        ):
+            raise ValueError('质检采纳记录与当前业务结果不一致，请返回质检任务重新核对。')

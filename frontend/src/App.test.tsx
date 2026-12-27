@@ -98,6 +98,33 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByRole('link',{name:'历史报告'})).toBeTruthy()
 })
 
+it('links to inspection results and flags only unresolved issues for attention',async()=>{
+  window.history.replaceState(null,'','#/tasks')
+  const original=vi.mocked(api).getMockImplementation()!
+  const base={...fixtures.task,status:'completed',kind:'inspection'}
+  const counts={assessed:3,suggested_failed:2,suggested_succeeded:1,suggested_unknown:0,
+    failed:0,review_pending:3,ready_to_adopt:3}
+  const tasks=[
+    {...base,id:'results',name:'交付检查',counts},
+    {...base,id:'missing',name:'回执检查',counts:{...counts,suggested_failed:1,suggested_unknown:1,ready_to_adopt:2}},
+    {...base,id:'held',name:'暂缓检查',counts:{...counts,suggested_failed:1,suggested_unknown:1,ready_to_adopt:2,review_pending:2,deferred:1}},
+    {...base,id:'conflict',name:'标签检查',counts:{...counts,suggested_failed:1,conflicts:1,ready_to_adopt:2}},
+  ]
+  await vi.mocked(api).withImplementation(async(path,options)=>path==='/tasks?kind=all'?tasks:original(path,options),async()=>{
+    render(<App/>)
+    const results=within(await screen.findByRole('row',{name:/交付检查/}))
+    expect(results.getByRole('link',{name:'建议失败 2'}).getAttribute('href')).toBe('#/tasks/inspections/results?filter=suggested_failed')
+    expect(results.getByRole('link',{name:'建议成功 1'}).getAttribute('href')).toBe('#/tasks/inspections/results?filter=suggested_succeeded')
+    expect(results.queryByText(/待补证/)).toBeNull()
+    expect(screen.queryByText(/待复核|可采纳/)).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'需处理'}))
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+    expect(screen.getByRole('link',{name:'待补证 1'}).getAttribute('href')).toBe('#/tasks/inspections/missing?filter=suggested_unknown')
+    expect(screen.getByRole('link',{name:'结果冲突 1'}).getAttribute('href')).toBe('#/tasks/inspections/conflict?filter=conflicts')
+    fireEvent.click(screen.getByRole('button',{name:'清除筛选'}))
+  })
+})
+
 it('opens the library by default and launches analysis for selected pending traces', async () => {
   window.history.replaceState(null, '', '/')
   render(<App/>)
@@ -128,6 +155,30 @@ it('opens the library by default and launches analysis for selected pending trac
   expect(post).toHaveBeenLastCalledWith('/tasks', expect.objectContaining({
     name:'轨迹 third',trace_ids:['third'], start:true, model_connection_id:'configured', reject_active:true,
   }))
+  expect(vi.mocked(post).mock.calls.at(-1)?.[1]).not.toHaveProperty('inspection_task_id')
+})
+
+it('binds a mixed diagnosis to the source inspection and keeps stale adoptions on the form',async()=>{
+  const inspectionBack='/tasks/inspections/check?filter=adopted'
+  const librarySelection=[
+    {id:'a',title:'Reservation',input_format:'deepagent',outcome:'failed'},
+    {id:'b',title:'Notice',input_format:'deepagent',outcome:'succeeded'},
+  ]
+  window.history.replaceState({librarySelection,inspectionBack,inspectionId:'check'},'','#/tasks/new?from=library')
+  render(<App/>)
+  const info=await screen.findByText(/已带入质检采纳的业务结果/)
+  expect(info.textContent).toContain('失败偏差分析')
+  expect(info.textContent).toContain('过程质量评估')
+  expect(screen.getByRole('link',{name:'返回智能质检'}).getAttribute('href')).toBe('#'+inspectionBack)
+  const submit=screen.getByRole<HTMLButtonElement>('button',{name:'创建并开始分析'})
+  await waitFor(()=>expect(submit.disabled).toBe(false))
+  vi.mocked(post).mockRejectedValueOnce(new Error('质检采纳记录与当前业务结果不一致'))
+  fireEvent.click(submit)
+  expect((await screen.findByRole('alert')).textContent).toContain('质检采纳记录与当前业务结果不一致')
+  expect(post).toHaveBeenLastCalledWith('/tasks',expect.objectContaining({
+    inspection_task_id:'check',trace_ids:['a','b'],reject_active:true,start:true,
+  }))
+  expect(location.hash).toBe('#/tasks/new?from=library')
 })
 
 it('opens associated tasks from the library and keeps the active filter on a historical record',async()=>{

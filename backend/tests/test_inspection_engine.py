@@ -13,7 +13,19 @@ from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.models import Message, RuntimeInput
 
 from test_gdeclaw_archive import archive
-from test_trajdebug import pipeline_trace, provider
+from test_trajdebug import pipeline_trace, serve_model
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """Isolate risk-pass call counts. The combined pipeline runs in test_inspection_business."""
+    from tracelens.diagnosis.inspection.business import unavailable
+
+    async def omit_business_pass(*args):
+        return unavailable("Not assessed in this stage test", False)
+
+    monkeypatch.setattr("tracelens.diagnosis.inspection.runner.request_business", omit_business_pass)
+    yield from serve_model()
 
 
 def settings(tmp_path, url, language="zh", stream=False):
@@ -181,10 +193,11 @@ async def test_json_fallback_usage_and_business_failure_does_not_get_global_clea
 async def test_invalid_response_only_one_repair_and_no_raw_provider_errors(tmp_path, provider):
     url, calls, state = provider
     state["extra_reply"] = lambda _: {"checks": [check(evidence=[{"step": 1, "quote": "untrusted-response"}])]}
-    with pytest.raises(ModelError) as failed:
-        await inspect_trace(pipeline_trace(), settings(tmp_path, url))
-    assert "untrusted-response" not in str(failed.value)
-    assert len(calls) == 2 and failed.value.usage["requests"] == 2
+    report = await inspect_trace(pipeline_trace(), settings(tmp_path, url))
+    assert "untrusted-response" not in str(report)
+    assert len(calls) == 2 and report["usage"]["requests"] == 2
+    assert report["inspection"]["validation"]["risk_unavailable"]
+    assert report["inspection"]["status"] == "insufficient" and not report["inspection"]["checks"]
     state["agentdebugx_error_status"] = 401
     with pytest.raises(ModelError) as failed:
         await inspect_trace(pipeline_trace(), settings(tmp_path, url))

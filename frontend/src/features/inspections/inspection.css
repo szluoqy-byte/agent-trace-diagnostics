@@ -29,8 +29,9 @@
 .inspection-layout :is(.inspection-rows,.inspection-scroll) {
   overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0;
 }
-.inspection-queue .ws-filters { display: grid; margin: 0; padding: 18px; border-bottom: 1px solid var(--border); }
-.inspection-queue .ws-filters label { display: flex; align-items: center; position: relative; }
+.inspection-queue .ws-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 0; padding: 18px; border-bottom: 1px solid var(--border); }
+.inspection-queue .ws-filters label { grid-column: 1 / -1; display: flex; align-items: center; position: relative; }
+.inspection-queue .ws-filters select:only-of-type { grid-column: 1 / -1; }
 .inspection-queue .ws-filters svg { position: absolute; left: 11px; color: #586884; }
 .inspection-queue .ws-filters :is(input,select) { width: 100%; min-width: 0; height: 42px; font-size: 15px; }
 .inspection-queue .ws-filters input { padding-left: 34px; }
@@ -86,3 +87,31 @@
 .inspection-review textarea { flex: 1; padding: 10px 12px; border: 1px solid #cfd7e7; border-radius: 5px; resize: vertical; max-height: 18dvh; line-height: 1.6; }
 .inspection-review .text-button { margin-left: auto; }
 .inspection-layout .empty { padding: 60px; }
+.business-assessment { margin: 0 0 20px; padding: 0 0 20px; border-bottom: 1px solid var(--border); }
+.assessment-title,.assessment-refs { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.assessment-title strong { padding: 4px 10px; font-size: .9em; border-radius: 5px; }
+.assessment-title strong.failed { color: #a62a35; background: #ffebed; }
+.assessment-title strong.succeeded { color: #136945; background: #e2f7eb; }
+.assessment-title strong.unknown { color: #85470a; background: #fff0d9; }
+.assessment-title span { color: #546580; font-size: 14px; }
+.business-assessment dl {
+  margin: 16px 0 0; display: grid; grid-template-columns: 5.6em minmax(0,1fr); gap: 12px 10px; line-height: 1.7;
+}
+.business-assessment dt { color: #536482; font-weight: 500; }
+.business-assessment dd { margin: 0; white-space: pre-wrap; }
+.assessment-refs button {
+  display: inline-flex; align-items: center; gap: 7px; background: #f6f8fe; border: 1px solid #dbe3f6;
+  padding: 4px 9px; font-size: .85em; color: var(--accent); border-radius: 5px; max-width: 17em;
+}
+.assessment-refs button:hover { border-color: var(--accent); }
+.assessment-refs b { flex: none; white-space: nowrap; font-weight: 600; }
+.assessment-refs span { color: #455472; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inspection-report .inspection-adopted {
+  padding: 14px 18px; border-radius: 6px; background: #effaf5; color: #16573d; margin-bottom: 20px;
+}
+.inspection-adopted p { margin: 8px 0 0; line-height: 1.7; }
+.inspection-report .inspection-review .error-inline { color: #ad1c27; }
+.inspection-review time + .primary,.inspection-review time + .secondary { margin-left: auto; }
+.assessment-actions .primary { display: inline-flex; align-items: center; gap: 7px; }
+.assessment-actions>p:first-child { margin: 0; }
+.assessment-actions .review-form textarea { flex: none; max-height: none; width: 100%; }

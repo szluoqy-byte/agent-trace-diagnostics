@@ -89,7 +89,8 @@ export default function App(){
     :improvements&&patternId?<ImprovementDetail key={patternId} id={patternId} params={url.searchParams}/>
     :patterns&&patternId?<PatternDetail key={patternId} id={patternId} requestedRun={url.searchParams.get('run')} requestedPattern={url.searchParams.get('pattern_id')}/>
     :page==='tasks'?<TaskList/>:page==='new'?<TaskCreate key={fromLibrary?'new-library':'new-'+(url.searchParams.get('source')||'upload')} source={fromLibrary?null:url.searchParams.get('source')}
-    library={fromLibrary?{items:selection,back:'#'+(inspectionBack||libraryPath(returnParams)),onCreated:inspectionBack?undefined:clearLibrarySelection}:undefined}/>
+    library={fromLibrary?{items:selection,back:'#'+(inspectionBack||libraryPath(returnParams)),inspectionId:workspaceState?.inspectionId,
+      onCreated:inspectionBack?undefined:clearLibrarySelection}:undefined}/>
     :page==='task'?<TaskDetail key={id} id={id} params={url.searchParams}/>:page==='trace'?<TrajectoryDetail id={id} traceId={traceId} params={url.searchParams}/>
     :page==='library'?<TraceLibrary params={url.searchParams} selected={librarySelection.filters===libraryFilters?librarySelection.items:[]} onSelect={items=>setLibrarySelection({filters:libraryFilters,items})}/>
     :page==='library-detail'?<LibraryTraceDetail key={id} id={id} params={url.searchParams} onDeleted={traceId=>setLibrarySelection(current=>({...current,items:current.items.filter(item=>item.id!==traceId)}))}/>

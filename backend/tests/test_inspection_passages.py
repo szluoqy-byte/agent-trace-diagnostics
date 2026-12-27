@@ -12,10 +12,9 @@ from tracelens.trajectories.gdeclaw.projection import projected_tool_results
 from tracelens.trajectories.ingest import parse_upload
 from tracelens.trajectories.registry import prepare_failure_trace
 from test_gdeclaw_archive import encode, event, packed
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import transcript
 from test_inspection_review import finding, scripted
-from test_trajdebug import provider
 
 
 def receipt_archive():

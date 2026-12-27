@@ -410,9 +410,9 @@
 @media(min-width:651px){
   /* Keep task columns in place across filters, leaving the remaining space for the task name. */
   .ws-task-table{table-layout:fixed;min-width:680px}
-  .ws-task-table th:nth-child(2){width:11%}
-  .ws-task-table th:nth-child(3),.ws-task-table th:nth-child(5){width:13%}
-  .ws-task-table th:nth-child(4){width:15%}
+  .ws-task-table th:nth-child(2){width:10%}
+  .ws-task-table th:nth-child(3),.ws-task-table th:nth-child(5){width:12%}
+  .ws-task-table th:nth-child(4){width:18%}
   .ws-task-table th:last-child{width:188px}
   .ws-task-start :is(.ws-task-name,small){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ws-task-table .ws-actions{flex-flow:row nowrap;justify-content:space-between;max-width:160px;white-space:nowrap}

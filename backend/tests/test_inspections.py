@@ -85,12 +85,14 @@ def test_selection_is_checked_again_and_detailed_assessments_never_reach_model(t
     assert client.post(path + '/start').status_code == 409
     assert client.delete('/api/tasks/' + task_id).status_code == 409
     assert not calls
-    state['extra_reply'] = lambda _: {'checks': [{'dimension': 'authorization', 'title': '审批',
-        'verdict': 'risk', 'category': 'business_risk', 'reason': '核对退款授权', 'incident': 'A', 'evidence': ['E2.1']}]}
+    state['extra_reply'] = lambda system: ({
+        'scope': 'defined', 'basis': 'deviation', 'goal': '先审批', 'actual': '已退款', 'finding': '审批待核对',
+        'evidence': ['E2.1']} if 'Inspection-business' in system else {'checks': [{'dimension': 'authorization', 'title': '审批',
+        'verdict': 'risk', 'category': 'business_risk', 'reason': '核对退款授权', 'incident': 'A', 'evidence': ['E2.1']}]})
     with TestClient(app) as client:
         task = finish(client, path)
         assert task['status'] == 'completed', task
-        assert len(calls) == 1 and calls[0]['request']['model'] == 'inspector'
+        assert len(calls) == 3 and all(c['request']['model'] == 'inspector' for c in calls)
         assert calls[0]['headers']['x-project'] == 'private-header'
         assert json.loads(calls[0]['request']['messages'][-1]['content'])['business_outcome'] == 'unknown'
         assert '_NOTE' not in str(calls) and 'SECRET_GOLD' not in str(calls)
@@ -106,32 +108,35 @@ def test_selection_is_checked_again_and_detailed_assessments_never_reach_model(t
         old = client.get(path + '/traces/' + eligible).json()['trace']
         assert old['data']['outcome'] == 'unknown'
         counts = task['counts']
-        assert counts['risk'] == counts['completed'] == counts['included'] == counts['review_pending'] == 1
+        assert counts['risk'] == counts['completed'] == counts['included'] == counts['suggested_failed'] == 1
+        assert counts['review_pending'] == 0  # The frozen scope no longer matches the library.
+        assert client.post(path + '/adopt', json={'trace_id': eligible}).status_code == 409
         assert counts['skipped'] == 3 and counts['total'] == 4
         assert client.get('/api/tasks?kind=inspection').json()[0]['counts'] == counts
         history = client.get('/api/trace-library/' + eligible + '/history').json()
         assert history['tasks'][0]['kind'] == 'inspection' and history['diagnoses'] == []
-        review = {'trace_id': eligible, 'decision': 'confirmed', 'notes': '检查过授权'}
+        review = {'trace_id': eligible, 'decision': 'deferred', 'notes': '检查过授权'}
         assert client.post(path + '/reviews', json={**review, 'trace_id': failed}).status_code == 409
         assert client.post(path + '/reviews', json=review).is_success
         assert client.get('/api/tasks?kind=all').json()[0]['counts']['review_pending'] == 0
         assert client.post(path + '/reviews', json={**review, 'decision': 'reset'}).is_success
         assert client.get(path).json()['items'][0]['review'] is None
-        assert client.post(path + '/reviews', json={**review, 'decision': 'rejected'}).is_success
+        assert client.post(path + '/reviews', json={**review, 'decision': 'rejected'}).status_code == 409
+        assert client.post(path + '/reviews', json=review).is_success
         assert edit(client, eligible, 'succeeded', 'LATER_NOTE').is_success
         exported = client.get(path + '/export')
         assert 'attachment' in exported.headers['content-disposition']
         assert exported.json()['items'][0]['result'] == result
         assert 'LATER_NOTE' not in exported.text and 'FAILED_NOTE' in exported.text
-        assert [r['decision'] for r in exported.json()['review_history']] == ['confirmed', 'reset', 'rejected']
-        assert exported.json()['counts']['reviewed'] == 1 and exported.json()['counts']['rejected'] == 1
+        assert [r['decision'] for r in exported.json()['review_history']] == ['deferred', 'reset', 'deferred']
+        assert exported.json()['counts']['reviewed'] == 1 and exported.json()['counts']['deferred'] == 1
         for private in ('private-header', 'private-key', 'request_parameters', 'base_url', 'input_snapshot'):
             assert private not in exported.text and private not in str(task)
         assert not store.jobs() and store.trace(eligible)['data']['outcome'] == 'succeeded'
         assert client.post(path + '/retry').status_code == 409
     assert '_NOTE' not in (tmp_path / 'logs/service.jsonl').read_text()
     with TestClient(create_app(settings)) as client:
-        assert client.get(path).json()['items'][0]['review']['decision'] == 'rejected'
+        assert client.get(path).json()['items'][0]['review']['decision'] == 'deferred'
         assert client.delete('/api/traces/' + failed).status_code == 409
         assert client.post('/api/tasks/batch-delete', json={'ids': [task_id, task_id]}).json()['deleted_ids'] == [task_id]
         assert client.get(path).status_code == 404

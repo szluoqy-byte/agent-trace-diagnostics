@@ -6,7 +6,7 @@ import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
 import Pagination from '../../components/Pagination'
 import TableSelection from '../../components/TableSelection'
 import {improvementPath, statusLabels, type ImprovementStatus} from '../improvements/improvements'
-import {taskLabels} from '../inspections/inspections'
+import {inspectionResultFilters,taskLabels} from '../inspections/inspections'
 import {patternTaskPath} from '../patterns/patterns'
 import {dateLabel} from '../../api'
 import {Badge,useResource,useWorkspace} from '../../workspace'
@@ -15,8 +15,11 @@ import type {AnalysisTask} from '../../workspace'
 let lastFilters={search:'',status:'all',kind:'all'}
 
 function needsAttention(task:AnalysisTask) {
-  return ['partial','failed','insufficient','pending'].includes(task.status) ||
-    (task.kind==null || task.kind==='diagnosis' || task.kind==='inspection') && (task.counts.failed>0 || task.counts.review_pending>0)
+  if(['partial','failed','insufficient','pending'].includes(task.status))return true
+  const {counts}=task
+  // Only unresolved evidence gaps and conflicts require investigation in a business assessment.
+  if(task.kind==='inspection')return counts.failed>0||counts.review_pending>(counts.ready_to_adopt??0)
+  return (task.kind==null||task.kind==='diagnosis')&&(counts.failed>0||counts.review_pending>0)
 }
 
 function taskContext(task:AnalysisTask) {
@@ -36,11 +39,13 @@ function TaskResult({task,href}:{task:AnalysisTask;href:string}) {
   const total=(improvement?task.agent_count:task.kind==='inspection'?counts.included:task.input_count)??0
   const progress=active?<><span>已完成 {done} / {total} {improvement?'组':'条'}</span>
     <progress aria-label={task.name+(improvement?'生成进度':task.kind==='inspection'?'质检进度':'诊断进度')} max={total||1} value={done}/></>:null
-  if(task.kind==='inspection')return <>{progress}<div className="task-next">
-    {counts.failed>0?<a href={href+'?filter=failed'}>{counts.failed} 条质检失败</a>:null}
-    {counts.review_pending>0?<a href={href+'?filter=pending'}>{counts.review_pending} 条待复核</a>:null}
-    {!active&&!counts.review_pending&&!counts.failed?<span>发现风险 {counts.risk} 条 · 已复核 {counts.reviewed} 条</span>:null}
-  </div></>
+  if(task.kind==='inspection'){
+    const results=inspectionResultFilters(counts).filter(([,,count])=>count>0)
+    return <>{progress}<div className="task-next">
+      {results.map(([key,label,count])=><a key={key} href={href+'?filter='+key}>{label} {count}</a>)}
+      {!active&&!results.length&&counts.skipped>0?<a href={href+'?record=skipped'}>已全部跳过</a>:null}
+    </div></>
+  }
   if(active&&(!counts.failed&&!counts.review_pending||improvement))return progress
   if(improvement)return <span>{task.suggestions??0} 条建议</span>
   if(!counts.failed&&!counts.pending&&!counts.review_pending){
@@ -118,7 +123,7 @@ export default function TaskList(){
   <section className="ws-surface ws-table-frame ws-task-frame" aria-busy={!tasks && !error}>
     <div ref={tableViewport} className="ws-table-scroll" role="region" aria-label="分析任务表格" tabIndex={0}>
       <table className="ws-task-table">
-        <thead><tr><th>任务 / Agent</th><th>轨迹数</th><th>最新状态</th><th>进度与待办</th><th>创建时间</th><th>操作</th></tr></thead>
+        <thead><tr><th>任务 / Agent</th><th>轨迹数</th><th>最新状态</th><th>进度与结果</th><th>创建时间</th><th>操作</th></tr></thead>
         <tbody>{currentPage.map(t=>{
           const pattern=t.kind==='failure_patterns'
           const improvement=t.kind==='improvement'
@@ -131,7 +136,7 @@ export default function TaskList(){
           <td data-label="轨迹数">{t.input_count} 条{t.kind==='inspection'&&t.counts.skipped>0?<small>跳过 {t.counts.skipped} 条</small>:null}{improvement&&t.included!=null&&t.included!==t.input_count?<small>纳入 {t.included} 条</small>:null}</td>
           <td data-label="状态"><Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:t.kind==='inspection'?taskLabels[t.status as keyof typeof taskLabels]:undefined}</Badge>
           </td>
-          <td data-label="进度与待办"><TaskResult task={t} href={href}/></td>
+          <td data-label="进度与结果"><TaskResult task={t} href={href}/></td>
           <td className="muted" data-label="创建时间">{dateLabel(t.created_at)}</td>
           <td><div className="ws-actions"><a href={href}>查看</a>
             {t.kind!=='failure_patterns'?<CopyTask id={t.id} kind={t.kind??'diagnosis'} name={t.name}/>:null}

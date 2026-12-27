@@ -5,7 +5,8 @@ import {Badge,reviewStatus,useWorkspace} from '../../workspace'
 import type {Evidence} from '../../types'
 import {businessOutcomes,isAnalyzing,openLibraryTask} from '../traces/libraryState'
 import TraceOutcomeDialog from '../traces/TraceOutcomeDialog'
-import {apiPath,outcomeTarget,taskLabels,verdicts,type Check,type Inspection,type InspectionItem} from './inspections'
+import {AdoptionActions,BusinessAssessment} from './BusinessAssessment'
+import {adoptedCurrent,apiPath,outcomeTarget,suggestionLabels,taskLabels,verdicts,type Adoption,type Check,type Inspection,type InspectionItem} from './inspections'
 
 const dimensions:Record<string,string>={
   intent:'用户意图', authorization:'操作授权', execution:'执行回执', delivery:'交付完整性', grounding:'答复依据',
@@ -30,7 +31,7 @@ function Coverage({inspection}:{inspection:Inspection}) {
       {repaired>0?<span>已修正 {repaired} 项</span>:null}
       {merged>0?<span>同源合并后减少 {merged} 项</span>:null}
     </div>
-    {unresolved>0?<p className="inspection-notice">
+    {!validation?.risk_unavailable&&unresolved>0?<p className="inspection-notice">
       {unresolved} 项未通过校验，请对照原始轨迹复核。
     </p>:null}
   </>
@@ -105,21 +106,25 @@ function Review({taskId,item,notes,setNotes}:ReportProps) {
   </footer>
 }
 
-export default function InspectionReport({item,onView,...report}:ReportProps & {onView:(evidence?:Evidence)=>void}) {
+export default function InspectionReport({item,onView,onResume,...report}:ReportProps & {onView:(evidence?:Evidence)=>void;onResume:()=>void}) {
   const {busy}=useWorkspace()
   const [editing,setEditing]=useState(false)
   const inspection=item.result?.inspection
+  const draft=inspection?.assessment
   const target=outcomeTarget(item)
+  const accepted=adoptedCurrent(item)
   const known=item.current_outcome!=='unknown'
   const analyzing=isAnalyzing(item.diagnosis)
   const blocked=analyzing||item.status==='running'
   const showSummary=inspection?.summary&&!inspection.validation?.unresolved&&
     !inspection.checks.some(check=>check.reason===inspection.summary)
   const savedAnalysis=item.skipped_business_analysis||item.business_analysis
-  function diagnose() {
+  function diagnose(adoption?:Adoption) {
     const back=new URL(location.hash.slice(1),location.origin)
     back.searchParams.set('trace',item.trace_id)
-    openLibraryTask(new URLSearchParams(),[target],back.pathname+back.search)
+    if(['ready','pending'].includes(back.searchParams.get('filter')??''))back.searchParams.delete('filter')
+    openLibraryTask(new URLSearchParams(),[adoption?{...target,outcome:adoption.outcome}:target],
+      back.pathname+back.search,adoption?report.taskId:undefined)
   }
   return <section className="ws-surface inspection-report" aria-label="单条质检详情">
     <div className="inspection-scroll">
@@ -133,12 +138,15 @@ export default function InspectionReport({item,onView,...report}:ReportProps & {
         <div className="ws-actions">
           <button className="text-button" disabled={busy||blocked} title={blocked?'分析完成后可编辑':undefined}
             onClick={()=>setEditing(true)}>{known?'编辑':'补充'}业务结果</button>
-          {known?<button className="text-button" disabled={busy||analyzing||(item.current_outcome==='failed'&&!!item.linear_error)}
+          {known&&!accepted?<button className="text-button" disabled={busy||analyzing||(item.current_outcome==='failed'&&!!item.linear_error)}
             title={item.current_outcome==='failed'?item.linear_error??undefined:undefined}
-            onClick={diagnose}>新建诊断任务</button>:null}
+            onClick={()=>diagnose()}>{draft&&!item.outdated?'按原结果诊断':'新建诊断任务'}</button>:null}
         </div>
       </div>
-      {item.outdated?<div className="inspection-notice">
+      {accepted?<div className="inspection-adopted">
+        <h3>{item.current_outcome==='failed'?'已采纳的业务结果偏差分析':'已采纳的业务结果分析'}</h3>
+        <p className="inspection-notes">{item.current_business_analysis}</p>
+      </div>:item.outdated?<div className="inspection-notice">
         创建任务时为{businessOutcomes[item.outcome]}，业务记录已更新。
         {item.skipped?'本次仍保留跳过记录。':item.current_business_analysis?
           item.status==='draft'||item.status==='queued'?'开始处理时将跳过此轨迹。':'后续质检会跳过此轨迹。':
@@ -151,20 +159,30 @@ export default function InspectionReport({item,onView,...report}:ReportProps & {
         {savedAnalysis&&(!item.outdated||savedAnalysis!==item.current_business_analysis)?
           <blockquote><strong>跳过时的业务分析</strong><p className="inspection-notes">{savedAnalysis}</p></blockquote>:null}
       </div>:inspection?.coverage?<>
+        {inspection.validation?.risk_unavailable?<p className="inspection-notice">
+          风险检查未通过校验。业务建议引用的原文已单独校验，请人工复查执行过程。
+        </p>:null}
+        {draft?<BusinessAssessment item={item} draft={draft} onView={onView}/>:null}
         <Coverage inspection={inspection}/>
         {showSummary?<p className="inspection-notice">{inspection.summary}</p>:null}
         {inspection.checks.map((check,index)=><Finding key={index} check={check} onView={onView}/>)}
       </>:item.status==='failed'?<p role="alert" className="error-inline">质检失败。{item.error}</p>:
         <p className="muted">{item.status==='draft'?'启动任务后开始质检。':item.status==='running'?'正在检查轨迹…':'等待质检。'}</p>}
     </div>
-    {!item.skipped&&inspection?<Review item={item} {...report}/>:null}
+    {!item.skipped&&inspection?(draft?<AdoptionActions item={item} draft={draft} diagnose={diagnose} onResume={onResume} {...report}/>:
+      <Review item={item} {...report}/>):null}
     {editing?<TraceOutcomeDialog targets={[target]} onClose={()=>setEditing(false)}/>:null}
   </section>
 }
 
 export function InspectionBadge({item}:{item:InspectionItem}) {
   const verdict=item.result?.inspection.status
+  const draft=item.result?.inspection.assessment
   if(item.skipped||item.status==='skipped')return <Badge value="unknown">已跳过</Badge>
+  if(draft) {
+    const status=draft.conflict?'insufficient':draft.outcome==='failed'?'risk':draft.outcome==='succeeded'?'clear':'insufficient'
+    return <span className={'inspection-badge '+status}>{draft.conflict?'结果冲突':suggestionLabels[draft.outcome]}</span>
+  }
   if(verdict)return <span className={'inspection-badge '+verdict}>{verdicts[verdict]}</span>
   return <Badge value={item.status}>{item.status==='pending'?'待质检':taskLabels[item.status]}</Badge>
 }

@@ -4,6 +4,15 @@ import type {OutcomeTarget} from '../traces/TraceOutcomeDialog'
 import type {businessOutcomes} from '../traces/libraryState'
 
 export type Outcome = keyof typeof businessOutcomes
+export type Decided = Exclude<Outcome,'unknown'>
+export type Assessment = {
+  outcome:Outcome; goal:string; actual:string; finding:string; missing:string
+  evidence:(Evidence & {step:number})[]; analysis:string; conflict:boolean; adoptable:boolean
+}
+export type Adoption = {outcome:Decided; analysis:string; business_revision:number}
+export const inspectionReviews = {
+  confirmed:'已确认',rejected:'已驳回',modified:'编辑后采纳',adopted:'已采纳',deferred:'已暂缓',
+}
 export type Verdict = 'risk' | 'insufficient' | 'clear'
 type Status = 'draft' | 'queued' | 'running' | 'partial' | 'completed' | 'failed'
 export type InspectionSource = {
@@ -21,14 +30,14 @@ export type Check = {
   merged_count?:number
 }
 export type Inspection = {
-  status:Verdict; summary:string; checks:Check[]
+  status:Verdict; summary:string; checks:Check[]; assessment?:Assessment
   coverage:{total_steps:number; included_steps:number; truncated_steps:number; limited:boolean; critical_limited?:boolean}
-  validation?:{repaired?:number; unresolved?:number; merged?:number}
+  validation?:{repaired?:number; unresolved?:number; merged?:number; risk_unavailable?:boolean}
 }
 export type InspectionItem = InspectionSource & {
   status:Status|'skipped'|'pending'; error?:string|null; attempts:number
   result?:{inspection:Inspection; usage?:{requests:number; prompt_tokens:number; completion_tokens:number}}|null
-  review?:{decision:'confirmed'|'rejected'; notes:string; created_at:string}|null
+  review?:{decision:keyof typeof inspectionReviews; notes:string; created_at:string; adoption?:Adoption}|null
   skipped_business_analysis?:string; current_outcome:Outcome; current_business_analysis:string; current_business_revision:number; outdated:boolean
 }
 export type InspectionTask = {
@@ -38,6 +47,26 @@ export type InspectionTask = {
 }
 export type Selection = {ids:string[]; back:string}
 export const verdicts = {risk:'发现风险',insufficient:'证据不足',clear:'未见异常'}
+export const suggestionLabels = {failed:'建议失败',succeeded:'建议成功',unknown:'待补证'}
+export type InspectionFilter = [key:string,label:string,count:number]
+export function inspectionResultFilters(counts:Counts) {
+  const results:InspectionFilter[]=[]
+  if(counts.assessed>0) {
+    results.push(['suggested_failed',suggestionLabels.failed,counts.suggested_failed],
+      ['suggested_succeeded',suggestionLabels.succeeded,counts.suggested_succeeded],
+      ['suggested_unknown',suggestionLabels.unknown,counts.suggested_unknown])
+    if(counts.conflicts>0)results.push(['conflicts','结果冲突',counts.conflicts])
+  } else if(counts.risk||counts.insufficient||counts.clear) {
+    for(const [key,label] of Object.entries(verdicts))results.push([key,label,counts[key]])
+  }
+  if(counts.failed>0)results.push(['failed','质检失败',counts.failed])
+  return results
+}
+export function adoptedCurrent(item:InspectionItem) {
+  const saved=item.review?.adoption
+  return !!saved&&saved.outcome===item.current_outcome&&saved.analysis===item.current_business_analysis&&
+    saved.business_revision===item.current_business_revision
+}
 export const taskLabels = {draft:'草稿',queued:'排队中',running:'质检中',completed:'已完成',partial:'部分完成',failed:'质检失败'}
 export const apiPath = (id:string) => '/inspection-tasks/'+encodeURIComponent(id)
 export const inspectionPath = (id:string,params?:URLSearchParams) =>

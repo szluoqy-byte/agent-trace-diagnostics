@@ -33,6 +33,7 @@ class TaskCreate(Contract):
     preview_id: str | None = None
     source_task_id: str | None = None
     trace_ids: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    inspection_task_id: str | None = Field(default=None, min_length=1, max_length=100)
     excluded_files: list[str] = Field(default_factory=list, max_length=50)
     unknown_outcome: Literal['', 'failed', 'succeeded'] = ''
     unknown_outcome_deviation: OutcomeDeviation = ''
@@ -42,6 +43,8 @@ class TaskCreate(Contract):
 
     @model_validator(mode="after")
     def check_deviation(self):
+        if self.inspection_task_id and not self.trace_ids:
+            raise ValueError('从质检新建诊断时请选择已采纳的轨迹。')
         if self.unknown_outcome_deviation and (not self.preview_id or self.unknown_outcome != 'failed'):
             raise ValueError('仅支持为本次上传中标为业务失败的未知轨迹填写偏差分析')
         return self

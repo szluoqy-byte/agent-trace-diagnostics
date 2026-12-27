@@ -6,11 +6,10 @@ import pytest
 
 from tracelens.diagnosis.inspection import inspect_trace
 from tracelens.diagnosis.inspection.focus import action_choices, comparisons
-from test_inspection_engine import settings
+from test_inspection_engine import provider, settings
 from test_inspection_evidence import transcript
 from test_inspection_facts import inspect_input
 from test_inspection_review import finding, scripted
-from test_trajdebug import provider
 
 
 @pytest.mark.parametrize("lang,reverse", [("en", True), ("en", False), ("zh", True), ("zh", False)])

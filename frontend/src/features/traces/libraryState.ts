@@ -110,7 +110,7 @@ export function libraryResultPath(traceId:string, params:URLSearchParams, jobId?
   return libraryPath(query, traceId)
 }
 
-export function openLibraryTask(params: URLSearchParams, selection: LibrarySelection[], inspectionBack?:string) {
+export function openLibraryTask(params: URLSearchParams, selection: LibrarySelection[], inspectionBack?:string, inspectionId?:string) {
   const query = new URLSearchParams(libraryFilterQuery(params))
   for (const key of ['page', 'page_size']) {
     const value = params.get(key)
@@ -118,6 +118,6 @@ export function openLibraryTask(params: URLSearchParams, selection: LibrarySelec
   }
   query.set('from', 'library')
   const librarySelection = selection.map(({id, title, outcome, input_format, diagnosis}) => ({id, title, outcome, input_format, diagnosis}))
-  history.pushState({librarySelection,inspectionBack}, '', `#/tasks/new?${query}`)
+  history.pushState({librarySelection,inspectionBack,inspectionId}, '', `#/tasks/new?${query}`)
   window.dispatchEvent(new Event('hashchange'))
 }
