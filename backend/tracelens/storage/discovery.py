@@ -102,7 +102,7 @@ def advice_scope(db, discovery_id, keys, goal):
     row = db.execute("""SELECT i.snapshot,i.results,i.status,t.name FROM task_improvements i
         JOIN analysis_tasks t ON t.id=i.id WHERE i.id=? AND t.kind='discovery'""", (discovery_id,)).fetchone()
     if not row or row['status'] not in ('completed', 'partial'):
-        raise ValueError('请选择已完成归组的共性问题发现任务。')
+        raise ValueError('请选择已完成归组的共性挖掘任务。')
     origin, results = json.loads(row['snapshot']), json.loads(row['results'])
     selected = set(keys or [])
     agents, chosen, members = [], [], set()
@@ -123,7 +123,7 @@ def advice_scope(db, discovery_id, keys, goal):
                        'human': sum(s['source'] in HUMAN for s in samples), 'samples': samples, 'issues': groups,
                        'tracking_agent': agent_key(agent['agent'])})
     if not agents or (keys and (selected != set(chosen) or len(selected) != len(keys))):
-        raise ValueError('问题不存在、重复或不属于本次发现，请重新选择。')
+        raise ValueError('问题不存在、重复或不属于本次共性挖掘，请重新选择。')
     records = [r for r in origin['records'] if r['trace_id'] in members]
     count = len(records)
     token = source_version([ADVICE, discovery_id, origin['revision'], [a['issues'] for a in agents]])
@@ -145,12 +145,12 @@ def verify_evidence(db, scope):
     else:
         if not expected:
             return
-    raise ValueError('Agent 版本、原诊断、复核或业务结果已变化，请重新发现问题。')
+    raise ValueError('Agent 版本、原诊断、复核或业务结果已变化，请重新进行共性挖掘。')
 
 
 def verify_scope(db, scope, expected):
     if any(len(agent.get('versions', [])) > 1 for agent in scope['agents']):
-        raise ValueError('同一 Agent 下有多个版本。请先选择一个版本，再发现共性问题。')
+        raise ValueError('同一 Agent 下有多个版本。请先选择一个版本，再进行共性挖掘。')
     ids = [r['trace_id'] for r in scope['records']]
     if scope['version'] == ADVICE:
         latest = advice_scope(db, scope['discovery_id'], scope['issue_keys'], scope['goal'])['revision']

@@ -34,7 +34,7 @@ class ImprovementScope(Contract):
         if self.issue_keys:
             raise ValueError('请选择问题来源。')
         if bool(self.source_run_id) != bool(self.source_task_id) or not (self.source_run_id or self.trace_ids):
-            raise ValueError('请选择轨迹或指定来源诊断任务及分析记录。')
+            raise ValueError('请选择轨迹或指定来源轨迹诊断任务及分析记录。')
         return self
 
 
@@ -63,7 +63,7 @@ def register_reports(router, store, settings, checked, kind):
 
     def resolve(body, goal=''):
         if discovery and (body.discovery_id or goal):
-            raise HTTPException(422, '请从诊断结果发现问题，优化目标在生成建议时填写。')
+            raise HTTPException(422, '请从轨迹诊断结果发起共性挖掘，优化目标在生成建议时填写。')
         return checked(lambda: store.improvement_scope(
             body.source_task_id, body.source_run_id, body.trace_ids, goal, discover=discovery,
             discovery_id=body.discovery_id, issue_keys=body.issue_keys))

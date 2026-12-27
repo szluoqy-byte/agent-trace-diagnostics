@@ -1,4 +1,4 @@
-import type {AgentOption} from '../../workspace'
+import type {AgentOption,AnalysisTask} from '../../workspace'
 import type {DiagnosisMode, Job, Trace, TraceSummary} from '../../types'
 
 export type LibrarySelection = Pick<TraceSummary, 'id' | 'title' | 'outcome' | 'input_format'> & {diagnosis?:string; linear_error?:string|null; agent?:string; agent_name?:string|null; agent_version?:string}
@@ -26,7 +26,7 @@ export interface LibraryDiagnosis {
   model:string|null; diagnosis_mode:DiagnosisMode|null
 }
 export interface LibraryHistory {
-  tasks:{id:string; name:string; kind?:string}[]
+  tasks:Pick<AnalysisTask,'id'|'name'|'kind'>[]
   diagnoses:LibraryDiagnosis[]
 }
 export interface LibraryTraceDetail {

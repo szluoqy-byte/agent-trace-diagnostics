@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {History} from 'lucide-react'
 import {dateLabel} from '../../api'
 import {patternTaskPath} from '../patterns/patterns'
-import {displayTaskName} from '../tasks/taskNames'
+import {displayTaskName,taskKindLabel} from '../tasks/taskNames'
 import {libraryDiagnosis,libraryResultPath} from './libraryState'
 import type {LibraryHistory} from './libraryState'
 import {Badge,useResource,useWorkspace} from '../../workspace'
@@ -31,7 +31,7 @@ export function HistoryDialog({traceId,params,selectedId,title,onClose}:Props & 
       const inspection=task.kind==='inspection'
       const href=task.kind==='discovery'?'#/issues/'+task.id:inspection?'#/tasks/inspections/'+encodeURIComponent(task.id)+'?trace='+encodeURIComponent(traceId):pattern?patternTaskPath(task.id):improvement?'#/tasks/improvements/'+task.id:'#/tasks/'+encodeURIComponent(task.id)
       return <li key={task.id}><div className="trace-history-title">
-        <small>{task.kind==='discovery'?'共性问题':inspection?'智能质检':pattern?'历史失败模式':improvement?'改进建议':'轨迹诊断'}</small>
+        <small>{taskKindLabel(task.kind)}</small>
         <a href={href} title={task.name} onClick={onClose}>{displayTaskName(task.name,improvement)}</a>
       </div></li>
     })}</ul>

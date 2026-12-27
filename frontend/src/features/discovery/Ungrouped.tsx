@@ -42,7 +42,7 @@ export default function Ungrouped({report}:{report:TrackingReport}){
               {row.notes.length?'核对归因':row.job_id?'查看诊断':'查看原文'}</button></td>
           </tr>)}</tbody>
         </table></div>
-        <p>已有有效步骤和原文证据的诊断可直接参与归组。人工确认或修改结论后，可重新发现问题。</p>
+        <p>已有有效步骤和原文证据的诊断可直接参与归组。人工确认或修改结论后，可重新进行共性挖掘。</p>
       </div>
       <footer><a className="secondary" href={releaseLink('quality',agent,current.agent_version)+'&business=failed'}>查看全部失败</a>
         <button className="primary" onClick={()=>setOpen(false)}>返回问题列表</button></footer>

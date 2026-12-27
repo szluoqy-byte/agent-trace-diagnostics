@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {ArrowLeft, Play, RotateCcw} from 'lucide-react'
 import {dateLabel,post} from '../../api'
 import {Dialog} from '../../components/Dialog'
-import {displayTaskName} from '../tasks/taskNames'
+import {displayTaskName,taskKindNames} from '../tasks/taskNames'
 import {TaskActions} from '../tasks/TaskControls'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
 import Tabs from '../../components/Tabs'
@@ -27,12 +27,12 @@ export function Config({report}:{report:Improvement}) {
     <h3>分析范围</h3><dl>
       {report.name!==displayTaskName(report.name,true)?<><dt>原始名称</dt><dd>{report.name}</dd></>:null}
       {snapshot.goal?<><dt>优化目标</dt><dd>{snapshot.goal}</dd></>:null}
-      <dt>来源</dt><dd>{snapshot.discovery_id?snapshot.discovery_name:!snapshot.records?'历史诊断任务':snapshot.source_task_id?'指定诊断任务':'轨迹库选择'}</dd>
+      <dt>来源</dt><dd>{snapshot.discovery_id?snapshot.discovery_name:!snapshot.records?'历史轨迹诊断任务':snapshot.source_task_id?'指定轨迹诊断任务':'轨迹库选择'}</dd>
       {taskNames.size?<><dt>来源任务</dt><dd>{[...taskNames.values()].join('、')}</dd></>:null}
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
       {snapshot.total>snapshot.included?<><dt>未纳入</dt><dd>{Object.entries(snapshot.exclusions).map(([k,v])=>(exclusions[k]??k)+' '+v+' 条').join(' · ')||'未保留明细'}</dd></>:null}
       <dt>证据范围</dt><dd>采用任务创建时的诊断与复核，后续更改不影响本次报告。</dd>
-      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent {snapshot.discovery_id?'原发现任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按失败机制归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
+      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent {snapshot.discovery_id?'原共性挖掘任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按失败机制归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
     </dl>
     <h3>模型与用量</h3><dl>
       <dt>分析模型</dt><dd>{report.model}</dd>
@@ -51,17 +51,18 @@ export function StartImprovement({report,onClose}:{report:Improvement;onClose:()
   const models=useDiagnosisModels(model)
   const discovery=report.kind==='discovery'
   const restart=report.status!=='draft'
-  const title=restart?'重新生成建议':'启动分析'
+  const label=discovery?taskKindNames.discovery:taskKindNames.improvement
+  const title=restart?'重新生成建议':'启动'+label
   async function submit(){
     if(!models.selected)return
     const result=await action(()=>post((discovery?'/discovery-tasks/':'/improvement-tasks/')+report.id+'/start',{
       model_connection_id:models.selected?.id,restart,
-    }),discovery?'共性问题发现任务已加入队列':'改进建议任务已加入队列',setError)
+    }),label+'任务已加入队列',setError)
     if(result)onClose()
   }
   return <Dialog title={title} onClose={onClose} busy={busy}>
     <div className="modal-body">
-      <p>使用任务保存的 {report.snapshot.included} 条轨迹的诊断证据，{discovery?'在同一 Agent 内发现问题。':report.snapshot.discovery_id?'沿用已发现的问题及其成员。':'按 Agent 分组生成。'}</p>
+      <p>使用任务保存的 {report.snapshot.included} 条轨迹的诊断证据，{discovery?'在同一 Agent 内按失败机制归组。':report.snapshot.discovery_id?'沿用已发现的问题及其成员。':'按 Agent 分组生成。'}</p>
       {restart?<p className="improvement-warning">{report.snapshot.discovery_id?'将沿用原问题分组，仅替换建议。':'将重新生成所有分组并替换当前结果。'}如需保留原报告或使用新的诊断结果，请复制任务。</p>:null}
       <DiagnosisModelField label="分析模型" options={models} onChange={setModel} disabled={busy}/>
       {error?<p className="error-inline" role="alert">{error}</p>:null}
@@ -100,7 +101,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
     go(improvementPath(id,q),true)
   }
   return <>
-    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>改进建议
+    <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>{taskKindNames.improvement}
       {scope.discovery_id?report.has_discovery?<a href={'#/issues/'+scope.discovery_id}>来源 · {scope.discovery_name}</a>:<span>来源问题已删除 · 保留原证据</span>:null}
     </div>
     <div className="ws-heading">
@@ -121,7 +122,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
       <div>
         {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post(path+'/retry'),'已提交重试，保留已完成的 Agent 结果')}>
           <RotateCcw size={15}/>重试未完成分组</button>:null}
-        {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动分析</button>:
+        {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动改进建议</button>:
           !report.run_id&&groups.length?<button className="secondary" disabled={busy||running} onClick={()=>setStarting(true)}>
             <RotateCcw size={15}/>重新生成建议</button>:null}
       </div>
@@ -141,7 +142,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
 }
 
 export function ImprovementEvidence({id,traceId,params,discover}:{id:string;traceId:string;params:URLSearchParams;discover?:boolean}) {
-  const label=discover?'返回共性问题':'返回改进建议'
+  const label=discover?'返回共性挖掘':'返回改进建议'
   const {data,error}=useResource<{trace:Trace;job:Job;name:string;step:number}>((discover?'/discovery-tasks/':'/improvement-tasks/')+id+'/traces/'+traceId)
   const back=discover?'#/issues/'+id+'?'+params:'#'+improvementPath(id,params)
   if(!data)return <div className="empty">{error?<><p role="alert">{error}</p><a href={back}>{label}</a></>:'正在读取分析证据…'}</div>

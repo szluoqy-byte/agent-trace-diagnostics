@@ -51,7 +51,7 @@ it('starts with the business and diagnosis handoff and never makes up problems f
   go('#/issues',false)
   expect(await screen.findByText('还没有可归组的失败诊断')).toBeTruthy()
   expect(screen.getByRole('link',{name:'核对质检建议'}).getAttribute('href')).toContain('/inspections/inspection?trace=check')
-  expect(screen.getByRole('button',{name:'新建诊断（1）'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'新建轨迹诊断（1）'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'1 条失败未归组'}))
   expect(screen.getByText('还没有可用的失败诊断。')).toBeTruthy()
   expect(screen.getByText('待分析的订单')).toBeTruthy()
@@ -101,7 +101,7 @@ it('advice retains its original issue and tracking entry even for a singleton',a
 
 it('distinguishes a saved task without a recommendation from a usable recommendation',()=>{
   const task={id:'a',name:'结果',status:'completed'}
-  expect(adviceTitle({...task,suggested:false})).toBe('查看建议任务')
+  expect(adviceTitle({...task,suggested:false})).toBe('查看改进建议任务')
   expect(adviceTitle({...task,suggested:true})).toBe('查看改进建议')
   expect(adviceTitle({...task,status:'draft',suggested:false})).toBe('查看建议草稿')
 })

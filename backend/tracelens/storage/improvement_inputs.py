@@ -14,7 +14,7 @@ def selection(db, task_id, run_id, trace_ids):
             raise ValueError('来源诊断记录已不存在，请重新选择。')
         members = [r[0] for r in db.execute('SELECT trace_id FROM run_items WHERE run_id=? ORDER BY position', (run_id,))]
         if not set(ids) <= set(members):
-            raise ValueError('所选轨迹不属于来源诊断任务。')
+            raise ValueError('所选轨迹不属于来源轨迹诊断任务。')
         ids = ids or members
     if not 1 <= len(ids) <= 500:
         raise ValueError('请选择 1 至 500 条轨迹。')

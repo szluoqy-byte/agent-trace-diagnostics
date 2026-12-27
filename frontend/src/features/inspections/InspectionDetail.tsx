@@ -6,7 +6,7 @@ import {Dialog} from '../../components/Dialog'
 import {Badge,useResource,useWorkspace} from '../../workspace'
 import type {Evidence,Trace} from '../../types'
 import {TaskActions} from '../tasks/TaskControls'
-import {displayTaskName} from '../tasks/taskNames'
+import {displayTaskName,taskKindNames} from '../tasks/taskNames'
 import DiagnosisModelField,{useDiagnosisModels} from '../tasks/DiagnosisModelField'
 import {businessOutcomes,isAnalyzing,openLibraryTask} from '../traces/libraryState'
 import ExecutionTrace from '../traces/ExecutionTrace'
@@ -29,7 +29,7 @@ function Start({task,onClose}:{task:InspectionTask;onClose:()=>void}) {
     const result=await action(()=>post(apiPath(task.id)+'/start',body),undefined,setError)
     if(result)onClose()
   }
-  return <Dialog title="启动智能质检" onClose={onClose} busy={busy}>
+  return <Dialog title="启动结果质检" onClose={onClose} busy={busy}>
     <div className="modal-body review-form">
       {remaining?<><DiagnosisModelField options={models} label="质检模型" disabled={busy} onChange={setId}/>
         <p>当前待质检 {remaining} 条。将向所选模型发送待检轨迹的任务要求、业务结果和执行记录节选。已跳过的轨迹和后来补充了业务分析的轨迹均不会发送。</p></>:
@@ -50,7 +50,7 @@ function Source({taskId,item,selection,onBack}:{
     <header className="trace-detail-header">
       <div className="ws-heading">
         <div><h1>{item.title}</h1><p>质检证据{selection?.step!=null?' · 步骤 #'+selection.step:''}</p></div>
-        <button className="secondary" onClick={onBack}><ArrowLeft size={15}/>返回智能质检</button>
+        <button className="secondary" onClick={onBack}><ArrowLeft size={15}/>返回结果质检</button>
       </div>
     </header>
     <div className="trace-detail-panes"><div className="trace-detail-pane">
@@ -131,7 +131,7 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
   return <>
     {source?<Source taskId={id} item={source.item} selection={source.selection} onBack={()=>setSource(null)}/>:null}
     <div className="inspection-workspace" hidden={!!source}>
-      <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>智能质检</div>
+      <div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span>{taskKindNames.inspection}</div>
       <div className="ws-heading">
         <div>
           <div className="ws-heading-title ws-task-title"><h1 title={name}>{displayTaskName(name)}</h1>
@@ -143,12 +143,12 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
         </div>
         <div className="ws-actions">
           <a className="secondary" href={trackTask(id)}>质量跟踪</a>
-          {sharedDiagnosis?<a className="primary" href={'#/tasks/'+diagnosis}>查看诊断任务</a>:null}
+          {sharedDiagnosis?<a className="primary" href={'#/tasks/'+diagnosis}>查看轨迹诊断</a>:null}
           {accepted.length>0&&adopted.length>1?<button className="secondary" disabled={busy}
             title="仅带入本任务已采纳、业务记录未变更且没有关联诊断的可分析轨迹，不受筛选影响"
             onClick={()=>openLibraryTask(new URLSearchParams(),accepted.map(outcomeTarget),location.hash.slice(1),id)}>
             {accepted.length===adopted.length?'诊断已采纳的':'诊断剩余'} {accepted.length} 条</button>:null}
-          {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动质检</button>:null}
+          {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动结果质检</button>:null}
           {counts.failed>0&&!active?<button className="secondary" disabled={busy}
             onClick={()=>void action(()=>post(apiPath(id)+'/retry'),'已重新检查失败项的质检范围')}>
             <RotateCcw size={15}/>重试失败项</button>:null}

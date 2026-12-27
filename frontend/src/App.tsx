@@ -114,7 +114,7 @@ export default function App(){
       <DiscoveryWorkspace id={id} params={url.searchParams}/>
     </Suspense>:quality?<Suspense fallback={<p role="status">正在加载质量跟踪…</p>}>
     <QualityWorkspace params={url.searchParams} ids={workspaceState?.qualitySelection??[]}/>
-  </Suspense>:inspections&&patternId?<Suspense fallback={<p role="status">正在加载智能质检…</p>}>
+  </Suspense>:inspections&&patternId?<Suspense fallback={<p role="status">正在加载结果质检…</p>}>
     {patternId==='new'?<InspectionCreate key={url.search} source={url.searchParams.get('source')} selection={workspaceState?.inspection} onCreated={clearLibrarySelection}/>:
       <InspectionDetail key={patternId} id={patternId} params={url.searchParams}/>}
   </Suspense>:improvements&&patternId==='new'?<ImprovementCreate key={url.search} source={url.searchParams.get('source')} discovery={url.searchParams.get('discovery')} issue={url.searchParams.get('issue')} onCreated={clearLibrarySelection}/>

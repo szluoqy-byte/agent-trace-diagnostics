@@ -140,7 +140,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <div><div className="ws-heading-title"><h1>轨迹库</h1>
         <button className="icon-button" title="刷新轨迹库" aria-label="刷新轨迹库" onClick={refresh}><RefreshCw size={16}/></button>
       </div>{params.get('intent')==='improvement' ?
-        <p>选择已诊断的失败轨迹，然后选择「新建任务 → 发现共性问题」。可跨任务、跨页选择。</p> : null}</div>
+        <p>选择已诊断的失败轨迹，然后选择「新建任务 → 共性挖掘」。可跨任务、跨页选择。</p> : null}</div>
       <div className="ws-actions">
         <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
         <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
@@ -242,7 +242,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
               <button type="button" className="text-button library-outcome" disabled={busy||isAnalyzing(row.diagnosis)}
                 aria-label="补充业务结果" title={isAnalyzing(row.diagnosis)?'分析结束后可修改业务结果':'补充业务结果'}
                 onClick={()=>setOutcomeEdit({targets:[row]})}>结果未知<SquarePen size={13}/></button>}
-              {row.outcome_deviation || row.business_analysis ? <small title="智能质检会跳过这条轨迹">已有业务分析</small> : null}
+              {row.outcome_deviation || row.business_analysis ? <small title="结果质检会跳过这条轨迹">已有业务分析</small> : null}
             </td>
             <td>{row.outcome === 'failed' && row.linear_error
               ? <span title={row.linear_error}>无法归因</span>

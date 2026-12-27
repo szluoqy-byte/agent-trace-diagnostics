@@ -120,7 +120,7 @@ class JobQueue:
             raise
         except Exception as exc:
             # Validation exceptions can contain trace data. Only expose sanitized provider errors.
-            message = str(exc) if isinstance(exc, ModelError) else '智能质检失败，请检查服务日志后重试。'
+            message = str(exc) if isinstance(exc, ModelError) else '结果质检失败，请检查服务日志后重试。'
             self.store.finish_inspection(job, error=message)
             log_exception('job.failed', exc, level='WARNING' if isinstance(exc, ModelError) else 'ERROR')
             return 'failed'
@@ -186,7 +186,7 @@ class JobQueue:
         results = job['results']
         report_id = job['id']
         discovery = job['snapshot'].get('version') == DISCOVERY
-        operation = '共性问题发现' if discovery else '改进建议生成'
+        operation = '共性挖掘' if discovery else '改进建议生成'
         try:
             execution = run_settings(self.store, self.settings, job['config'])
             if not execution.ready:

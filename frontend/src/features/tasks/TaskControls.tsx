@@ -3,10 +3,10 @@ import ActionMenu from '../../components/ActionMenu'
 import {ArrowLeft, Copy, Download, ListChecks, Plus, ScanSearch, Sparkles, Lightbulb} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
+import {taskKindNames,taskKinds,type TaskKind} from './taskNames'
 
-type TaskKind='diagnosis'|'improvement'|'inspection'|'discovery'
 const creationPaths={discovery:'#/issues/new',diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
-const taskTitles={discovery:'共性问题发现任务',diagnosis:'诊断任务',improvement:'改进建议任务',inspection:'智能质检任务'}
+const taskIcons={inspection:ListChecks,diagnosis:ScanSearch,discovery:Sparkles,improvement:Lightbulb}
 
 export function TaskNameField({custom,suggested,onChange}:{
   custom:string|null; suggested:string; onChange:(name:string|null)=>void
@@ -25,27 +25,22 @@ export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}
     href={base+'?source='+encodeURIComponent(id)}><Copy size={15}/>复制任务</a>
 }
 
-const traceTasks=[
-  {kind:'inspection',label:'智能质检',Icon:ListChecks},
-  {kind:'diagnosis',label:'轨迹诊断',Icon:ScanSearch},
-  {kind:'discovery',label:'发现共性问题',Icon:Sparkles},
-] as const
-
-type SelectionActions=Record<typeof traceTasks[number]['kind'],()=>void>
+type SelectionActions=Record<Exclude<TaskKind,'improvement'>,()=>void>
 
 export function NewTask({fromSelection,diagnosisBlock,disabled}:{
   fromSelection?:SelectionActions;diagnosisBlock?:string;disabled?:boolean
 }){
   return <ActionMenu label="新建任务" primary disabled={disabled} caption={<><Plus size={16}/>新建任务</>}>
-    {traceTasks.map(({kind,label,Icon})=>{
+    {taskKinds.map(kind=>{
+      const label=taskKindNames[kind],Icon=taskIcons[kind]
       if(!fromSelection)return <a key={kind} href={creationPaths[kind]}><Icon size={16}/>{label}</a>
+      if(kind==='improvement')return null
       const reason=kind==='diagnosis'?diagnosisBlock:undefined
       return <button key={kind} type="button" onClick={fromSelection[kind]} disabled={disabled||!!reason}
         aria-label={label} aria-description={reason}>
         <Icon size={16}/><span>{label}{reason?<small>{reason}</small>:null}</span>
       </button>
     })}
-    {!fromSelection?<a href={creationPaths.improvement}><Lightbulb size={16}/>改进建议</a>:null}
   </ActionMenu>
 }
 
@@ -75,14 +70,24 @@ export function PromptLanguage({value,onChange}:{value:Language;onChange:(langua
   </fieldset>
 }
 
+function backLabel(back?:string) {
+  if(!back)return '返回分析任务'
+  if(back.startsWith('#/quality'))return '返回质量跟踪'
+  if(back.startsWith('#/tasks/inspections/'))return '返回'+taskKindNames.inspection
+  if(back.startsWith('#/tasks/'))return '返回'+taskKindNames.diagnosis
+  if(back.startsWith('#/issues/'))return '返回'+taskKindNames.discovery
+  if(back.startsWith('#/issues'))return '返回共性问题'
+  return '返回调整选择'
+}
+
 export function TaskCreateHeader({kind,copy,back}:{
   kind:TaskKind; copy:boolean; back?:string
 }) {
   return <div className="ws-heading">
-      <h1>{copy?'复制':'新建'}{taskTitles[kind]}</h1>
+      <h1>{copy?'复制':'新建'}{taskKindNames[kind]}任务</h1>
       <a className="secondary" href={back??'#/tasks'} onClick={event=>{
         if(back?.startsWith('#/quality')){event.preventDefault();history.back()}
-      }}><ArrowLeft size={15}/>{back?.startsWith('#/quality')?'返回质量跟踪':back?.startsWith('#/tasks/inspections/')?'返回智能质检':back?.startsWith('#/issues')?'返回共性问题':back?.startsWith('#/tasks/')?'返回诊断任务':back?'返回调整选择':'返回分析任务'}</a>
+      }}><ArrowLeft size={15}/>{backLabel(back)}</a>
   </div>
 }
 

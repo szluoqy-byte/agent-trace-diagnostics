@@ -84,7 +84,7 @@ export function AdoptionActions({taskId,item,draft,diagnose,notes,setNotes,onRes
       <time>{dateLabel(item.review.created_at)}</time>
       {item.diagnosis_task_id?<a className="secondary" href={'#'+tracePath(item.diagnosis_task_id,item.trace_id,new URLSearchParams())}>
         {item.diagnosis==='completed'?'查看本条诊断':'查看诊断进度'}</a>:adoptedCurrent(item)&&!noDiagnosis(item.current_outcome)?
-        <button className="primary" disabled={blocked} onClick={()=>diagnose(item.review?.adoption)}>新建诊断任务</button>:null}
+        <button className="primary" disabled={blocked} onClick={()=>diagnose(item.review?.adoption)}>新建轨迹诊断任务</button>:null}
     </div>
   </footer>
   if(item.outdated)return null

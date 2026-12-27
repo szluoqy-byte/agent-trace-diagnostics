@@ -71,7 +71,7 @@ export default function AgentReport({report, selected, expanded, onSelect}: {
             {origin&&issue?.issue_key?<><a href={discoveryLink(origin,issue.issue_key)}>{count===1?'查看单例':'查看共性问题'}</a>
               <a href={trackIssue(origin,issue.issue_key,group.tracking_agent,group.agent_version)}>跟踪这组问题</a></>:null}
             {issue?<a className="imp-associated" href={problemPath(report.id,group.key,issue.id)}
-              title={`占该 Agent ${group.discovery_count?'原发现任务':'本次'}纳入的 ${denominator} 条轨迹的比例，点击查看关联轨迹`}>
+              title={`占该 Agent ${group.discovery_count?'原共性挖掘任务':'本次'}纳入的 ${denominator} 条轨迹的比例，点击查看关联轨迹`}>
               关联 {count} 条（{Math.round(count*1000/denominator)/10}%）<ArrowUpRight size={15}/>
             </a>:null}
           </div>

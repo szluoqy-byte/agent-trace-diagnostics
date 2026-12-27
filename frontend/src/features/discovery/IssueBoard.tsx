@@ -56,14 +56,14 @@ export function IssueDetail({issue,report,versionTotal}:{issue:Issue;report:Impr
       <p>涉及 <strong>{count}</strong> 条业务失败，占{versionTotal?'当前版本已归组的':'该 Agent 本次纳入的'} {total} 条诊断的 {Number((100*count/total).toFixed(1))}%。
         {count===1?'只有一条证据，尚不能判断是否普遍。':null}</p>
       {advice?.status==='completed'&&advice.suggested===false?
-        <p className="improvement-warning">本组尚无具体建议。可查看建议任务中的原因，或先跟踪后续表现。</p>:null}
+        <p className="improvement-warning">本组尚无具体建议。可查看改进建议任务中的原因，或先跟踪后续表现。</p>:null}
       {ready?<div className="ws-actions">
         {advice?<a className="primary" href={'#'+improvementPath(advice.id,new URLSearchParams({agent:group.key,suggestion:issue.id}))}>
           {adviceTitle(advice)}</a>:
           <a className="primary" href={adviceLink(report.id,issue.issue_key)}>生成改进建议</a>}
         <a className="secondary" href={trackIssue(report.id,issue.issue_key,group.tracking_agent,group.agent_version)}>跟踪问题</a>
         {advice?<a href={adviceLink(report.id,issue.issue_key)}>新建建议</a>:null}
-        {versionTotal?<a href={'#/issues/'+report.id+'?'+new URLSearchParams({issue:issue.issue_key})}>查看发现记录</a>:null}
+        {versionTotal?<a href={'#/issues/'+report.id+'?'+new URLSearchParams({issue:issue.issue_key})}>查看挖掘记录</a>:null}
       </div>:<p className="improvement-warning">此 Agent 的归组尚未完成，重试完成后可生成建议并跟踪问题。</p>}
     </header>
     <div className="discovery-evidence-title"><h3>诊断证据</h3>

@@ -103,7 +103,7 @@ class TaskImprovementStore:
                 raise ValueError('历史报告请复制为独立任务后再生成。')
             scope = json.loads(row['snapshot'])
             if scope.get('version') == DISCOVERY and restart:
-                raise ValueError('发现结果已固定，请复制任务重新归组。')
+                raise ValueError('挖掘结果已固定，请复制任务重新归组。')
             if scope.get('version') == DISCOVERY:
                 discovery.verify_evidence(db, scope)
             elif scope.get('version') == ADVICE:

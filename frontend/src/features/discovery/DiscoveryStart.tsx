@@ -22,28 +22,28 @@ export default function DiscoveryStart({report}:{report:TrackingReport}){
       <p>同一 Agent 版本的多次失败，可能发生在同一环节。根据诊断结论和步骤原文找出共同原因，再生成改进建议、验证后续表现。</p>
       <div className="discovery-steps">
         <div>
-          <CheckCircle2 size={22}/><h3>核对业务结果</h3>
+          <CheckCircle2 size={22}/><h3>结果质检</h3>
           <strong>{stats.total-stats.unknown} / {stats.total} 条已判定</strong>
           <p>已确认失败 {stats.failed} 条，成功 {stats.succeeded} 条，另有 {stats.unknown} 条未知。已有业务分析优先。</p>
           {!stats.total?<a href="#/library">导入轨迹</a>:check?<a href={'#'+inspectionPath(check.inspection_id!,new URLSearchParams({trace:check.id}))}>核对质检建议</a>:
-            inspectable.length>libraryLimit?choice:inspectable.length?<button className="text-button" onClick={()=>openInspection(inspectable.map(r=>r.id))}>发起质检（{inspectable.length}）</button>:
+            inspectable.length>libraryLimit?choice:inspectable.length?<button className="text-button" onClick={()=>openInspection(inspectable.map(r=>r.id))}>发起结果质检（{inspectable.length}）</button>:
             <a href={tracking}>查看业务结果</a>}
         </div>
         <ArrowRight size={19}/>
         <div>
-          <SearchCheck size={22}/><h3>诊断失败原因</h3>
+          <SearchCheck size={22}/><h3>轨迹诊断</h3>
           <strong>{failed.filter(r=>r.job_id).length} / {failed.length} 条已有诊断</strong>
           <p>定位失败的关键步骤，核对偏差与执行证据。成功轨迹的过程评估单独查看。</p>
           {missing.length>libraryLimit?choice:missing.length?<button className={ready.length?'text-button':'primary'}
-            onClick={()=>openLibraryTask(new URLSearchParams(),missing,location.hash.slice(1))}>新建诊断（{missing.length}）</button>:
+            onClick={()=>openLibraryTask(new URLSearchParams(),missing,location.hash.slice(1))}>新建轨迹诊断（{missing.length}）</button>:
             <a href="#/tasks">查看分析任务</a>}
         </div>
         <ArrowRight size={19}/>
         <div>
-          <Layers3 size={22}/><h3>发现共性问题</h3>
+          <Layers3 size={22}/><h3>共性挖掘</h3>
           <strong>{ready.length} 条可用于归组</strong>
           <p>按触发条件、出错行为和改动位置归组。至少两条诊断支持的问题列为共性问题，单例单独展示。</p>
-          {ready.length>libraryLimit?choice:ready.length?<button className="primary" onClick={()=>openDiscovery({trace_ids:ready.map(r=>r.id)})}>{assessed?'重新归组':'发现共性问题'}</button>:
+          {ready.length>libraryLimit?choice:ready.length?<button className="primary" onClick={()=>openDiscovery({trace_ids:ready.map(r=>r.id)})}>{assessed?'重新归组':'共性挖掘'}</button>:
             <a href={tracking}>查看诊断进度</a>}
         </div>
       </div>

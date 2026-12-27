@@ -7,7 +7,7 @@ import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {Play,RotateCcw} from 'lucide-react'
 import {uiText} from '../../branding'
 import {dateLabel,post} from '../../api'
-import {displayTaskName} from './taskNames'
+import {displayTaskName,taskKindNames} from './taskNames'
 import {TaskActions} from './TaskControls'
 import TraceReanalysis, {taskAnalysisSource} from '../traces/TraceReanalysis'
 import {Dialog} from '../../components/Dialog'
@@ -92,14 +92,14 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
   const rerunLabel=single?'重新分析任务（1 条）':`重新分析全部（${task.input_count} 条）`
   const successOnly=task.input_count>0&&task.counts.business_succeeded===task.input_count
   const mode=(run?.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug'
-  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>轨迹诊断</span>
+  return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>{taskKindNames.diagnosis}</span>
     <a href={trackTask(id)} title="查看所属 Agent 版本的业务结果与最新诊断">质量跟踪</a></div>
     <div className="ws-heading">
       <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{displayTaskName(task.name)}</h1><Badge value={run?.status??task.status}/></div>
       <div className="ws-actions">
-      {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>查看本轮发现</a>:null}
+      {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>查看本轮挖掘结果</a>:null}
       {run&&!successOnly&&run.counts.completed>0?<button className={task.discovery?'secondary':'primary'} disabled={busy||active}
-        title="以本轮诊断为范围，先核对归因证据" onClick={()=>openDiscovery({source_task_id:id,source_run_id:run.id})}>发现共性问题</button>:null}
+        title="以本轮诊断为范围，先核对归因证据" onClick={()=>openDiscovery({source_task_id:id,source_run_id:run.id})}>{taskKindNames.discovery}</button>:null}
       <TaskActions kind="diagnosis" id={id} name={task.name}
         exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
         blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}
@@ -260,7 +260,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
       <div className="ws-actions">
         {showDiagnosis&&!readonly?<button className="primary small" disabled={selectionBusy} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
         {showDiagnosis?<button className="secondary small" disabled={selectionBusy}
-          onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>从所选诊断发现问题</button>:null}
+          onClick={()=>openDiscovery({source_task_id:task.id,source_run_id:run.id,trace_ids:selected})}>共性挖掘（所选诊断）</button>:null}
         {!readonly?<button className="secondary small" disabled={selectionBusy} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>:null}
         <a className="text-button" href={exportSelected} download>导出所选</a>
       </div>

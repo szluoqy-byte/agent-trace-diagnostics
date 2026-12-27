@@ -72,11 +72,11 @@ it('filters active task types while keeping historical reports accessible and th
   const legacy=await screen.findByRole('link',{name:'历史报告'})
   expect(screen.queryByRole('columnheader',{name:'进度与结果'})).toBeNull()
   expect(screen.getByRole('columnheader',{name:'任务类型'})).toBeTruthy()
-  expect(screen.queryByRole('link',{name:'发现共性问题'})).toBeNull()
+  expect(screen.queryByRole('link',{name:'共性挖掘'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'新建任务'}))
-  expect(screen.getByRole('link',{name:'发现共性问题'}).getAttribute('href')).toBe('#/issues/new')
+  expect(screen.getByRole('link',{name:'共性挖掘'}).getAttribute('href')).toBe('#/issues/new')
   const create=within(screen.getByRole('group',{name:'新建任务'}))
-  expect(create.getByRole('link',{name:'智能质检'}).getAttribute('href')).toBe('#/tasks/inspections/new')
+  expect(create.getByRole('link',{name:'结果质检'}).getAttribute('href')).toBe('#/tasks/inspections/new')
   expect(create.getByRole('link',{name:'轨迹诊断'}).getAttribute('href')).toBe('#/tasks/new')
   expect(create.getByRole('link',{name:'改进建议'}).getAttribute('href')).toBe('#/tasks/improvements/new')
   fireEvent.click(screen.getByRole('button',{name:'改进报告 的更多操作'}))
@@ -93,7 +93,7 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByRole('cell',{name:'轨迹诊断'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'全部任务'}))
   const types=screen.getByRole('combobox',{name:'任务类型'})
-  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','智能质检','轨迹诊断','共性问题','改进建议'])
+  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','结果质检','轨迹诊断','共性挖掘','改进建议'])
   const header=screen.getByRole('columnheader',{name:'任务名称'})
   const footer=screen.getByRole('navigation',{name:'任务分页'})
   expect(screen.queryByRole('button',{name:'清除筛选'})).toBeNull()
@@ -113,6 +113,34 @@ it('filters active task types while keeping historical reports accessible and th
   fireEvent.click(screen.getByRole('button',{name:'清除筛选'}))
   expect(screen.getAllByRole('row')).toHaveLength(4)
   expect(screen.getByRole('link',{name:'历史报告'})).toBeTruthy()
+})
+
+it('uses the same four task names for creation, filters, search and results',async()=>{
+  window.history.replaceState(null,'','#/tasks')
+  const original=vi.mocked(api).getMockImplementation()!
+  const kinds=['inspection','diagnosis','discovery','improvement']
+  const labels=['结果质检','轨迹诊断','共性挖掘','改进建议']
+  const tasks=kinds.map((kind,i)=>({...fixtures.task,id:kind,kind,name:'订单 '+i,status:'completed'}))
+  await vi.mocked(api).withImplementation(async(path,options)=>path==='/tasks?kind=all'?tasks:original(path,options),async()=>{
+    render(<App/>)
+    await screen.findByRole('link',{name:'订单 0'})
+    const filters=within(screen.getByRole('combobox',{name:'任务类型'})).getAllByRole<HTMLOptionElement>('option').slice(1)
+    expect(filters.map(option=>option.value)).toEqual(kinds)
+    expect(filters.map(option=>option.textContent)).toEqual(labels)
+    fireEvent.click(screen.getByRole('button',{name:'新建任务'}))
+    const menu=within(screen.getByRole('group',{name:'新建任务'}))
+    expect(menu.getAllByRole('link').map(link=>link.textContent)).toEqual(labels)
+    fireEvent.click(screen.getByRole('button',{name:'新建任务'}))
+    const search=screen.getByRole('searchbox',{name:'搜索任务'})
+    for(const [index,label] of labels.entries()){
+      fireEvent.change(search,{target:{value:label}})
+      expect(screen.getAllByRole('row')).toHaveLength(2)
+      const row=within(screen.getAllByRole('row')[1])
+      expect(row.getByRole('link',{name:'订单 '+index})).toBeTruthy()
+      expect(row.getByRole('cell',{name:label})).toBeTruthy()
+    }
+    fireEvent.change(search,{target:{value:''}})
+  })
 })
 
 it('shows live progress with the right unit and hides it once a task completes',async()=>{
@@ -198,13 +226,13 @@ it('shows only relevant batch actions for unknown outcomes and supports clearing
   expect(screen.queryByRole('group',{name:'已选操作'})).toBeNull()
   fireEvent.click(unknown)
   const selected=selectionToolbar()
-  expect(selected.queryByRole('button',{name:'智能质检'})).toBeNull()
+  expect(selected.queryByRole('button',{name:'结果质检'})).toBeNull()
   expect(selected.queryByRole('button',{name:'批量补充业务结果'})).toBeNull()
   fireEvent.click(selected.getByRole('button',{name:'新建任务'}))
   const menu=within(selected.getByRole('group',{name:'新建任务'}))
   expect(menu.getAllByRole('button')).toHaveLength(3)
-  expect(menu.getByRole<HTMLButtonElement>('button',{name:'智能质检'}).disabled).toBe(false)
-  expect(menu.getByRole<HTMLButtonElement>('button',{name:'发现共性问题'}).disabled).toBe(false)
+  expect(menu.getByRole<HTMLButtonElement>('button',{name:'结果质检'}).disabled).toBe(false)
+  expect(menu.getByRole<HTMLButtonElement>('button',{name:'共性挖掘'}).disabled).toBe(false)
   const diagnosis=menu.getByRole<HTMLButtonElement>('button',{name:'轨迹诊断'})
   expect(diagnosis.disabled).toBe(true)
   expect(diagnosis.textContent).toContain('请先在「更多」中补充业务结果')
@@ -218,8 +246,8 @@ it('shows only relevant batch actions for unknown outcomes and supports clearing
 })
 
 it.each([
-  ['智能质检','/inspection-tasks/preview'],
-  ['发现共性问题','/discovery-tasks/preview'],
+  ['结果质检','/inspection-tasks/preview'],
+  ['共性挖掘','/discovery-tasks/preview'],
 ])('passes the selected traces and return link to %s without starting a task',async(label,previewPath)=>{
   window.history.replaceState(null,'','#/library?diagnosis=completed')
   const original=vi.mocked(api).getMockImplementation()!
@@ -276,7 +304,7 @@ it('opens the library by default and launches analysis for selected pending trac
   fireEvent.click(await screen.findByRole('checkbox', {name:'选择 轨迹 third'}))
   fireEvent.click(selectionToolbar().getByRole('button',{name:'新建任务'}))
   fireEvent.click(screen.getByRole('button',{name:'轨迹诊断'}))
-  await screen.findByRole('heading', {name:'新建诊断任务'})
+  await screen.findByRole('heading', {name:'新建轨迹诊断任务'})
   await waitFor(() => expect((screen.getByRole('button', {name:'创建并开始分析'}) as HTMLButtonElement).disabled).toBe(false))
   vi.mocked(post).mockResolvedValueOnce({task_id:'one',run_id:'r1'})
   fireEvent.click(screen.getByRole('button', {name:'创建并开始分析'}))
@@ -298,7 +326,7 @@ it('binds a mixed diagnosis to the source inspection and keeps stale adoptions o
   const info=await screen.findByText(/已带入质检采纳的业务结果/)
   expect(info.textContent).toContain('失败偏差分析')
   expect(info.textContent).toContain('过程质量评估')
-  expect(screen.getByRole('link',{name:'返回智能质检'}).getAttribute('href')).toBe('#'+inspectionBack)
+  expect(screen.getByRole('link',{name:'返回结果质检'}).getAttribute('href')).toBe('#'+inspectionBack)
   const submit=screen.getByRole<HTMLButtonElement>('button',{name:'创建并开始分析'})
   await waitFor(()=>expect(submit.disabled).toBe(false))
   vi.mocked(post).mockRejectedValueOnce(new Error('质检采纳记录与当前业务结果不一致'))

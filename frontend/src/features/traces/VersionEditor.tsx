@@ -161,7 +161,7 @@ export function EditVersion({rows,agents,onClose,onSaved,scope}:{
           <p className="version-merge">所选 Agent 已有该版本。确认后，所选轨迹将与已有轨迹合并统计。</p>:null}
         {[...originals].some(Boolean)?<label className="version-clear"><input type="checkbox" disabled={busy}
           checked={clear} onChange={e=>setClear(e.target.checked)}/>移除版本标注</label>:null}
-        <p className="muted">修改后保留质检和诊断记录。版本已变更的轨迹需要重新发现共性问题，原任务报告仍可查阅。</p>
+        <p className="muted">修改后保留质检和诊断记录。版本已变更的轨迹需要重新进行共性挖掘，原任务报告仍可查阅。</p>
         {error?<p role="alert" className="error-inline">{error}</p>:null}
       </div>
       <footer><button type="button" className="secondary" onClick={onClose} disabled={busy}>取消</button>

@@ -24,12 +24,12 @@
 | API 与接入 | `api.request`、`api.exception`、`trace.import*`、`task.created`、`task.run_scheduled` | 路由模板、HTTP 状态、耗时、上传大小和校验计数、创建的任务及轮次标识 |
 | 后台作业 | `job.started`、`job.finished`、`job.failed`、`job.interrupted` | 作业标识、轨迹标识、所属任务与轮次、耗时、工作进程的调度槽、处理结果和异常栈位置 |
 | 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
-| 智能质检 | `inspection.created`、`inspection.scheduled`、`inspection.retry` | 创建、启动草稿、重试时的任务标识和状态。创建时记录去重后的选择数，包含已跳过项 |
+| 结果质检 | `inspection.created`、`inspection.scheduled`、`inspection.retry` | 创建、启动草稿、重试时的任务标识和状态。创建时记录去重后的选择数，包含已跳过项 |
 | 模型请求 | `model.request.started`、`model.request.finished`、`model.request.failed`、`model.response_rejected` | 操作、可用的阶段标识、HTTP 状态、UTF-8 请求体字节数、并发槽等待、请求耗时、异常类型、服务端请求 ID、响应类型及已返回的 token 用量 |
 
 API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`task_id`、`run_id` 和 `trace_id` 关联。请求入队时的操作日志记录生成的任务、轮次或作业 ID，后续可用这些 ID 查询。单个模型 HTTP 尝试有独立 `model_request_id`。模型 SDK 的同一次生成及其重试共用 `model_call_id`。模型供应商提供认可格式的请求标识时，记录为 `provider_request_id`。模型使用的鉴权信息与业务输入不会随请求标识写入。
 
-智能质检的后台作业按 `operation=inspection` 记录，使用 `task_id`、`trace_id`、`job_id` 和 `attempt` 追踪单条轨迹的各次尝试。已有业务分析的轨迹在领取前跳过，不产生模型请求日志。重启时 `queue.recovered` 中的 `recovered_inspections` 表示中断并标为失败的质检项数，排队中的记录保留。
+结果质检的后台作业按 `operation=inspection` 记录，使用 `task_id`、`trace_id`、`job_id` 和 `attempt` 追踪单条轨迹的各次尝试。已有业务分析的轨迹在领取前跳过，不产生模型请求日志。重启时 `queue.recovered` 中的 `recovered_inspections` 表示中断并标为失败的质检项数，排队中的记录保留。
 
 质检复查没有覆盖所有候选时，`model.response_rejected` 的 `error_code` 为 `incomplete_inspection_review`。已有风险时的独立断言补查若请求失败，会记录 `comparison_unavailable`，先前已核验的发现仍会保留。报告中的 `pair_candidates` 记录本次尝试核对的空回执与后续说明配对数，`pair_added` 记录新增项数。没有新增项不代表所有候选均已核实。
 
@@ -37,7 +37,7 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 草稿启动时记录当前质检引擎版本。服务升级后，队列先检查有无新补充的业务分析，再核对启动时保存的引擎版本和模型配置。原引擎不可用、版本缺失或模型配置不完整的待检项会标为失败，不增加尝试次数，也不会发起模型请求。此时可通过「复制任务」使用当前版本重新质检。旧任务的报告、证据与复核仍可查看。
 
-各引擎、智能质检、综合分析、任务改进建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
+各引擎、结果质检、综合分析、任务改进建议、连接测试和 Playground 共用模型日志。传输事件记录请求体大小和返回的响应元数据，模型输出格式或证据校验由后续事件说明。TrajDebug 上游的阶段产物继续保存在数据目录，用于查看完整诊断结果。
 
 连接测试只发送一次请求，按所选响应方式设置 `stream`，并指定 `response_format={"type":"json_object"}`。流式成功时 `response_type=stream`，耗时覆盖分片接收过程，用量取自接口返回的 `usage`。若测试失败，在同一 `request_id` 下查找 `operation=model_connection_test` 的 `model.response_rejected`。日志仅记录错误类别，不写入回复正文。
 

@@ -2,7 +2,7 @@ export type AdviceRef={id:string;name:string;status:string;suggested?:boolean}
 
 export function adviceTitle(task:AdviceRef){
   if(task.status==='draft')return '查看建议草稿'
-  return task.suggested===false?'查看建议任务':'查看改进建议'
+  return task.suggested===false?'查看改进建议任务':'查看改进建议'
 }
 
 export const discoveryLink=(task:string,issue?:string)=>'#/issues/'+encodeURIComponent(task)+

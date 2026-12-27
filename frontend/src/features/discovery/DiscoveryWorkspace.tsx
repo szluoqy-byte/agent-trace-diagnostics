@@ -3,6 +3,7 @@ import {Play,Plus,RotateCcw} from 'lucide-react'
 import {dateLabel,post} from '../../api'
 import {Badge,useResource,useWorkspace,type AnalysisTask} from '../../workspace'
 import Tabs from '../../components/Tabs'
+import {taskKindNames} from '../tasks/taskNames'
 import {TaskActions} from '../tasks/TaskControls'
 import {active,type Improvement} from '../improvements/improvements'
 import {Config,StartImprovement} from '../improvements/ImprovementDetail'
@@ -43,15 +44,15 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
   }
   return <div className="discovery-page">
     <div className="ws-heading">
-      <div className="ws-heading-title"><h1>共性问题</h1>
+      <div className="ws-heading-title"><h1>{taskKindNames.discovery}</h1>
         <a href={scope.agents.length===1&&scope.agents[0].tracking_agent?
           releaseLink('issues',scope.agents[0].tracking_agent,scope.agents[0].agent_version??''):'#/issues'}>查看版本总览</a></div>
       <TaskActions kind="discovery" id={id} name={report.name} blocked={running?'归组完成后可删除。':undefined}
-        primary={<a href="#/issues/new" className="primary"><Plus size={16}/>新建发现任务</a>}
+        primary={<a href="#/issues/new" className="primary"><Plus size={16}/>新建共性挖掘任务</a>}
         exportUrl={draft?undefined:'/api/discovery-tasks/'+id}/>
     </div>
     <div className="ws-surface discovery-context">
-      <label>发现任务<select aria-label="发现任务" value={id} title={report.name} onChange={e=>go('/issues/'+e.target.value)}>
+      <label>任务名称<select aria-label="共性挖掘任务" value={id} title={report.name} onChange={e=>go('/issues/'+e.target.value)}>
         {!tasks.some(t=>t.id===id)?<option value={id}>{report.name}</option>:null}
         {tasks.map(t=><option key={t.id} value={t.id}>{t.name} · {dateLabel(t.created_at)}</option>)}
       </select></label>
@@ -59,14 +60,14 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       <span>{scope.agents.length===1?scope.agents[0].agent.name+' · '+(scope.agents[0].agent_version||'未标注'):scope.agents.length+' 个 Agent'} · 纳入 {scope.included} / {scope.total} 条轨迹</span>
       {scope.source_task_id&&report.available_jobs.length?<a href={'#/tasks/'+scope.source_task_id}>查看来源任务</a>:null}
       <span className="discovery-grow"/>
-      {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动发现</button>:null}
+      {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动共性挖掘</button>:null}
       {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post('/discovery-tasks/'+id+'/retry'),'已提交重试，保留已归组的证据')}>
         <RotateCcw size={15}/>重试未完成归组</button>:null}
       {status==='completed'&&issues.length>1?(sharedAdvice?
         <a href={'#/tasks/improvements/'+firstAdvice.id} className="secondary">查看全部建议</a>:
         <a href={adviceLink(id)} className="secondary">为全部问题生成建议</a>):null}
     </div>
-    {!draft&&!running?<section className="ws-surface discovery-totals" aria-label="发现结果">
+    {!draft&&!running?<section className="ws-surface discovery-totals" aria-label="挖掘结果">
       <button disabled={!common.length} onClick={()=>update({tab:'',view:'',issue:'',agent:''})}><strong>{common.length}</strong>个共性问题
         <small>{common.length?'覆盖 '+common.reduce((n,i)=>n+i.cases.length,0)+' 条失败轨迹':'暂未发现重复机制'}</small></button>
       <button onClick={()=>update({tab:'',view:'single',issue:'',agent:''})} disabled={!issues.length||issues.length===common.length}>
@@ -80,7 +81,7 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
     {starting?<StartImprovement report={report} onClose={()=>setStarting(false)}/>:null}
     {report.error?<p className="error-inline" role="alert">{report.error}</p>:null}
     {results.some(r=>r.error)&&!running?<p role="alert" className="error-inline">{results.find(r=>r.error)?.error}</p>:null}
-    <Tabs id="discovery" label="共性问题发现任务内容" className="ws-tabs" items={visible} active={tab}
+    <Tabs id="discovery" label="共性挖掘任务内容" className="ws-tabs" items={visible} active={tab}
       onChange={value=>update({tab:value,filter:'',page:'',search:'',problem:''})}/>
     <div className="ws-fit-route discovery-panel" role="tabpanel" id={'discovery-panel-'+tab} aria-labelledby={'discovery-tab-'+tab}>
       {tab==='traces'?<ScopeTable key={params.get('filter')??''} rows={scope.records??[]} report={report} params={params}/>:

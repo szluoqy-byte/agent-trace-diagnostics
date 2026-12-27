@@ -173,7 +173,7 @@ class InspectionStore:
             if scope['revision'] != revision:
                 raise ValueError('轨迹或业务分析已更新，请刷新质检范围后重新确认。')
             if not scope['included']:
-                raise ValueError('所选轨迹均已有业务结果分析，无需智能质检。')
+                raise ValueError('所选轨迹均已有业务结果分析，无需结果质检。')
             config = load_config()
             db.execute("""INSERT INTO analysis_tasks
                 (id,name,kind,agent,version,goal,prompt_language,created_at,model_connection_id)
@@ -203,7 +203,7 @@ class InspectionStore:
             if not retry and states != {'draft'}:
                 raise ValueError('仅质检草稿可以启动。')
             if retry and ('failed' not in states or states - {'completed', 'failed'}):
-                raise ValueError('只能重试已结束的质检任务中的失败项。')
+                raise ValueError('只能重试已结束的结果质检任务中的失败项。')
             candidates = db.execute(f"""SELECT i.id,{BUSINESS} FROM inspection_items i
                 JOIN traces t ON t.id=i.trace_id WHERE i.task_id=? AND i.status IN ('draft','failed')""",
                                     (task_id,)).fetchall()
@@ -436,4 +436,4 @@ class InspectionStore:
             r['outcome'] != r['accepted_outcome'] or r['business_revision'] != r['accepted_revision']
             or _analysis(r) != r['accepted_analysis'] for r in rows
         ):
-            raise ValueError('质检采纳记录与当前业务结果不一致，请返回质检任务重新核对。')
+            raise ValueError('质检采纳记录与当前业务结果不一致，请返回结果质检任务重新核对。')

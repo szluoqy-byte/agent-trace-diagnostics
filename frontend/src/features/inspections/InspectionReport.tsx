@@ -140,7 +140,7 @@ export default function InspectionReport({item,onView,onResume,...report}:Report
             onClick={()=>setEditing(true)}>{known?'编辑':'补充'}业务结果</button>
           {known&&!accepted?<button className="text-button" disabled={busy||analyzing||(item.current_outcome==='failed'&&!!item.linear_error)}
             title={item.current_outcome==='failed'?item.linear_error??undefined:undefined}
-            onClick={()=>diagnose()}>{draft&&!item.outdated?'按原结果诊断':'新建诊断任务'}</button>:null}
+            onClick={()=>diagnose()}>{draft&&!item.outdated?'按原结果诊断':'新建轨迹诊断任务'}</button>:null}
         </div>
       </div>
       {accepted?<div className="inspection-adopted">

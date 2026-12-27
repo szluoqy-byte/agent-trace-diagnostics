@@ -116,7 +116,7 @@ async def request_checks(trace, execution, settings, language, usage, progress=N
                 usage[key] += getattr(reply.usage, key, 0) or 0
         choice = reply.choices[0] if reply.choices else None
         if choice and (choice.finish_reason == "content_filter" or choice.message.refusal):
-            raise ModelError("智能质检响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
+            raise ModelError("结果质检响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
         return (choice.message.content or "") if choice and choice.finish_reason != "length" else ""
 
     accepted, pending = {}, {}
@@ -135,8 +135,8 @@ async def request_checks(trace, execution, settings, language, usage, progress=N
                     raise
                 if isinstance(exc, APIStatusError):
                     hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")
-                    raise ModelError(f"智能质检请求失败（HTTP {exc.status_code}）。{hint}", usage=usage) from exc
-                raise ModelError("智能质检请求失败，请检查模型连接和超时设置。", usage=usage) from exc
+                    raise ModelError(f"结果质检请求失败（HTTP {exc.status_code}）。{hint}", usage=usage) from exc
+                raise ModelError("结果质检请求失败，请检查模型连接和超时设置。", usage=usage) from exc
             valid, errors = assess(content, trace, rows, catalog, pending if accepted else None)
             if repair:
                 validation["repaired"] = len(valid)
@@ -251,7 +251,7 @@ async def inspect_trace(trace: Trajectory, settings, progress=None, *, acceptanc
     validation = {"repaired": 0, "unresolved": 0, "merged": 0}
     if execution and any(has_action(row) for row in execution["messages"]):
         if not settings.ready:
-            raise ModelError("请先配置诊断模型再运行智能质检。", usage=usage)
+            raise ModelError("请先配置诊断模型再运行结果质检。", usage=usage)
         if progress:
             await progress("检查轨迹风险", 50, report)
         checks, validation, assessment = await request_checks(

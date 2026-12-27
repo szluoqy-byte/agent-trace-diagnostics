@@ -42,7 +42,7 @@ it('submits a checked scope with both skipped and eligible ids, without copying 
   vi.mocked(post).mockResolvedValue({id:'created'})
   fireEvent.click(button('创建并开始质检'))
   await waitFor(()=>expect(go).toHaveBeenCalledWith('/tasks/inspections/created',true))
-  expect(post).toHaveBeenCalledWith('/inspection-tasks',{trace_ids:['a','b'],name:'订单取消 等 2 条 · 智能质检',
+  expect(post).toHaveBeenCalledWith('/inspection-tasks',{trace_ids:['a','b'],name:'订单取消 等 2 条 · 结果质检',
     revision:'r1',start:true,prompt_language:'zh',model_connection_id:'local'})
   expect(onCreated).toHaveBeenCalledOnce()
 })
@@ -86,13 +86,13 @@ it('reviews only the inspection and preserves the note across the evidence view'
   show({filter:'risk'})
   await screen.findByText('核对授权')
   expect(screen.queryByText('已跳过质检')).toBeNull()
-  expect(screen.queryByRole('button',{name:'新建诊断任务'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'新建轨迹诊断任务'})).toBeNull()
   fireEvent.change(screen.getByLabelText('复核说明'),{target:{value:'  已核对  '}})
   vi.mocked(api).mockRejectedValueOnce(new Error('暂时无法读取原文'))
   fireEvent.click(button('步骤 #2'))
   await screen.findByText(/暂时无法读取原文/)
   expect(api).toHaveBeenCalledWith('/inspection-tasks/i/traces/b',expect.anything())
-  fireEvent.click(button('返回智能质检'))
+  fireEvent.click(button('返回结果质检'))
   expect(screen.getByLabelText<HTMLTextAreaElement>('复核说明').value).toBe('  已核对  ')
   vi.mocked(post).mockResolvedValue({id:'review'})
   fireEvent.click(button('确认质检结论'))
@@ -240,8 +240,8 @@ it('keeps a failed response separate from a completed report with evidence gaps'
 it('can finish a draft with no model when all remaining rows were assessed later',async()=>{
   const draft={...risk,status:'draft',current_business_analysis:'已线下评估',outdated:true,result:undefined}
   show({task:{...report,status:'draft',items:[assessed,draft]},model:false})
-  await screen.findByText('启动质检')
-  fireEvent.click(button('启动质检'))
+  await screen.findByText('启动结果质检')
+  fireEvent.click(button('启动结果质检'))
   vi.mocked(post).mockResolvedValue({status:'completed'})
   fireEvent.click(button('跳过并完成'))
   await waitFor(()=>expect(post).toHaveBeenCalledWith('/inspection-tasks/i/start',{skip_only:true}))

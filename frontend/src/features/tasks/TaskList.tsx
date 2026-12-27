@@ -1,5 +1,5 @@
 import {useLayoutEffect, useRef, useState} from 'react'
-import {displayTaskName} from './taskNames'
+import {displayTaskName,taskKindLabel,taskKindNames,taskKinds} from './taskNames'
 import {CopyTask,NewTask} from './TaskControls'
 import ActionMenu from '../../components/ActionMenu'
 import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
@@ -24,8 +24,6 @@ function needsAttention(task:AnalysisTask) {
   if(task.kind==='inspection')return counts.failed>0||unresolvedInspections(task)>0
   return (task.kind==null||task.kind==='diagnosis')&&(counts.failed>0||counts.review_pending>0)
 }
-
-const kinds={diagnosis:'轨迹诊断',inspection:'智能质检',discovery:'共性问题',improvement:'改进建议',failure_patterns:'历史失败模式'}
 
 function taskAgent(task:AnalysisTask){
   const agent=(task.agent_count??0)>1?`${task.agent_count} 个 Agent`:task.agent_names||task.agent
@@ -75,7 +73,7 @@ export default function TaskList(){
   function updateFilters(next:Partial<typeof lastFilters>){lastFilters={...lastFilters,...next};setSearch(lastFilters.search);setStatus(lastFilters.status);setKind(lastFilters.kind);setPage(1);setSelected(new Set())}
   const keyword=search.trim().toLowerCase()
   const matches=(tasks??[]).filter(t=>(kind==='all'||(t.kind??'diagnosis')===kind) &&
-    (!keyword||[t.name,displayTaskName(t.name,t.kind==='improvement'),t.agent,t.agent_names,t.version,kinds[t.kind??'diagnosis'],taskAgent(t),...(t.agent_versions??[]).map(v=>v.agent_version)]
+    (!keyword||[t.name,displayTaskName(t.name,t.kind==='improvement'),t.agent,t.agent_names,t.version,taskKindLabel(t.kind),taskAgent(t),...(t.agent_versions??[]).map(v=>v.agent_version)]
       .some(value=>value?.toLowerCase().includes(keyword))))
   const filters=[
     {id:'all',label:'全部任务',items:matches},
@@ -109,10 +107,7 @@ export default function TaskList(){
     <div className="ws-actions">
       <select aria-label="任务类型" value={kind} onChange={event=>updateFilters({kind:event.target.value})}>
         <option value="all">全部任务类型</option>
-        <option value="inspection">智能质检</option>
-        <option value="diagnosis">轨迹诊断</option>
-        <option value="discovery">共性问题</option>
-        <option value="improvement">改进建议</option>
+        {taskKinds.map(value=><option key={value} value={value}>{taskKindNames[value]}</option>)}
       </select>
       <input type="search" aria-label="搜索任务" placeholder="搜索任务或 Agent" value={search} onChange={e=>updateFilters({search:e.target.value,status})}/>
       {hasFilters?<button className="text-button" onClick={()=>updateFilters({search:'',status:'all',kind:'all'})}>清除筛选</button>:null}
@@ -142,7 +137,7 @@ export default function TaskList(){
           return <tr key={t.id} aria-selected={selectedIds.has(t.id)}>
             <td className="ws-select-cell"><input type="checkbox" aria-label={`选择任务 ${t.name}`} checked={selectedIds.has(t.id)} disabled={busy} onChange={event=>selectTasks([t.id],event.target.checked)}/></td>
             <td><a className="ws-task-name" href={href} title={t.name}>{displayTaskName(t.name,improvement)}</a></td>
-            <td>{kinds[t.kind??'diagnosis']}</td>
+            <td>{taskKindLabel(t.kind)}</td>
             <td><span className="ws-task-agent" title={t.agent_names||agent}>{agent||'—'}</span></td>
             <td>{t.input_count} 条</td>
             <td><div className="ws-status-cell">
@@ -160,7 +155,7 @@ export default function TaskList(){
       </table>
       {!filtered.length && !error ? <div className="empty" role="status">
         {tasks?.length ? <><h3>没有符合筛选条件的任务</h3><p>调整搜索关键词或清除筛选条件后重试。</p></> :
-          tasks ? <><h3>暂无分析任务</h3><p>可先对轨迹进行智能质检，或在明确业务结果后新建诊断任务。</p></> : <p>正在加载分析任务…</p>}
+          tasks ? <><h3>暂无分析任务</h3><p>业务结果未知时先做{taskKindNames.inspection}，已明确时可直接做{taskKindNames.diagnosis}。</p></> : <p>正在加载分析任务…</p>}
       </div> : null}
     </div>
     {tasks?.length ? <Pagination entity="任务" unit="个" page={page} pages={pages} pageSize={pageSize} total={filtered.length} onPage={setPage} onSize={size=>{setPageSize(size);setPage(1)}}/> : null}

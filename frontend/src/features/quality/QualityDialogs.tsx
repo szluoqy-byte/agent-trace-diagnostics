@@ -22,7 +22,7 @@ export function StandardDialog({agent,agents,onClose,onSaved}:Close & {agent:str
   async function save(){
     if(!draft)return
     const updated=await action(()=>put<Standard>('/quality/standard',{agent:selected,...draft}),
-      '验收标准已更新，将用于新建的智能质检任务',setFailure)
+      '验收标准已更新，将用于新建的结果质检任务',setFailure)
     if(updated){onClose();onSaved?.()}
   }
   return <Dialog title="验收标准" onClose={onClose} busy={busy} className="quality-dialog">

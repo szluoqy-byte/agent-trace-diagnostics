@@ -86,7 +86,7 @@ export default function TraceOutcomeDialog({targets,batch=false,onClose,onSaved}
           {outcome === 'failed' ? <OutcomeDeviationField value={deviation} onChange={setDeviation} disabled={busy} shared={batch}/>
             : !batch ? <OptionalText label="业务结果分析" value={analysis} onChange={setAnalysis} disabled={busy}
               maxLength={5000} placeholder="例如，业务方核对了退款回执，金额正确，到账时间仍待确认。"
-              hint="可记录业务方的验收标准、评估结论和依据，最多 5000 字。填写后，智能质检将跳过该轨迹。过程质量评估不使用此分析。"/> : null}
+              hint="可记录业务方的验收标准、评估结论和依据，最多 5000 字。填写后，结果质检将跳过该轨迹。过程质量评估不使用此分析。"/> : null}
           {error ? <p className="error-inline" role="alert">{error}</p> : null}
         </>}
       </div>

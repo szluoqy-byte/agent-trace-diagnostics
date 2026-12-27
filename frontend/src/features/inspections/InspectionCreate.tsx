@@ -5,7 +5,7 @@ import {StandardDialog} from '../quality/QualityDialogs'
 import {Badge,useResource,useWorkspace} from '../../workspace'
 import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from '../tasks/TaskControls'
 import DiagnosisModelField,{useDiagnosisModels} from '../tasks/DiagnosisModelField'
-import {copyName,diagnosisName} from '../tasks/taskNames'
+import {copyName,diagnosisName,taskKindNames} from '../tasks/taskNames'
 import TracePicker from '../traces/TracePicker'
 import TraceOutcomeDialog from '../traces/TraceOutcomeDialog'
 import {businessOutcomes,isAnalyzing} from '../traces/libraryState'
@@ -53,7 +53,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
   const agents=[...new Map(included.flatMap(item=>item.standard_agent&&!item.linear_error?
     [[item.standard_agent,{key:item.standard_agent,name:item.agent_name||'未命名 Agent'}] as const]:[])).values()]
   const skipped=items.length-included.length
-  const suggested=original?copyName(original.name):items.length?diagnosisName(items)+' · 智能质检':'智能质检'
+  const suggested=original?copyName(original.name):(items.length?diagnosisName(items)+' · ':'')+taskKindNames.inspection
   const ready=!!included.length&&!busy&&!editing&&!models.loading
   async function create(start:boolean) {
     if(!ready||!preview||(start&&!models.selected))return
@@ -61,7 +61,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
     const result=await action(()=>post<{id:string}>('/inspection-tasks',{
       name:custom?.trim()||suggested,trace_ids:ids,revision:preview.revision,start,
       model_connection_id:models.selected?.id,prompt_language:language,
-    }),start?'已创建智能质检任务':'已保存质检草稿',setError)
+    }),start?'结果质检任务已创建':'已保存结果质检草稿',setError)
     if(result){if(selection)onCreated();go(inspectionPath(result.id),true)}
   }
   return <>
@@ -82,7 +82,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
           </div>
           {loadError?<p role="alert" className="error-inline">{loadError}</p>:ids.length&&!preview?<p role="status">正在检查业务分析…</p>:null}
           {preview?<>
-            {!included.length?<p className="ws-info" role="status">所选轨迹均已有业务分析，无需智能质检。已确定成败的轨迹可从轨迹库发起诊断。</p>:null}
+            {!included.length?<p className="ws-info" role="status">所选轨迹均已有业务分析，无需结果质检。已确定成败的轨迹可从轨迹库发起轨迹诊断。</p>:null}
             <div className="ws-table-frame ws-surface">
               <div className="ws-table-scroll" tabIndex={0} role="region" aria-label="质检范围明细">
                 <table><thead><tr><th>轨迹 / Agent</th><th>业务结果</th><th>质检安排</th><th>操作</th></tr></thead>
@@ -104,7 +104,7 @@ function CreateForm({selection,onCreated,original}:Props & {original:InspectionT
         </section>
         <section className="ws-surface ws-form-section inspection-settings">
           <h2><span>2</span>质检配置</h2>
-          <p className="ws-info"><ListChecks size={17}/>对照业务目标和实际交付，生成成败建议、分析与原文依据。采纳后写入轨迹库，可直接新建诊断。证据不足时列出待核实项。</p>
+          <p className="ws-info"><ListChecks size={17}/>对照业务目标和实际交付，生成成败建议、分析与原文依据。采纳后写入轨迹库，可直接新建轨迹诊断。证据不足时列出待核实项。</p>
           <div className="ws-model-options">
             <div><DiagnosisModelField label="质检模型" options={models} onChange={setModel} disabled={busy}/></div>
             <PromptLanguage value={language} onChange={setLanguage}/>

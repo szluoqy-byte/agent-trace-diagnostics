@@ -22,11 +22,11 @@ function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport
   if(issue.needs_refresh){
     return <section className="ws-surface discovery-detail" aria-label="问题详情">
       <header><h2>{issue.label}</h2>
-        <p>当前版本有 {rows.length} 条相关诊断，成员与单次发现记录不一致。请更新归组后再为这些证据生成建议。</p>
+        <p>当前版本有 {rows.length} 条相关诊断，成员与单次挖掘记录不一致。请更新归组后再为这些证据生成建议。</p>
         <a href={releaseLink('quality',report.agent,report.current.agent_version,issue.key)}>跟踪问题</a></header>
       <div className="discovery-evidence-title"><h3>当前有效证据</h3></div>
       <div className="discovery-evidence">{rows.map(row=><article className="discovery-case" key={row.id}>
-        <header><h4>{row.title}</h4>{row.discovery_id?<a href={discoveryLink(row.discovery_id,issue.key)}>原发现记录</a>:null}</header>
+        <header><h4>{row.title}</h4>{row.discovery_id?<a href={discoveryLink(row.discovery_id,issue.key)}>原挖掘记录</a>:null}</header>
         <p>{row.summary}</p></article>)}</div>
     </section>
   }
@@ -108,9 +108,9 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
       <div className="quality-title"><h1>共性问题</h1><button className="icon-button" aria-label="刷新共性问题"
         disabled={busy} onClick={refresh}><RefreshCw size={16}/></button></div>
       <div className="ws-actions">
-        {history.length===1?<a className="secondary" title={history[0].name} href={'#/issues/'+history[0].id}>发现记录</a>:
-        history.length>1?<select aria-label="发现记录" value="" className="version-history" onChange={e=>go('/issues/'+e.target.value)}>
-          <option disabled value="">发现记录（{history.length}）</option>
+        {history.length===1?<a className="secondary" title={history[0].name} href={'#/issues/'+history[0].id}>挖掘记录</a>:
+        history.length>1?<select aria-label="挖掘记录" value="" className="version-history" onChange={e=>go('/issues/'+e.target.value)}>
+          <option disabled value="">挖掘记录（{history.length}）</option>
           {history.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
         </select>:null}
         {current.stats.total?<a href={releaseLink('quality',agent,current.agent_version)} className="secondary">质量跟踪</a>:null}

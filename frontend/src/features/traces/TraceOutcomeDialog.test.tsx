@@ -32,7 +32,7 @@ it('saves a business note while leaving the outcome undecided',async()=>{
   const {submit,save,onSaved} = openDialog('unknown')
   expect(submit.disabled).toBe(true)
   fireEvent.click(screen.getByRole('button',{name:/业务结果分析/}))
-  expect(screen.getByText(/智能质检将跳过该轨迹/)).toBeTruthy()
+  expect(screen.getByText(/结果质检将跳过该轨迹/)).toBeTruthy()
   const note = screen.getByRole<HTMLTextAreaElement>('textbox',{name:'业务结果分析'})
   expect(note.maxLength).toBe(5000)
   fireEvent.change(note,{target:{value:'  已提供回执，待查账  '}})

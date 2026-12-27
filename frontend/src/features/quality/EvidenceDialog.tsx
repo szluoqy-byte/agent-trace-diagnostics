@@ -23,7 +23,7 @@ function Comparison({items}:{items:{row:RecordRow;label:string}[]}){
     ['任务要求',r=>r.goal],
     ['实际交付',r=>r.actual],
     ['业务分析',r=>r.analysis?<>{r.adopted?<b>已采纳 · </b>:null}{r.analysis}</>:null],
-    ['智能质检',r=>r.finding?<><b>{r.suggestion?suggestionLabels[r.suggestion]:'质检发现'}
+    ['结果质检',r=>r.finding?<><b>{r.suggestion?suggestionLabels[r.suggestion]:'质检发现'}
       {r.conflict?' · 与业务记录冲突':''}{r.inspection_decision==='modified'?' · 已由人工修正':''}</b>
       {r.finding!==r.actual&&r.finding!==r.analysis?<p>{r.finding}</p>:null}</>:null],
     ['缺少的证据',r=>r.missing],

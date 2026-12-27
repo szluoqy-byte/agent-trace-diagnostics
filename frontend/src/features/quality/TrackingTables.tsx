@@ -68,9 +68,9 @@ export function IssueList({report,params,update}:Props){
         canStart?'已有 '+ready.length+' 条失败诊断可用于归组。':
         analyzed.length?'本次诊断证据不足以归组。请补充或核对诊断。':
         current.rows.some(r=>r.notes.length)?'暂无可归组的证据，请核对关键步骤及对应原文。':
-        '还没有归组结果。核对业务结果后，先诊断失败轨迹，再发现共性问题。'}
+        '还没有归组结果。核对业务结果后，先诊断失败轨迹，再进行共性挖掘。'}
         {!followed&&canStart?<Discover rows={eligible} report={report} primary/>:null}
-        {!followed&&analyzed.length&&!canStart?<a href={discoveryLink(analyzed[0].discovery_id!)}>查看发现任务</a>:null}</div>:null}
+        {!followed&&analyzed.length&&!canStart?<a href={discoveryLink(analyzed[0].discovery_id!)}>查看共性挖掘任务</a>:null}</div>:null}
     </div>
     {activeIssue&&report.comparison?.comparable?<div className="quality-verify" role="status">
       <strong>同一用例复测</strong>{verification(report,activeIssue)}
@@ -108,7 +108,7 @@ function ChooseTraces({report}:{report:TrackingReport}){
 function Discover({rows,report,primary=false}:{rows:RecordRow[];report:TrackingReport;primary?:boolean}){
   if(rows.length>libraryLimit)return <ChooseTraces report={report}/>
   return <button className={primary?'primary small':'secondary small'} title="一起归组当前版本中有有效诊断证据的失败轨迹"
-    onClick={()=>openDiscovery({trace_ids:rows.map(r=>r.id)})}>发现共性问题{primary?'':'（'+rows.length+'）'}</button>
+    onClick={()=>openDiscovery({trace_ids:rows.map(r=>r.id)})}>共性挖掘{primary?'':'（'+rows.length+'）'}</button>
 }
 
 export function NextAction({report}:{report:TrackingReport}){
@@ -119,7 +119,7 @@ export function NextAction({report}:{report:TrackingReport}){
   if(report.comparison?.comparable&&!report.current.stats.unknown)return null
   if(inspectable.length>libraryLimit)return <ChooseTraces report={report}/>
   if(inspectable.length)return <button className="text-button" onClick={()=>openInspection(inspectable.map(r=>r.id))}>
-    新建质检（{inspectable.length}）</button>
+    新建结果质检（{inspectable.length}）</button>
   if(unanswered)return <button className="text-button" onClick={()=>unanswered.inspection_id?inspect(unanswered):viewTrace(unanswered)}>核对业务结果</button>
   return null
 }
@@ -136,7 +136,7 @@ function Actions({rows,report}:{rows:RecordRow[];report:TrackingReport}){
   }
   return <>
     {diagnose.length?<button className="secondary small" title="仅纳入筛选范围内已判定且尚无有效诊断的空闲轨迹"
-      onClick={startDiagnosis}>新建诊断（{diagnose.length}）</button>:null}
+      onClick={startDiagnosis}>新建轨迹诊断（{diagnose.length}）</button>:null}
     {needsGrouping?<Discover rows={eligible} report={report}/>:null}
   </>
 }

@@ -117,7 +117,7 @@ def attach_task_routes(app, store, settings, job_view):
     def require_task(task_id):
         task = store.task(task_id)
         if not task or task['kind'] != 'diagnosis':
-            raise HTTPException(404, '诊断任务不存在')
+            raise HTTPException(404, '轨迹诊断任务不存在')
         return task
 
     def require_run(task_id, run_id, *, writable=False):

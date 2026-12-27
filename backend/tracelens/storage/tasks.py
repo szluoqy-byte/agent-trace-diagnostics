@@ -361,7 +361,7 @@ class TaskStore:
             raise ValueError('该轨迹正在排队或分析，请在分析结束后修改业务结果。')
         if db.execute("SELECT 1 FROM inspection_items WHERE trace_id=? AND status='running' LIMIT 1",
                       (trace_id,)).fetchone():
-            raise ValueError('该轨迹正在智能质检，请在质检结束后编辑业务结果。')
+            raise ValueError('该轨迹正在进行结果质检，请在质检结束后编辑业务结果。')
 
     @staticmethod
     def _update_outcome_deviation(db, trace_id, previous, value):

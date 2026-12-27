@@ -59,7 +59,7 @@ def register_inspections(router, store, settings, checked):
     def saved_config(task_id):
         config = store.inspection_config(task_id)
         if config is None:
-            raise HTTPException(404, '智能质检任务不存在。')
+            raise HTTPException(404, '结果质检任务不存在。')
         return config
 
     def configuration(connection_id, language, *, start=True):
@@ -94,7 +94,7 @@ def register_inspections(router, store, settings, checked):
     def detail(task_id: str):
         report = store.inspection_detail(task_id)
         if not report:
-            raise HTTPException(404, '智能质检任务不存在。')
+            raise HTTPException(404, '结果质检任务不存在。')
         return report
 
     @router.post('/inspection-tasks/{task_id}/start')
@@ -137,7 +137,7 @@ def register_inspections(router, store, settings, checked):
     def trace(task_id: str, trace_id: str):
         source = store.inspection_source(task_id, trace_id)
         if not source:
-            raise HTTPException(404, '该轨迹不属于本次质检任务。')
+            raise HTTPException(404, '该轨迹不属于本次结果质检任务。')
         record = with_analysis_business(require_trace(store, trace_id), source)
         return {'trace': trace_with_source_summary(trace_for_report(record, source))}
 
@@ -145,7 +145,7 @@ def register_inspections(router, store, settings, checked):
     def export(task_id: str):
         report = store.inspection_detail(task_id, for_export=True)
         if not report:
-            raise HTTPException(404, '智能质检任务不存在。')
+            raise HTTPException(404, '结果质检任务不存在。')
         return Response(json.dumps({'schema_version': 1, **report}, ensure_ascii=False, indent=2),
                         media_type='application/json',
                         headers={'Content-Disposition': f'attachment; filename="inspection-{task_id}.json"',

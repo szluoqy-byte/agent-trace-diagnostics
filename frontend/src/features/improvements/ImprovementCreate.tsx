@@ -5,7 +5,7 @@ import {useResource, useWorkspace} from '../../workspace'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
 import {exclusions, fullScope, improvementPath, pendingInScope, type Preview, type Improvement, type ScopeRequest} from './improvements'
 import OptionalText from '../../components/OptionalText'
-import {copyName,displayTaskName,improvementName} from '../tasks/taskNames'
+import {copyName,displayTaskName,improvementName,taskKindNames} from '../tasks/taskNames'
 import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from '../tasks/TaskControls'
 import TracePicker from '../traces/TracePicker'
 import ScopeTable from './ScopeTable'
@@ -37,7 +37,7 @@ function Range({preview}:{preview:Preview}) {
         </table></div>
       </div>
       {preview.included?<p className="muted">
-        {tasks.size>1?'来自 '+tasks.size+' 个诊断任务。':''}
+        {tasks.size>1?'来自 '+tasks.size+' 个轨迹诊断任务。':''}
         {preview.version==='diagnosis-issues-v1'?'只在同一 Agent 的同一版本内按失败机制归组。两条及以上记为共性问题，一条单列为单例。':allCases?'全部纳入的轨迹都参与分析，每个 Agent 最多为 10 个优先问题生成建议。':'每个 Agent 最多抽样 12 条，优先覆盖不同问题。'}
       </p>:null}
       {previous||earlier?<p className="improvement-warning">{previous?`${previous} 条采用上次完成的诊断。`:''}{earlier?`${earlier} 条更早的诊断有人工结论，本次采用当前诊断。`:''}可在轨迹明细核对。</p>:null}
@@ -57,9 +57,9 @@ function SelectDiscovery(){
       <h2>选择已发现的问题</h2>
       <p className="muted">沿用已核对的诊断分组、影响范围和优先级。可以从问题详情为单个问题生成建议。</p>
       {error?<p role="alert">{error}</p>:!tasks?<p role="status">正在读取问题…</p>:
-        !tasks.length?<div className="empty"><p>还没有可用的问题，先从失败诊断中发现问题。</p>
+        !tasks.length?<div className="empty"><p>还没有可用的问题，请先对失败诊断进行共性挖掘。</p>
           <a className="primary" href="#/issues">前往共性问题</a></div>:
-          <table><thead><tr><th>发现任务</th><th>Agent / 版本</th><th>共性问题</th><th>单例</th><th>操作</th></tr></thead>
+          <table><thead><tr><th>共性挖掘任务</th><th>Agent / 版本</th><th>共性问题</th><th>单例</th><th>操作</th></tr></thead>
           <tbody>{tasks.map(t=><tr key={t.id}><td><a href={discoveryLink(t.id)}>{t.name}</a></td>
             <td>{t.agent_versions?.map(v=>v.name+' · '+(v.agent_version||'未标注')).join('、')||'未标注'}</td><td>{t.repeated}</td>
             <td>{t.singletons}</td><td><div className="ws-actions"><a href={discoveryLink(t.id)}>挑选单个问题</a>
@@ -125,7 +125,7 @@ function CreateForm({original,selection,onCreated,discover}:Props & {original:Im
     const ids=preview.records.filter(r=>r.agent_key!==key||r.agent_version===value).map(r=>r.trace_id)
     choose({...scope,trace_ids:ids})
   }
-  const suggested=original?copyName(original.name,true):discover?(subject?subject.slice(0,36)+' · ':'')+(release?release.slice(0,36)+' · ':'')+'共性问题':
+  const suggested=original?copyName(original.name,true):discover?(subject?subject.slice(0,36)+' · ':'')+(release?release.slice(0,36)+' · ':'')+taskKindNames.discovery:
     improvementName(preview?.issues?.length===1?preview.issues[0].label:preview?.discovery_name||subject)
   const name=customName?.trim()||suggested
   const human=preview?.agents.reduce((sum,a)=>sum+a.human,0)??0
@@ -135,7 +135,7 @@ function CreateForm({original,selection,onCreated,discover}:Props & {original:Im
     const response=await action(()=>post<{id:string}>(path,{
       ...scope, revision:preview.revision, name, goal:goal.trim(),
       model_connection_id:models.selected?.id, prompt_language:language, start,
-    }),start?(discover?'共性问题发现任务已创建':'改进建议任务已创建'):'草稿已保存，尚未启动分析',setError)
+    }),start?(discover?taskKindNames.discovery:taskKindNames.improvement)+'任务已创建':'草稿已保存，尚未启动分析',setError)
     if(response){if(selection?.scope.trace_ids&&!selection.scope.source_run_id)onCreated();go(discover?'/issues/'+response.id:improvementPath(response.id),true)}
   }
   return <>
@@ -149,11 +149,11 @@ function CreateForm({original,selection,onCreated,discover}:Props & {original:Im
           {original?<p className="ws-info" title={original.name}>复制自「{displayTaskName(original.name,true)}」，将重新核对证据，保留原报告。</p>:null}
           {!scope&&original?<p className="improvement-warning">历史报告未保存完整轨迹范围，请重新选择轨迹。</p>:null}
           {mixed.map(a=><div className="ws-warning imp-versions" key={a.key}>
-            <span><strong>{a.name} 有多个版本</strong>，请选择一个版本进行归组。其他版本可另行发现。</span>
+            <span><strong>{a.name} 有多个版本</strong>，请选择一个版本进行归组。其他版本可单独挖掘。</span>
             <div className="ws-actions">{a.versions?.map(v=><button type="button" key={v} className="secondary small"
               onClick={()=>chooseVersion(a.key,v)}>{v||'未标注'} · {preview?.records.filter(r=>!r.reason&&r.agent_key===a.key&&r.agent_version===v).length} 条可归组</button>)}</div>
           </div>)}
-          {scope?.discovery_id?<><p className="muted">问题来自 <a href={discoveryLink(scope.discovery_id,scope.issue_keys?.[0])}>{preview?.discovery_name??'共性问题'}</a>。建议复用原分组和优先级，仅引用组内证据。</p>
+          {scope?.discovery_id?<><p className="muted">问题来自 <a href={discoveryLink(scope.discovery_id,scope.issue_keys?.[0])}>{preview?.discovery_name??taskKindNames.discovery}</a>。建议复用原分组和优先级，仅引用组内证据。</p>
           {preview?.issues?<div className="ws-table-frame ws-surface"><div className="ws-table-scroll"><table>
             <thead><tr><th>诊断问题</th><th>Agent</th><th>关联轨迹</th></tr></thead>
             <tbody>{preview.issues.map(i=><tr key={i.key}>
@@ -166,7 +166,7 @@ function CreateForm({original,selection,onCreated,discover}:Props & {original:Im
             {fromTask&&scope?.trace_ids?.length?<button className="text-button" disabled={busy}
               onClick={()=>choose({trace_ids:scope.trace_ids})}>相同轨迹改用最新诊断</button>:null}
           </div></>}
-          {preview?.existing?<p className="ws-info">相同的诊断证据已有发现任务。可直接<a href={discoveryLink(preview.existing.id)}>查看「{preview.existing.name}」</a>，再次启动会单独调用模型。</p>:null}
+          {preview?.existing?<p className="ws-info">相同的诊断证据已有共性挖掘任务。可直接<a href={discoveryLink(preview.existing.id)}>查看「{preview.existing.name}」</a>，再次启动会单独调用模型。</p>:null}
           {loadError?<p role="alert" className="error-inline">{loadError}</p>:preview?scope?.discovery_id?null:<Range preview={preview}/>:scope?<p role="status">正在核对诊断和证据…</p>:null}
           {discover&&preview&&!preview.included?<a href="#/quality">查看业务结果与诊断进度</a>:null}
         </section>
@@ -194,7 +194,7 @@ function CreateForm({original,selection,onCreated,discover}:Props & {original:Im
         {!scope?<p className="muted">请先选择轨迹。</p>:preview?.included&&!fullScope(preview.version)?
           <p className="muted">预计调用模型 {preview.agents.length} 次，重试可能增加调用。</p>:null}
         {error?<p className="error-inline" role="alert">{error}</p>:null}
-        <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label={discover?'开始发现问题':'创建并生成建议'}/>
+        <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label={discover?'开始共性挖掘':'创建并生成建议'}/>
         <p className="ws-help">{discover?'保存时固定诊断与证据。启动后发送任务说明、诊断摘要和事件链、原文节选及同一 Agent 的历史问题名称。验收偏差保留供查阅和生成建议。':'保存时固定证据。启动后发送所选问题、任务说明、验收偏差、诊断摘要和事件链、原文节选及优化目标。'}</p>
       </aside>
     </div>

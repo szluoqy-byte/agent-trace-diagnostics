@@ -60,7 +60,7 @@ export function topic(row:RecordRow,signal?:string){
     detail:row.missing||row.finding}
   if(row.decision==='rejected')return {source:'已驳回',detail:'原诊断已驳回，请核对轨迹或重新分析。'}
   if(row.linear_error)return {source:'记录受限',detail:row.linear_error}
-  return row.outcome==='unknown'?{source:'未判定',detail:'可补充业务结果或发起智能质检。'}:
+  return row.outcome==='unknown'?{source:'未判定',detail:'可补充业务结果或发起结果质检。'}:
     {source:'业务记录',detail:'已有结果标签，尚无分析说明。'}
 }
 
@@ -141,11 +141,11 @@ export function summaryText(report:TrackingReport){
   if(s.unknown&&proposed.length)return '未判定的 '+s.unknown+' 条中，'+proposed.join('、')+'。采纳前不计入成功率。'
   if(s.unknown)return '还有 '+s.unknown+' 条轨迹没有业务判定。先核对业务结果，再评估变化。'
   if(current.rows.some(r=>r.outcome==='failed'&&!r.job_id&&!r.linear_error)){
-    return '先诊断业务失败的轨迹，核对关键步骤，再发现共性问题。'
+    return '先诊断业务失败的轨迹，核对关键步骤，再进行共性挖掘。'
   }
   const remaining=current.rows.filter(r=>r.eligible&&!r.discovery_id).length
   const checks=current.rows.filter(r=>r.notes.length).length
-  if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'待复核的诊断只要有关键步骤原文支持，也可纳入。':'完成问题发现后，可生成改进建议或与历史问题对照。')
+  if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'待复核的诊断只要有关键步骤原文支持，也可纳入。':'完成共性挖掘后，可生成改进建议或与历史问题对照。')
   if(checks)return '有 '+checks+' 条归因待复核，可查看具体原因并核对步骤原文。'
   return current.agent_version?'选择同一 Agent 的另一个版本，逐例验证改善与回退。':'在轨迹库勾选轨迹并设置版本，即可对比不同版本的表现。'
 }
