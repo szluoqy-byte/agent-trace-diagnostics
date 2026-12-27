@@ -392,4 +392,4 @@
 .attribution-check{background:#fff8e9;color:#834f0a;border:1px solid #f4dcad;border-radius:8px;padding:12px 14px;margin-block:12px;font-size:14px;line-height:1.6}
 .attribution-check span{margin-left:10px;color:#805923}
 .attribution-check p{margin:6px 0 0;line-height:1.6}
-.attribution-check .text-button{margin-left:8px}
+.attribution-check .text-button{margin-inline:3px;font-size:inherit}

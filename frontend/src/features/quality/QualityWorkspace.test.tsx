@@ -149,6 +149,20 @@ it('lets the user visit the proposed step and the later execution error',()=>{
 })
 
 
+it('offers grouping while the review reasons still link to each engine step',()=>{
+  const note={code:'different',message:'关键步骤有分歧。TrajDebug-S #8、CHIEF-S #11。',steps:[8,11]}
+  const record=row('case','failed',{job_id:'j',eligible:true,notes:[note]})
+  const r=sample()
+  r.current=version('v1',[record])
+  expect(nextWork(r.current.rows).eligible.map(item=>item.id)).toEqual([record.id])
+  expect(summaryText(r)).toContain('可参与归组')
+  const onJump=vi.fn()
+  render(<AttributionCheck check={undefined} reasons={[note]} onJump={onJump}/>)
+  expect(screen.getByText('待复核原因')).toBeTruthy()
+  fireEvent.click(button('#11'))
+  expect(onJump).toHaveBeenCalledWith({step:11,quote:''})
+})
+
 it('only measures changes on paired cases with two known outcomes',()=>{
   const r=sample()
   r.current=version('v2',[row('same','succeeded'),row('missing','unknown'),row('unpaired','failed')])

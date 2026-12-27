@@ -45,12 +45,16 @@
 .improvement-inventory .imp-with-issues th:first-child { width:25%; }
 .improvement-inventory .imp-with-issues th:nth-child(3) { width:23%; }
 .improvement-inventory .imp-with-issues th:last-child { width:23%; }
+.improvement-inventory .imp-pending th:first-child { width:30%; }
+.improvement-inventory .imp-pending th:last-child { width:41%; }
 .improvement-inventory .ws-table-scroll :is(td,th),.imp-agent-table .ws-table-scroll :is(td,th) {
   font-size:.95em; white-space:normal; overflow-wrap:anywhere; padding-inline:12px; line-height:1.5;
 }
 .improvement-inventory td summary { cursor:pointer; color:var(--accent); margin-top:4px; }
 .improvement-inventory td details p { white-space:pre-wrap; line-height:1.65; margin-top:6px; }
 .improvement-inventory td small { display:block; color:#65738c; margin-top:4px; font-size:.9em; }
+.improvement-inventory td .imp-review-reason { color:#805923; white-space:normal; line-height:1.55; }
+.imp-range .ws-info .text-button { margin-left:6px; font-size:inherit; }
 .improvement-inventory .ws-table-scroll>p { padding:16px; }
 @media(max-height:850px) {
   .imp-range { gap:12px; }

@@ -6,6 +6,7 @@ import {engineForAlgorithm, engineLabel, engines} from '../../branding'
 import { post } from '../../api'
 import type { Job, Message, ReviewData } from '../../types'
 import {modelCriticalStep} from './DiagnosisComparison'
+import AttributionCheck from './AttributionCheck'
 
 export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; messages?:Message[]; onClose:()=>void; onDone:()=>void}) {
   const report = job.result!
@@ -52,6 +53,7 @@ export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; message
   return <Dialog title="人工复核" onClose={onClose} busy={busy}>
     <form onSubmit={event=>{event.preventDefault();void save()}}>
       <div className="modal-body review-form">
+        {!saved&&job.review_status!=='waived'?<AttributionCheck check={report.attribution_check} reasons={job.review_reasons}/>:null}
         <label>复核决定<select value={value.decision} disabled={busy} onChange={event=>chooseDecision(event.target.value)}>
           <option value="confirmed">确认模型结论</option><option value="modified">修改结论</option><option value="rejected">驳回结论</option>
         </select></label>

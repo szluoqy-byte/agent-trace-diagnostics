@@ -474,6 +474,7 @@
 .trace-reanalysis .settings-list{grid-template-columns:72px minmax(0,1fr);font-size:14px;line-height:1.6;gap:12px;margin:0 0 14px;padding-bottom:16px}
 .trace-reanalysis .settings-list dt{color:#65738a}
 .ws-trace-table .ws-row-summary{width:26%;max-width:430px;color:#45516a}
+.ws-trace-table td .ws-review-reason{display:block;margin-top:4px;color:#805923;white-space:nowrap}
 .ws-row-summary span,.ws-table-scroll .ws-trace-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .ws-preview-summary+.ws-table-scroll{max-height:36dvh;overscroll-behavior:contain;scrollbar-width:thin}
 .ws-preview-summary+.ws-table-scroll th{position:sticky;top:0}

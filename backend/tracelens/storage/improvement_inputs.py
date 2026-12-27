@@ -69,11 +69,16 @@ def revision_key(row):
                                   'outcome', 'outdated', 'revision', 'agent_version'))
 
 
+def scope_revision(run_id, keys):
+    # Invalidate previews made under the old rule that excluded review warnings.
+    return source_version([PROMPT_VERSION, 'step-evidence-v2', run_id, *keys])
+
+
 def revision(db, run_id, ids, *, require_current=False):
     keys = [revision_key(row) for row in input_rows(db, run_id, ids, details=False, require_current=require_current)]
     if len(keys) != len(ids):
         raise ValueError('部分轨迹已删除，请重新选择。')
-    return source_version([PROMPT_VERSION, run_id, *keys])
+    return scope_revision(run_id, keys)
 
 
 def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=False):
@@ -88,7 +93,7 @@ def build_scope(db, task_id, run_id, trace_ids, goal='', *, require_current=Fals
     scope = snapshot_for_rows(rows(), goal, inventory=True, include_path=require_current)
     if len(keys) != len(ids):
         raise ValueError('部分轨迹已删除，请重新选择。')
-    token = source_version([PROMPT_VERSION, run_id, *keys])
+    token = scope_revision(run_id, keys)
     return {**scope, 'revision': token, 'source_task_id': task_id, 'source_run_id': run_id}
 
 

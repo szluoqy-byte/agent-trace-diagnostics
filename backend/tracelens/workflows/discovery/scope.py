@@ -6,7 +6,8 @@ from itertools import zip_longest
 import json
 
 from tracelens.trajectories.snapshots import analysis_messages
-from tracelens.diagnosis.review_policy import AGREEMENT_STATES, UNSETTLED_STATES
+from tracelens.diagnosis.evidence import step_references
+from tracelens.diagnosis.review_policy import AGREEMENT_STATES, UNSETTLED_STATES, review_reasons
 from tracelens.diagnosis.synthesis import review_target
 
 
@@ -23,15 +24,15 @@ def clipped(value, limit):
 
 def evidence_at_step(report, step, content):
     runs = report.get('engine_runs') or {}
-    sources = [report.get('synthesis') or {}, report, *(run['report'] for run in runs.values()
-               if run.get('status') == 'completed' and run.get('report'))]
+    synthesis = report.get('synthesis') or {}
+    sources = [synthesis] if synthesis.get('status') == 'completed' else []
+    sources.append(report)
+    sources.extend(run['report'] for run in runs.values() if run.get('status') == 'completed' and run.get('report'))
     for source in sources:
-        refs = list(source.get('evidence') or [])
-        refs.extend(trigger['commitment'] for trigger in source.get('triggers', []) if trigger.get('commitment'))
-        refs.extend(ref for item in source.get('instances', []) for ref in item.get('lifecycle_evidence', []))
-        for ref in refs:
+        for ref in step_references(source):
             quote = ref.get('quote')
-            if ref.get('step') == step and ref.get('original_matched') and quote and quote.strip() and quote in content:
+            if (ref.get('step') == step and ref.get('original_matched') and isinstance(quote, str)
+                    and quote.strip() and quote in content):
                 return quote[:600]
     return None
 
@@ -72,8 +73,8 @@ def collect_case(data, report, review, *, include_path=False):
         return 'rejected', None
     messages = analysis_messages(data, report)
     human_conclusion = decision in HUMAN
-    if not human_conclusion and (report.get('attribution_check') or {}).get('needs_review'):
-        return 'pending_review', None
+    # Review warnings affect confidence, not admission. Verify the chosen step
+    # against the actual diagnosis input even when every engine agrees.
     conclusion = review if human_conclusion else review_target(report, step_count=len(messages), outcome=data['outcome'])[0]
     step = conclusion.get('critical_step')
     if type(step) is not int or not 0 <= step < len(messages):
@@ -91,10 +92,10 @@ def collect_case(data, report, review, *, include_path=False):
     comparison = (report.get('comparison') or {}).get('state')
     if human_conclusion:
         source = decision
+    elif comparison in UNSETTLED_STATES or (report.get('attribution_check') or {}).get('needs_review'):
+        source = 'ai_unsettled'
     elif comparison in AGREEMENT_STATES:
         source = 'ai_agreed'
-    elif comparison in UNSETTLED_STATES:
-        source = 'ai_unsettled'
     else:
         source = 'ai'
     context = diagnosis_path(report, messages, step) if include_path and not human_conclusion else ''
@@ -178,8 +179,12 @@ def snapshot_for_rows(rows, goal, *, inventory=False, include_path=False):
         else:
             data = json.loads(row['data'])
             data['outcome'] = row['outcome']
-            state, case = collect_case(data, json.loads(row['report'] or '{}'), json.loads(row['review'] or '{}'),
-                                       include_path=include_path)
+            report = json.loads(row['report'] or '{}')
+            review = json.loads(row['review'] or '{}')
+            state, case = collect_case(data, report, review, include_path=include_path)
+            # Keep the explanation in the UI snapshot, outside the model samples.
+            if inventory and not review and (reasons := review_reasons(report)):
+                record['review_reasons'] = reasons
         if case is None:
             record['reason'] = state
             exclusions[state] += 1

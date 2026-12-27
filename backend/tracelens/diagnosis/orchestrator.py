@@ -7,6 +7,7 @@ from tracelens.model_runtime.errors import ModelError
 from tracelens.trajectories.registry import prepare_failure_trace
 from tracelens.observability import log_event, log_exception, log_scope
 from .attribution_check import check_attribution
+from .evidence import root_evidence
 from .modes import MODE_ENGINES
 from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
@@ -18,14 +19,6 @@ from .synthesis import synthesize
 
 
 FAILURE = "该引擎运行失败，请重试。"
-
-
-def root_evidence(report):
-    root = (report.get("attribution") or {}).get("critical_step")
-    references = [*report.get("evidence", [])]
-    references.extend(trigger["commitment"] for trigger in report.get("triggers", []) if trigger.get("commitment"))
-    references.extend(item for row in report.get("instances", []) for item in row.get("lifecycle_evidence", []))
-    return [item for item in references if root is not None and item.get("step") == root and item.get("original_matched")]
 
 
 def compare_results(trace, runs):

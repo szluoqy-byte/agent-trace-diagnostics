@@ -160,7 +160,8 @@ function DiagnosisCells({row}:{row:TaskRow}) {
   return <>
     <td>{!current?'—':row.critical_step!=null?<strong>#{row.critical_step}</strong>:<span className="muted">未定位</span>}</td>
     <td className="ws-row-summary">{current&&row.summary?<span title={row.summary}>{row.summary}</span>:'—'}</td>
-    <td>{completed?<Badge value={review}>{reviewStatus[review]??'待复核'}</Badge>:'—'}</td>
+    <td>{completed?<><Badge value={review}>{reviewStatus[review]??'待复核'}</Badge>
+      {review==='pending'&&row.review_reason?<small className="ws-review-reason">{row.review_reason}</small>:null}</>:'—'}</td>
   </>
 }
 

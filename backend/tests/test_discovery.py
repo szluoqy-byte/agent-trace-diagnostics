@@ -13,6 +13,7 @@ from test_trajdebug import provider
 from tracelens.config import Settings
 from tracelens.main import create_app
 from tracelens.quality.standards import agent_key
+from tracelens.workflows.discovery.scope import collect_case
 
 DISCOVER = '/api/discovery-tasks'
 ADVICE = '/api/improvement-tasks'
@@ -44,6 +45,69 @@ def create(client, path, scope, **extra):
     response = client.post(path, json=prepare(client, path, scope, **extra))
     assert response.is_success, response.text
     return path + '/' + response.json()['id']
+
+
+@pytest.mark.parametrize('compressed', [True, False])
+def test_pending_review_does_not_block_discovery_or_tracking(work, compressed):
+    app, store, calls, _ = work
+    client = TestClient(app)
+    trace = otel_trace()
+    tid, job, source = diagnosed(client, store, trace, '未校验状态')
+    raw = store.job(job)['result']
+    original = raw.pop('evidence')
+    raw.update({
+        'algorithm': 'TrajDebug',
+        'comparison': {'state': 'same_step', 'primary': 'trajdebug', 'engines': ['trajdebug', 'chief']},
+        'engine_runs': {'trajdebug': {'status': 'completed'}, 'chief': {'status': 'completed', 'report': {
+            'attribution': raw['attribution'], 'evidence': original}}},
+        'attribution_check': {'version': 1, 'needs_review': True, 'layer': '工具执行', 'notes': [
+            {'code': 'incomplete_evidence', 'message': '原文引用有缺口', 'steps': [0]}]},
+        'synthesis': {'status': 'completed', 'critical_step': 0, 'summary': '未校验状态'},
+    })
+    if compressed:
+        raw['instances'] = [{'lifecycle_evidence': [
+            {'step': 0, 'source_kind': 'compressed', 'original_matched': False, 'quote': '压缩文本'}]}]
+    store.update(job, status='completed', result=raw)
+    row, = store.run_rows(source['source_run_id'])
+    assert row['review_status'] is None and '原文' in row['review_reason']
+    detail = client.get('/api/jobs/' + job).json()
+    reasons = detail['review_reasons']
+    assert detail['review_status'] is None and reasons[0]['steps'] == [0]
+    assert 'TrajDebug-S' in reasons[0]['message']
+    assert ('压缩文本' if compressed else '没有提供') in reasons[0]['message']
+    assert 'review_reasons' not in detail['result'] and 'review_reasons' not in store.job(job)['result']
+    for scope in (source, {'trace_ids': [tid]}):
+        preview = client.post(DISCOVER + '/preview', json=scope).json()
+        assert preview['included'] == 1 and preview['exclusions'] == {}
+        record, = preview['records']
+        assert record['source'] == 'ai_unsettled' and record['review_reasons'] == reasons
+    row, = report(client)['current']['rows']
+    assert row['eligible'] and row['notes'] == reasons
+    assert not calls
+    path = create(client, DISCOVER, source)
+    with TestClient(app) as client:
+        result = finished(client, path)
+        assert result['status'] == 'completed'
+        case, = payloads(calls)[0]['cases']
+        assert case['quote'] == original[0]['quote'] and 'review_reasons' not in case
+        assert report(client)['current']['rows'][0]['issues']
+    assert store.reviews(job) == []
+
+
+def test_review_warning_does_not_grant_admission_without_original_step_evidence():
+    data = {'outcome': 'failed', 'messages': [{'content': '原文'}, {'content': '其他步骤'}],
+            'agent_identity': {'name': 'test'}}
+    raw = {'schema_version': 2, 'attribution': {'critical_step': 0, 'summary': '失败'},
+           'attribution_check': {'needs_review': True}}
+    for ref in ({'step': 0, 'quote': '压缩文本', 'original_matched': False},
+                {'step': 0, 'quote': '其他步骤', 'original_matched': True},
+                {'step': 1, 'quote': '原文', 'original_matched': True}):
+        assert collect_case(data, {**raw, 'evidence': [ref]}, {})[0] == 'missing_evidence'
+    assert collect_case(data, {**raw, 'attribution': {'critical_step': None}}, {})[0] == 'missing_step'
+    raw['synthesis'] = {'status': 'completed', 'evidence': [{'step': 0, 'quote': '原文', 'original_matched': True}]}
+    assert collect_case(data, raw, {})[0] == 'included'
+    assert collect_case(data, raw, {'decision': 'rejected'})[0] == 'rejected'
+    assert collect_case({**data, 'agent_identity': None}, raw, {})[0] == 'unknown_agent'
 
 
 def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):

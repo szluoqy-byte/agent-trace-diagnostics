@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 
+from tracelens.diagnosis.review_policy import review_reasons
 from tracelens.diagnosis.synthesis import review_target
 from tracelens.trajectories.execution_model import execution_trace
 from tracelens.trajectories.snapshots import analysis_messages
@@ -80,7 +81,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
     if valid:
         concluded = (decision if review in HUMAN else
                      review_target(report, step_count=len(analysis_messages(data, report)), outcome=outcome)[0])
-    notes = warning.get('notes', []) if valid and review not in HUMAN else []
+    notes = review_reasons(report) if valid and review not in HUMAN else []
     row = {
         'id': trace_id, 'title': clipped(data.get('title'), 250), 'agent': agent_key(identity),
         'agent_version': data.get('agent_version', ''), 'agent_name': identity.get('name') or '未识别 Agent', 'input_format': input_format,
@@ -96,7 +97,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
         'conclusion_source': '人工结论' if review in HUMAN else '诊断建议',
         'category': clipped(concluded.get('category'), 120), 'summary': clipped(concluded.get('summary'), 480),
         'step': concluded.get('critical_step'), 'notes': notes, 'layer': warning.get('layer') if valid else None,
-        'eligible': valid and not notes and collect_case(data, report, decision)[0] == 'included',
+        'eligible': valid and collect_case(data, report, decision)[0] == 'included',
         'metrics': performance(data, report),
         'covered': bool(inspection or valid or report.get('process_quality')),
     }

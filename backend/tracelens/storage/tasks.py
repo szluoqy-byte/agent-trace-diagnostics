@@ -5,7 +5,7 @@ import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
-from tracelens.diagnosis.review_policy import review_status, valid_review_step
+from tracelens.diagnosis.review_policy import review_label, review_status, valid_review_step
 from tracelens.diagnosis.synthesis import participating_attributions, resolve_synthesis, review_target
 from tracelens.contracts import Review
 from tracelens.trajectories.models import LEGACY_SOURCES, Trajectory
@@ -759,6 +759,7 @@ class TaskStore:
              json_extract(v.data,'$.decision') review_status,
              json_extract(j.result,'$.comparison.state') comparison_state,
              json_extract(j.result,'$.attribution_check.needs_review') attribution_warning,
+             json_extract(j.result,'$.attribution_check.notes[0].code') warning_code,
              json_extract(j.result,'$.comparison.primary') comparison_primary,
              json_extract(j.result,'$.comparison.engines') comparison_engines,
              json_extract(j.result,'$.synthesis.status') synthesis_status,
@@ -779,6 +780,7 @@ class TaskStore:
         for row in rows:
             comparison_state = row.pop('comparison_state')
             needs_review = row.pop('attribution_warning')
+            warning_code = row.pop('warning_code')
             primary = row.pop('comparison_primary')
             participants = row.pop('comparison_engines')
             synthesis_status = row.pop('synthesis_status')
@@ -795,6 +797,8 @@ class TaskStore:
             row['step_pending_review'] = False
             if row['diagnosis'] != 'completed' or row['outcome'] != 'failed':
                 continue
+            if not row['review_status']:
+                row['review_reason'] = review_label(comparison_state, warning_code)
             if review:
                 chosen = json.loads(review)
             elif comparison_state and comparison_state != 'succeeded':

@@ -5,13 +5,12 @@ import {releaseLink} from '../traces/versions'
 import {taskLabel,type RecordRow,type TrackingReport} from '../quality/quality'
 
 function explanation(row:RecordRow){
-  if(row.notes.length)return row.notes.map(n=>n.message).join(' ')
   if(row.decision==='rejected')return '原诊断已驳回，请核对原文或重新诊断。'
   if(row.linear_error)return row.linear_error
   if(isAnalyzing(row.diagnosis))return '正在诊断，完成后请刷新。'
   if(!row.job_id)return row.diagnosis==='outdated'?'业务结果已变更，需要重新诊断。':'还没有可用的失败诊断。'
   if(row.discovery_id)return '已分析，现有证据不足以确定失败机制。'
-  if(row.eligible)return '已有可用诊断，尚未在这个版本归组。'
+  if(row.eligible)return '关键步骤有原文支持，可参与归组。'
   return '缺少入口 Agent、有效归因或可核对的步骤原文。'
 }
 
@@ -38,12 +37,12 @@ export default function Ungrouped({report}:{report:TrackingReport}){
           <tbody>{rows.map(row=><tr key={row.id}>
             <td title={row.title}>{taskLabel(row)}</td>
             <td>{row.summary||'—'}</td>
-            <td>{explanation(row)}</td>
+            <td>{explanation(row)}{row.notes.map(n=><p key={n.code} className="quality-warning">待复核原因 · {n.message}</p>)}</td>
             <td><button className="text-button" onClick={()=>inspect(row)}>
               {row.notes.length?'核对归因':row.job_id?'查看诊断':'查看原文'}</button></td>
           </tr>)}</tbody>
         </table></div>
-        <p>补齐诊断或核对归因后，可回到此版本重新发现问题。</p>
+        <p>已有有效步骤和原文证据的诊断可直接参与归组。人工确认或修改结论后，可重新发现问题。</p>
       </div>
       <footer><a className="secondary" href={releaseLink('quality',agent,current.agent_version)+'&business=failed'}>查看全部失败</a>
         <button className="primary" onClick={()=>setOpen(false)}>返回问题列表</button></footer>

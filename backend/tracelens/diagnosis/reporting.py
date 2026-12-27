@@ -1,11 +1,11 @@
 """Human-readable export; the raw model output is exported separately unchanged."""
 
 from .synthesis import LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS, preferred_report, project_synthesis, review_target
-from .review_policy import AGREEMENT_STATES, review_status
+from .modes import ENGINE_LABELS
+from .review_policy import AGREEMENT_STATES, review_reasons, review_status
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
 REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
-ENGINE_LABELS = {"trajdebug": "TrajDebug-S", "agentdebugx": "AgentDebugX-S", "chief": "CHIEF-S"}
 COMPARISON_LABELS = {
     "aligned": "同一步骤，各路均有原文引用",
     "same_step": "同一步骤，原文引用有缺口",
@@ -75,10 +75,11 @@ def markdown_report(trace, job, reviews, feedback=None):
     step_summary = legacy_step_summary(result, synthesis)
     check = result.get("attribution_check") or {}
     status = review_status(comparison.get("state"), final.get("decision"), needs_review=check.get("needs_review"))
-    if check.get("notes"):
+    reasons = review_reasons(result)
+    if reasons:
         lines += ["## 原诊断的归因核验提示", ""]
-        for note in check["notes"]:
-            lines.append("- " + note["message"] + " " + "、".join(f"#{step}" for step in note["steps"]))
+        for note in reasons:
+            lines.append("- " + note["message"])
         lines.append("")
     if reviews or "critical_step" not in synthesis:
         lines += ["## 当前结论", "", final["summary"],

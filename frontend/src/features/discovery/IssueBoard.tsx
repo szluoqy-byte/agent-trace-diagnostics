@@ -9,8 +9,9 @@ const rank={high:0,medium:1,low:2}
 type Issue=ProblemGroup & {issue_key:string;agent:AgentGroup;cases:Sample[]}
 
 export function published(report:Improvement):Issue[]{
+  const reasons=new Map(report.snapshot.records?.map(r=>[r.trace_id,r.review_reasons]))
   return report.snapshot.agents.flatMap(agent=>{
-    const samples=new Map(agent.samples.map(s=>[s.id,s]))
+    const samples=new Map(agent.samples.map(s=>[s.id,{...s,review_reasons:reasons.get(s.trace_id)}]))
     return (report.results[agent.key]?.groups??[]).flatMap(group=>group.issue_key?
       [{...group,issue_key:group.issue_key,agent,cases:group.member_ids.flatMap(ref=>samples.get(ref)??[])}]:[])
   }).sort((a,b)=>rank[a.priority]-rank[b.priority]||b.cases.length-a.cases.length)
@@ -25,6 +26,7 @@ function Evidence({sample,report,issue,index}:{sample:Sample;report:Improvement;
     </header>
     {sample.task_description&&sample.task_description!==sample.title?<p className="discovery-goal">{sample.task_description}</p>:null}
     <p className="discovery-diagnosis">{sample.summary}</p>
+    {sample.review_reasons?.map(note=><p key={note.code} className="discovery-goal">待复核原因 · {note.message}</p>)}
     {sample.diagnosis_path?<p className="discovery-goal">诊断事件链 · {sample.diagnosis_path}</p>:null}
     <details open={issue.cases.length===1}>
       <summary>核对业务偏差与步骤原文</summary>
@@ -67,7 +69,7 @@ export function IssueDetail({issue,report,versionTotal}:{issue:Issue;report:Impr
     <div className="discovery-evidence-title"><h3>诊断证据</h3>
       <span>人工结论 {human} 条 · AI 诊断 {count-human} 条</span></div>
     <div className="discovery-evidence" tabIndex={0} role="region" aria-label="关联诊断证据">
-      {unsettled?<p className="improvement-warning">{unsettled} 条诊断存在分歧或结果不完整，交接前请核对原始步骤。</p>:null}
+      {unsettled?<p className="improvement-warning">{unsettled} 条诊断存在分歧或归因疑点，交接前请核对原始步骤。</p>:null}
       {issue.cases.slice(0,limit).map((s,index)=><Evidence key={s.id} sample={s} index={index} report={report} issue={issue}/>)}
       {count>limit?<button className="text-button" onClick={()=>setLimit(limit+12)}>继续查看其余 {count-limit} 条</button>:null}
     </div>

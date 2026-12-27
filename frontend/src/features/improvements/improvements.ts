@@ -1,7 +1,9 @@
 import type {AdviceRef} from '../discovery/navigation'
+import type {ReviewReason} from '../../types'
 
 export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
-export const sources = {confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 分歧或结果不完整'}
+export const sources = {confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 待核对'}
+export const pendingInScope = (row:ScopeRecord) => !row.reason && !!row.review_reasons?.length
 export const exclusions: Record<string,string> = {
   succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
   rejected:'归因已驳回', pending_review:'待人工复核', missing_step:'缺少关键步骤',
@@ -18,6 +20,7 @@ export type ScopeRecord = {
   trace_id:string; title:string; job_id?:string|null; task_id?:string|null; task_name?:string|null
   agent_version?:string; agent_name?:string|null; agent_key?:string; reason?:string; step?:number; summary?:string
   source?:keyof typeof sources; using_previous?:number; earlier_review?:number
+  review_reasons?:ReviewReason[]
 }
 export type Sample = ScopeRecord & {
   id:string; step:number; quote:string; summary:string; quote_kind?:string; task_description?:string; outcome_deviation?:string; diagnosis_path?:string

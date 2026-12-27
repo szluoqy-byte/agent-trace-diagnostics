@@ -4,6 +4,22 @@ This is display metadata, never a filter on upstream triggers or attribution.
 """
 
 
+def step_references(report):
+    """Yield the evidence channels used to substantiate an engine's selected step."""
+    yield from report.get("evidence") or []
+    for trigger in report.get("triggers") or []:
+        if trigger.get("commitment"):
+            yield trigger["commitment"]
+    for row in report.get("instances") or []:
+        yield from row.get("lifecycle_evidence") or []
+
+
+def root_evidence(report):
+    root = (report.get("attribution") or {}).get("critical_step")
+    return [ref for ref in step_references(report)
+            if root is not None and ref.get("step") == root and ref.get("original_matched")]
+
+
 def evidence_field(message, start, end):
     for field in message.evidence_fields:
         if field["start"] <= start and end <= field["end"]:

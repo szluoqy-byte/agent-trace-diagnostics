@@ -132,7 +132,8 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
             <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
               : complete ? '本次分析没有可展示的结论。' : job ? '分析完成后将在这里展示结果。' : '该轨迹尚未分析。'}</p>
           </div>}
-        {complete&&!review?<AttributionCheck check={report?.attribution_check} onJump={onJump}/>:null}
+        {complete&&!review&&!job.business_outdated&&!job.review_status?
+          <AttributionCheck check={report?.attribution_check} reasons={job.review_reasons} onJump={onJump}/>:null}
         {evidence.length ? <details className="trace-overview-evidence" open={!diagnosis?.causal_chain?.length}>
             <summary>关键证据</summary>
             <ol>{evidence.map(({number,item})=>{

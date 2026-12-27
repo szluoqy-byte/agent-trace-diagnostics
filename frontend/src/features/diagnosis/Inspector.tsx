@@ -165,7 +165,7 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
           id={activeEngines.length ? `inspection-engine-panel-${engine}` : undefined}
           aria-labelledby={activeEngines.length ? `inspection-engine-tab-${engine}` : undefined}>
           {overview && combined ? (
-            <DiagnosisComparison report={combined} onJump={onJump} onEngine={selectEngine}
+            <DiagnosisComparison report={combined} onJump={onJump} onEngine={selectEngine} reviewReasons={job?.review_reasons}
               reviewWaived={reviewWaived} outdated={job?.business_outdated} review={job?.reviews?.[0]?.data}/>
           ) : details}
         </div>

@@ -22,18 +22,38 @@ const report = {id:'r', name:'专项', config:{}, available_jobs:['j'], status:'
   results:{a:{status:'partial', discarded:1, suggestions:[suggestion, {...suggestion,problem:'重复提交'}]},
     b:{status:'completed', suggestions:[]}}}
 
-function show(create=false, available=true) {
+function show(create=false, available=true, discoveryPreview?:unknown) {
   vi.mocked(api).mockImplementation(async path=>path==='/model-configurations'
-    ? {items:[{id:'a',name:'A',model:'unit',is_default:true}]}:path.endsWith('/preview')?preview:
+    ? {items:[{id:'a',name:'A',model:'unit',is_default:true}]}:path.endsWith('/preview')?discoveryPreview??preview:
       {...report,available_jobs:available?['j']:[]})
   const go=vi.fn()
   render(<WorkspaceContext value={{config:null,busy:false,version:0,refresh:vi.fn(),notify:vi.fn(),go,
     action:async work=>work(),openSettings:vi.fn()}}>
-    {create?<ImprovementCreate selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>:
+    {create?<ImprovementCreate discover={!!discoveryPreview} selection={{scope:{trace_ids:['t']},back:'/library'}} onCreated={vi.fn()}/>:
       <ImprovementDetail id="r" params={new URLSearchParams()}/>}
   </WorkspaceContext>)
   return go
 }
+
+it('shows pending reviews inside the included discovery scope, separately from exclusions',async()=>{
+  const reason='各引擎均指向步骤 #2，但 TrajDebug-S 的引用只匹配到压缩文本。'
+  show(true,true,{version:'diagnosis-issues-v1',revision:'v',included:2,total:3,failed:3,exclusions:{missing_evidence:1},
+    agents:[{key:'a',name:'客服',count:2,human:1}],records:[
+      {trace_id:'pending',job_id:'job-2',title:'调用异常',source:'ai_unsettled',
+        review_reasons:[{code:'incomplete_evidence',message:reason,steps:[2]}]},
+      {trace_id:'confirmed',title:'已核实异常',source:'confirmed'},
+      {trace_id:'missing',title:'无证据',reason:'missing_evidence'},
+    ]})
+  fireEvent.click(await screen.findByRole('button',{name:'查看复核原因'}))
+  expect(screen.getByText('已纳入')).toBeTruthy()
+  expect(screen.getByText(reason)).toBeTruthy()
+  expect(screen.getByRole('link',{name:'调用异常'}).getAttribute('href')).toContain('analysis=job-2')
+  expect(screen.queryByText('已核实异常')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'未纳入 1'}))
+  expect(screen.getByText('缺少关键步骤原文证据')).toBeTruthy()
+  expect(screen.queryByText('调用异常')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
 
 it('previews eligible, human and sampled counts then submits the selected scope and revision', async () => {
   vi.mocked(post).mockResolvedValue({id:'created'})

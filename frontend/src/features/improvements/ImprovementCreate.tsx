@@ -3,7 +3,7 @@ import {RefreshCw, Plus} from 'lucide-react'
 import {api,post} from '../../api'
 import {useResource, useWorkspace} from '../../workspace'
 import DiagnosisModelField, {useDiagnosisModels} from '../tasks/DiagnosisModelField'
-import {exclusions, fullScope, improvementPath, type Preview, type Improvement, type ScopeRequest} from './improvements'
+import {exclusions, fullScope, improvementPath, pendingInScope, type Preview, type Improvement, type ScopeRequest} from './improvements'
 import OptionalText from '../../components/OptionalText'
 import {copyName,displayTaskName,improvementName} from '../tasks/taskNames'
 import {PromptLanguage,TaskCreateHeader,TaskNameField,TaskSubmit} from '../tasks/TaskControls'
@@ -13,7 +13,8 @@ import {discoveryLink,adviceLink} from '../discovery/navigation'
 import type {AnalysisTask} from '../../workspace'
 
 function Range({preview}:{preview:Preview}) {
-  const [view,setView]=useState<'agents'|'all'|'excluded'>(preview.included?'agents':'excluded')
+  const [view,setView]=useState<'agents'|'all'|'pending'|'excluded'>(preview.included?'agents':'excluded')
+  const pending=preview.records.filter(pendingInScope).length
   const allCases=fullScope(preview.version)
   const previous=preview.records.filter(r=>!r.reason && r.using_previous).length
   const earlier=preview.records.filter(r=>!r.reason && r.earlier_review).length
@@ -22,9 +23,13 @@ function Range({preview}:{preview:Preview}) {
     <div className="ws-segments imp-switch" role="group" aria-label="查看分析范围">
       <button type="button" className={view==='agents'?'active':''} aria-pressed={view==='agents'} onClick={()=>setView('agents')}>按 Agent</button>
       <button type="button" className={view==='all'?'active':''} aria-pressed={view==='all'} onClick={()=>setView('all')}>轨迹明细</button>
+      {pending?<button type="button" className={view==='pending'?'active':''} aria-pressed={view==='pending'}
+        onClick={()=>setView('pending')}>待复核 {pending}</button>:null}
       <button type="button" className={view==='excluded'?'active':''} aria-pressed={view==='excluded'} onClick={()=>setView('excluded')}>未纳入 {preview.total-preview.included}</button>
     </div>
     {!preview.included?<p role="status" className="improvement-warning">暂无可用证据。请选择业务失败、已完成诊断且有可核对证据和 Agent 的轨迹。</p>:null}
+    {pending&&view!=='excluded'?<p className="ws-info">已纳入的轨迹中有 {pending} 条待人工复核。关键步骤有原文支持，可参与归组。
+      {view!=='pending'?<button type="button" className="text-button" onClick={()=>setView('pending')}>查看复核原因</button>:null}</p>:null}
     {view==='agents'?<>
       <div className="ws-table-frame ws-surface imp-agent-table">
         <div className="ws-table-scroll"><table><thead><tr><th>Agent</th><th>版本</th><th>纳入</th><th>人工结论</th><th>AI 结论</th>{!allCases&&<th>抽样</th>}</tr></thead>

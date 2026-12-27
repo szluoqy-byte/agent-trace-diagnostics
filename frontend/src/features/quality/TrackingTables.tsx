@@ -67,7 +67,7 @@ export function IssueList({report,params,update}:Props){
       {!visible.length?<div className="quality-empty">{followed?'点击问题旁的星标，即可跨版本关注。':
         canStart?'已有 '+ready.length+' 条失败诊断可用于归组。':
         analyzed.length?'本次诊断证据不足以归组。请补充或核对诊断。':
-        current.rows.some(r=>r.notes.length)?'先核对归因和原文，再发现共性问题。':
+        current.rows.some(r=>r.notes.length)?'暂无可归组的证据，请核对关键步骤及对应原文。':
         '还没有归组结果。核对业务结果后，先诊断失败轨迹，再发现共性问题。'}
         {!followed&&canStart?<Discover rows={eligible} report={report} primary/>:null}
         {!followed&&analyzed.length&&!canStart?<a href={discoveryLink(analyzed[0].discovery_id!)}>查看发现任务</a>:null}</div>:null}

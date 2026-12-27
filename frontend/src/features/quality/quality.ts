@@ -1,4 +1,5 @@
 import type {AgentOption} from '../../workspace'
+import type {ReviewReason} from '../../types'
 import type {LibrarySelection} from '../traces/libraryState'
 import type {AdviceRef} from '../discovery/navigation'
 import {businessOutcomes} from '../traces/libraryState'
@@ -9,11 +10,10 @@ export type TrackedIssue = {
   advice?:AdviceRef|null;needs_refresh?:boolean;source_version?:string
   key:string;label:string;count:number;previous:number;observed:number;previous_observed:number;followed:boolean}
 export type Occurrence = {key:string;label:string;detail:string;source:string;step?:number|null}
-export type Note = {code:string;message:string;steps:number[]}
 export type RecordRow = LibrarySelection & {
   outcome:Outcome;agent:string;agent_name:string;analysis:string;goal:string;actual:string;finding:string;missing:string
   inspection_id:string|null;inspection_decision?:string|null;suggestion:Outcome|null;conflict:boolean;adopted:boolean
-  job_id:string|null;discovery_id?:string;summary:string;category:string;layer:string|null;notes:Note[];issues:Occurrence[]
+  job_id:string|null;discovery_id?:string;summary:string;category:string;layer:string|null;notes:ReviewReason[];issues:Occurrence[]
   decision:string|null;step:number|null;eligible:boolean;conclusion_source:string;covered:boolean
   metrics:Partial<Record<MetricKey,number>>
 }
@@ -51,7 +51,7 @@ export function taskLabel(row:RecordRow){
 export function topic(row:RecordRow,signal?:string){
   const issue=signal?row.issues.find(i=>i.key===signal):undefined
   if(issue)return issue
-  if(row.notes.length)return {source:'归因核验',detail:row.notes[0].message}
+  if(row.notes.length&&!(row.eligible&&row.summary))return {source:'归因核验',detail:row.notes[0].message}
   if(row.inspection_decision==='deferred'&&row.finding)return {source:'已暂缓',detail:row.finding}
   if(row.summary)return {source:row.conclusion_source,detail:row.summary}
   if(row.analysis)return {source:row.adopted?'已采纳':'业务分析',detail:row.analysis}
@@ -143,10 +143,10 @@ export function summaryText(report:TrackingReport){
   if(current.rows.some(r=>r.outcome==='failed'&&!r.job_id&&!r.linear_error)){
     return '先诊断业务失败的轨迹，核对关键步骤，再发现共性问题。'
   }
-  const checks=current.rows.filter(r=>r.notes.length).length
-  if(checks)return '有 '+checks+' 条归因需要核对。查看对应步骤后再发现问题。'
   const remaining=current.rows.filter(r=>r.eligible&&!r.discovery_id).length
-  if(remaining)return '有 '+remaining+' 条失败诊断尚未归组。完成问题发现后，可生成改进建议或与历史问题对照。'
+  const checks=current.rows.filter(r=>r.notes.length).length
+  if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'待复核的诊断只要有关键步骤原文支持，也可纳入。':'完成问题发现后，可生成改进建议或与历史问题对照。')
+  if(checks)return '有 '+checks+' 条归因待复核，可查看具体原因并核对步骤原文。'
   return current.agent_version?'选择同一 Agent 的另一个版本，逐例验证改善与回退。':'在轨迹库勾选轨迹并设置版本，即可对比不同版本的表现。'
 }
 
@@ -171,7 +171,7 @@ export function reportMarkdown(report:TrackingReport){
   const checks=current.rows.filter(r=>r.notes.length)
   if(checks.length){
     lines.push('','## 需要核对的归因','',...checks.map(row=>'- '+clean(row.title)+' · '+
-      row.notes.map(note=>clean(note.message)+' '+note.steps.map(step=>'#'+step).join('、')).join(' ')))
+      row.notes.map(note=>clean(note.message)).join(' ')))
   }
   lines.push('',
     '## 诊断问题','','| Agent | 问题 | 问题类型 | 当前版本命中 / 已比对 | 基准命中 / 已比对 | 问题编号 |','| --- | --- | --- | ---: | ---: | --- |',

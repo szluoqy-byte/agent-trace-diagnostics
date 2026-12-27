@@ -9,7 +9,7 @@ from pydantic import Field
 from tracelens.contracts import Contract, Review
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.trajectories.snapshots import trace_for_report
-from tracelens.diagnosis.review_policy import active_reviews, job_review_status, valid_review_step
+from tracelens.diagnosis.review_policy import active_reviews, job_review_status, review_reasons, valid_review_step
 from tracelens.diagnosis.synthesis import project_synthesis, review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
 from tracelens.diagnosis.reporting import markdown_report
@@ -45,7 +45,10 @@ def job_detail(store, job_id: str, *, library_view=False):
     if result and result.get('comparison'):
         trace = with_analysis_business(require_trace(store, current['trace_id']), current)['data']
         result = project_synthesis(result, step_count=len(trace['messages']), outcome=trace['outcome'])
-    return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': job_review_status(current, reviews),
+    status = job_review_status(current, reviews)
+    reasons = review_reasons(result) if current['status'] == 'completed' and result and not status else []
+    return {**current, 'result': public_report(result), 'reviews': reviews, 'review_status': status,
+            'review_reasons': reasons,
             'feedback': store.completed_feedback(job_id),
             'read_only': read_only, 'business_outdated': library_view and store.job_business_outdated(job_id)}
 

@@ -31,7 +31,7 @@ function Comparison({items}:{items:{row:RecordRow;label:string}[]}){
       {r.category?' · '+r.category:''}{r.step!=null?' · #'+r.step:''}</b>
       {r.summary!==r.actual&&r.summary!==r.finding?<p>{r.summary}</p>:null}</>:null],
     ['归因核验',r=>r.notes.length?<>{r.layer?'观察位置为'+r.layer:null}
-      {r.notes.map(n=><p className="quality-warning" key={n.code}>{n.message} {n.steps.map(s=>'#'+s).join('、')}</p>)}</>:null],
+      {r.notes.map(n=><p className="quality-warning" key={n.code}>{n.message}</p>)}</>:null],
     ['诊断问题',r=>r.issues.length?r.issues.map(i=><p key={i.key}><b>{i.label}</b>
       {i.step!=null?' · #'+i.step:''} · {i.source}
       {i.detail&&![r.finding,r.summary,r.actual,r.missing,...r.notes.map(n=>n.message)].includes(i.detail)?' · '+i.detail:null}

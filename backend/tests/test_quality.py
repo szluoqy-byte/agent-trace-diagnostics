@@ -11,7 +11,7 @@ from test_trajdebug import provider
 from tracelens.config import Settings
 from tracelens.diagnosis.attribution_check import check_attribution
 from tracelens.diagnosis.inspection import inspect_trace
-from tracelens.diagnosis.review_policy import job_review_status
+from tracelens.diagnosis.review_policy import job_review_status, review_reasons
 from tracelens.main import create_app
 from tracelens.quality.comparison import paired
 from tracelens.quality.standards import agent_key
@@ -191,12 +191,13 @@ def test_attribution_warnings_human_override_and_downstream_evidence(workspace):
     assert check['needs_review'] and check['notes'][0]['steps'] == [1, 2] and check['layer'] == '外部依赖'
     assert job_review_status({'status': 'completed', 'result': result}, []) is None
     data = store.trace(trace_id)['data']
-    assert collect_case(data, result, {})[0] == 'pending_review'
+    state, case = collect_case(data, result, {})
+    assert state == 'included' and case['source'] == 'ai_unsettled'
     job = store.enqueue(trace_id, 'live')
     store.update(job['id'], status='completed', result=result)
     doc = report(client)
     assert not doc['issues'] and doc['current']['rows'][0]['notes']
-    assert not doc['current']['rows'][0]['eligible']
+    assert doc['current']['rows'][0]['eligible']
     human = {**result['attribution'], 'decision': 'confirmed'}
     store.add_review(job['id'], human)
     reviewed = report(client)
@@ -222,6 +223,24 @@ def test_recovery_and_missing_support_block_waiver_but_pasted_error_text_does_no
         Message(step=1, role='user', content='error: timeout'),
     ]})
     assert not check_attribution(trace, {'attribution': {'critical_step': 0}})['needs_review']
+
+
+@pytest.mark.parametrize('state,status,step,detail', [
+    ('different', 'completed', 5, 'CHIEF-S #5'),
+    ('unresolved', 'completed', None, 'CHIEF-S 未定位'),
+    ('incomplete', 'failed', None, 'CHIEF-S 未完成'),
+])
+def test_review_reason_explains_saved_comparisons_without_rewriting_them(state, status, step, detail):
+    raw = {'attribution': {'critical_step': 0}, 'comparison': {'state': state, 'primary': 'agentdebugx'},
+           'engine_runs': {'agentdebugx': {'status': 'completed'},
+                           'chief': {'status': status, 'report': {'attribution': {'critical_step': step}}}}}
+    reason, = review_reasons(raw)
+    assert reason['code'] == state
+    assert 'AgentDebugX-S #0' in reason['message'] and detail in reason['message']
+    assert reason['steps'] == ([0, 5] if step else [0])
+    assert 'attribution_check' not in raw
+    assert review_reasons({'attribution': raw['attribution']})[0]['code'] == 'single'
+    assert review_reasons({**raw, 'comparison': {'state': 'aligned'}}) == []
 
 
 def test_edited_adoption_wins_over_conflict_and_deferred_is_a_distinct_choice(workspace):
