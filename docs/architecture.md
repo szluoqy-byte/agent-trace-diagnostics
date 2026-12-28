@@ -203,7 +203,7 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 
 ### 版本归属与质量看板
 
-[入口身份识别](../backend/tracelens/trajectories/agent_identity.py)沿用原来的稳定 Agent 标识，另读明确上报的版本名。导入预览按轨迹指纹登记用户填写的版本，[版本存储](../backend/tracelens/storage/versions.py)在轨迹上维护可更正的 `agent_version`。导入时间、文件、任务、模型和验收标准均不定义 Agent 版本。版本元数据不参与轨迹去重、业务修订号与诊断输入计算。原始归档保持不变。版本列表由现有轨迹汇总，避免维护另一份可能失真的发布清单。
+[入口身份识别](../backend/tracelens/trajectories/agent_identity.py)沿用原来的稳定 Agent 标识，另读明确上报的版本名。导入预览按轨迹指纹登记用户填写的版本，[版本存储](../backend/tracelens/storage/versions.py)在轨迹上维护可更正的 `agent_version`。导入时间、文件、任务、模型和验收标准均不定义 Agent 版本。版本元数据不参与轨迹去重、业务修订号与诊断输入计算。原始归档保持不变。版本列表由现有轨迹汇总，避免维护另一份可能失真的发布清单。轨迹库的单条和批量修改共用[版本编辑器](../frontend/src/features/traces/VersionEditor.tsx)，按所选轨迹及其原版本提交更改。
 
 [共性问题](../frontend/src/features/discovery/VersionIssues.tsx)与[质量看板](../frontend/src/features/quality/QualityWorkspace.tsx)共用[质量接口](../backend/tracelens/api/quality.py)。选择任务或一组轨迹只能定位所属版本。页面读取此 Agent 该版本的完整集合，避免用一组失败样本代替业务成功率的分母。未标注单独展示。读取、关注和比较不调用模型，用户启动分析时才入队。
 

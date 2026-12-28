@@ -131,8 +131,7 @@ export function TraceImportDialog({onClose,onImported,from}:{
   </Dialog>
 }
 
-export function EditVersion({rows,agents,onClose,onSaved,scope}:{
-  scope?:string;
+export function EditVersion({rows,agents,onClose,onSaved}:{
   rows:LibrarySelection[];agents:AgentOption[];onClose:()=>void;onSaved:(value:string)=>void
 }){
   const {action,busy}=useWorkspace()
@@ -153,8 +152,7 @@ export function EditVersion({rows,agents,onClose,onSaved,scope}:{
   return <Dialog title="设置 Agent 版本" busy={busy} onClose={onClose} className="version-dialog">
     <form onSubmit={e=>{e.preventDefault();void save()}}>
       <div className="modal-body">
-        {scope?<p>将统一修改「{scope}」下的全部 {rows.length} 条轨迹。</p>:
-          <p>已选 {rows.length} 条轨迹，涉及 {new Set(rows.map(r=>r.agent)).size} 个 Agent。相同版本名在不同 Agent 下独立统计。</p>}
+        <p>已选 {rows.length} 条轨迹，涉及 {new Set(rows.map(r=>r.agent)).size} 个 Agent。相同版本名在不同 Agent 下独立统计。</p>
         <VersionInput agents={agents} rows={rows} value={draft} disabled={busy||clear} mixed={originals.size>1} onChange={setDraft}/>
         {value===unversioned?<p role="alert" className="error-inline">请填写实际版本名，或选择移除版本标注。</p>:null}
         {value&&agents.some(a=>rows.some(r=>r.agent===a.key&&r.agent_version!==value)&&a.versions.some(v=>v.name===value))?

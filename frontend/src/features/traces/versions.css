@@ -28,20 +28,5 @@
 .ws-form-section .version-edit .version-table {max-height:220px}
 .ws-form-section .version-edit .version-table label {display:grid;margin:0}
 .ws-form-section .version-entry {display:flex;align-items:center;gap:12px;margin:0}
-.ws-dialog.version-manager {width:805px}
-.version-manager .ws-filters {margin:0}
-.version-manager select {max-width:80%}
-.version-manager p,.version-catalog {font-size:14px;line-height:1.65}
-.version-manager p:last-child {margin-bottom:0}
-.version-catalog {max-height:48vh;overflow:auto;border:1px solid var(--border);border-radius:6px}
-.version-catalog table {width:100%;table-layout:fixed;border-spacing:0;text-align:left}
-.version-catalog th,.version-catalog td {padding:14px 16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.version-catalog th {position:sticky;top:0;background:#f5f7fb;font-weight:550}
-.version-catalog tr+tr td {border-top:1px solid var(--border)}
-.version-catalog tr:hover {background:#f9fbff}
-.version-catalog tr>:nth-child(2) {width:100px}
-.version-catalog tr>:nth-child(3) {width:370px}
-.version-catalog .ws-actions {justify-content:space-between}
-.version-catalog a,.version-catalog .text-button {font-size:14px;color:var(--accent)}
 .version-dialog p {overflow-wrap:anywhere}
 .version-merge {color:#8c530c}

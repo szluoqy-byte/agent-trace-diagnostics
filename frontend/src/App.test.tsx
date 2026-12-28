@@ -280,6 +280,22 @@ it('keeps version management available when cross-page selection exceeds the ana
   })
 })
 
+it('keeps single and batch version editing available without a separate library manager',async()=>{
+  window.history.replaceState(null,'','#/library')
+  render(<App/>)
+  const edit=await screen.findByRole('button',{name:'修改 轨迹 first 的 Agent 版本'})
+  expect(screen.queryByRole('button',{name:'版本管理'})).toBeNull()
+  fireEvent.click(edit)
+  const dialog=()=>within(screen.getByRole('dialog',{name:'设置 Agent 版本'}))
+  expect(dialog().getByRole('button',{name:'确认修改 1 条'})).toBeTruthy()
+  fireEvent.click(dialog().getByRole('button',{name:'取消'}))
+  fireEvent.click(screen.getByRole('checkbox',{name:'选择 轨迹 first'}))
+  fireEvent.click(screen.getByRole('checkbox',{name:'选择 轨迹 second'}))
+  fireEvent.click(selectionToolbar().getByRole('button',{name:'更多批量操作'}))
+  fireEvent.click(screen.getByRole('button',{name:'批量设置版本'}))
+  expect(dialog().getByRole('button',{name:'确认修改 2 条'})).toBeTruthy()
+})
+
 it('opens the library by default and launches analysis for selected pending traces', async () => {
   window.history.replaceState(null, '', '/')
   render(<App/>)

@@ -1,4 +1,4 @@
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {openInspection} from '../inspections/inspections'
 import {NewTask} from '../tasks/TaskControls'
 import {openQuality} from '../quality/navigation'
@@ -21,7 +21,6 @@ import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, lib
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
 import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} from '../../workspace'
 
-const VersionManager=lazy(()=>import('./VersionManager'))
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部分析状态'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
 
@@ -35,7 +34,6 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const [historyTrace,setHistoryTrace]=useState<LibrarySelection|null>(null)
   const [imported,setImported] = useState<{query:string;count:number}|null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [manage,setManage]=useState(false)
   const [editing,setEditing]=useState<LibrarySelection[]>()
   const [outcomeEdit,setOutcomeEdit] = useState<{targets:OutcomeTarget[]; batch?:boolean}|null>(null)
   useEffect(() => setSearchInput(search), [search])
@@ -144,7 +142,6 @@ export default function TraceLibrary({params, selected, onSelect}: {
       <div className="ws-actions">
         {agent&&agent!=='unknown'&&release!==null?<a className="secondary" href={releaseLink('issues',agent,release)}>查看版本共性问题</a>:null}
         {agents.length&&imported?.query!==filterQuery?<a className="secondary" href={fullLink(agent,release)}><Play size={15}/>一键分析</a>:null}
-        <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
         <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
       </div>
     </div>
@@ -156,8 +153,6 @@ export default function TraceLibrary({params, selected, onSelect}: {
     </div>:null}
     {historyTrace?<HistoryDialog traceId={historyTrace.id} params={params} title={historyTrace.title} onClose={()=>setHistoryTrace(null)}/>:null}
     {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)} onImported={showImported}/> : null}
-    {manage?<Suspense fallback={<p role="status">正在读取版本…</p>}><VersionManager agent={agent} agents={agents} onClose={()=>setManage(false)}
-      onSaved={(key,value)=>{setManage(false);onSelect([]);go(releaseLink('library',key,value).slice(1))}}/></Suspense>:null}
     {editing?<EditVersion rows={editing} agents={agents} onClose={()=>setEditing(undefined)} onSaved={saved}/>:null}
     <div className="ws-filters library-filters">
       <form className="library-search" onSubmit={event => {
