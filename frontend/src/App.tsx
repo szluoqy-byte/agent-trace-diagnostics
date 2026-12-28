@@ -1,5 +1,5 @@
 import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {Settings,X,CircleCheck} from 'lucide-react'
+import {ChartNoAxesCombined,CircleCheck,Layers3,Library,ListChecks,Settings,SquareTerminal,X} from 'lucide-react'
 import {PRODUCT_NAME,uiText} from './branding'
 import SystemSettings from './features/settings/SystemSettings'
 import TraceMark from './components/TraceMark'
@@ -79,6 +79,8 @@ export default function App(){
     return releaseLink(target,agent,release)
   }
   const fitPage=settingsPage||issues||quality||page!=='missing'
+  const menuPage=settingsPage||page==='library'||page==='tasks'||page==='playground'||quality||(issues&&!id)
+  const mainClass='ws-main'+(fitPage?' ws-fit-main':'')+(menuPage?' ws-menu-page':'')
   const routeKey=settingsPage?'/settings':`${url.pathname}:${url.searchParams.get('tab')??''}`
   const main=useRef<HTMLElement>(null)
   useLayoutEffect(()=>{if(main.current)main.current.scrollTop=0},[routeKey])
@@ -89,19 +91,24 @@ export default function App(){
   },[notice])
   return <WorkspaceContext value={{openSettings,config,version,busy,action,notify:setNotice,refresh,go}}><div className="task-workbench"><header className="app-header"><a className="brand" href="#/library"><TraceMark/><strong>{PRODUCT_NAME}</strong></a></header><div className="ws-layout">
     <aside className="ws-sidebar"><nav className="ws-sidebar-nav" aria-label="工作台导航">
-      <a href={menuLink('library')} aria-current={!settingsPage&&libraryActive?'page':undefined}>轨迹库</a>
-      <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'?'page':undefined}>分析任务</a>
-      <a href={menuLink('issues')} aria-current={!settingsPage&&issues?'page':undefined}>共性问题</a>
-      <a href={menuLink('quality')} aria-current={!settingsPage&&quality?'page':undefined}>质量看板</a>
-      <a href="#/playground" aria-current={!settingsPage&&url.pathname==='/playground'?'page':undefined}>Playground</a>
+      <a href={menuLink('library')} aria-current={!settingsPage&&libraryActive?'page':undefined}>
+        <Library size={18} aria-hidden="true"/><span>轨迹库</span></a>
+      <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'?'page':undefined}>
+        <ListChecks size={18} aria-hidden="true"/><span>分析任务</span></a>
+      <a href={menuLink('issues')} aria-current={!settingsPage&&issues?'page':undefined}>
+        <Layers3 size={18} aria-hidden="true"/><span>共性问题</span></a>
+      <a href={menuLink('quality')} aria-current={!settingsPage&&quality?'page':undefined}>
+        <ChartNoAxesCombined size={18} aria-hidden="true"/><span>质量看板</span></a>
+      <a href="#/playground" aria-current={!settingsPage&&url.pathname==='/playground'?'page':undefined}>
+        <SquareTerminal size={18} aria-hidden="true"/><span>Playground</span></a>
       <div className="ws-sidebar-bottom">
         <a href="#/settings" aria-label="系统设置" aria-current={settingsPage?'page':undefined} onClick={event=>{
           if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
           event.preventDefault();openSettings()
-        }}><Settings size={16}/><span>系统设置</span></a>
+        }}><Settings size={18} aria-hidden="true"/><span>系统设置</span></a>
       </div>
     </nav></aside>
-    <main ref={main} className={`ws-main${fitPage?' ws-fit-main':''}`}>{error||configError?<div role="alert" className="alert error"><span>{uiText(error||configError)}</span>{error?<button aria-label="关闭错误" onClick={()=>setError('')}><X size={16}/></button>:<button onClick={refresh}>重试</button>}</div>:null}{notice?<div role="status" className="alert notice ws-toast"><CircleCheck size={16}/><span>{uiText(notice)}</span><button aria-label="关闭提示" onClick={()=>setNotice('')}><X size={16}/></button></div>:null}
+    <main ref={main} className={mainClass}>{error||configError?<div role="alert" className="alert error"><span>{uiText(error||configError)}</span>{error?<button aria-label="关闭错误" onClick={()=>setError('')}><X size={16}/></button>:<button onClick={refresh}>重试</button>}</div>:null}{notice?<div role="status" className="alert notice ws-toast"><CircleCheck size={16}/><span>{uiText(notice)}</span><button aria-label="关闭提示" onClick={()=>setNotice('')}><X size={16}/></button></div>:null}
   {settingsPage?<SystemSettings onBack={settingsBack?closeSettings:undefined} initialPurpose={page==='playground'?'playground':'diagnosis'}/>:null}
   {!settingsPage||settingsBack?<div hidden={settingsPage} className={!settingsPage&&fitPage?'ws-fit-route':undefined}>
   {workspaceState?.qualityBack?.startsWith('#/quality')?<div className="ws-breadcrumb"><a href={workspaceState.qualityBack}

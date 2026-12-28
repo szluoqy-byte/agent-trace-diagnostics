@@ -167,7 +167,7 @@ export default function Playground({traceId,initialSpan}:Props) {
           </ActionMenu>
         </div>
         {modelError?<p className="error-inline" role="alert">{modelError} <button className="text-button" onClick={refresh}>重试加载</button></p>:
-          models&&!items.length?<p className="ws-help">尚未配置 Playground 模型。 <button className="text-button" onClick={openSettings}>前往系统设置</button></p>:
+          models&&!items.length?<p className="pg-help">尚未配置 Playground 模型。 <button className="text-button" onClick={openSettings}>前往系统设置</button></p>:
             modelId&&models&&!model?<p role="alert" className="error-inline">原调试模型不可用，请重新选择。</p>:null}
         {sourceError?<p className="error-inline" role="alert">{sourceError} <button className="text-button" onClick={()=>setReload(n=>n+1)}>重试读取</button>
           {initialSpan?<button className="text-button" onClick={()=>switchSpan()}>改用默认调用</button>:null}</p>:null}

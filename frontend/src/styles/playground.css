@@ -35,27 +35,25 @@
 .playground-packet>header,.playground-packet>footer{flex:none}
 .playground-packet>pre{overflow:auto;overscroll-behavior:contain;min-height:0;padding:14px 16px;background:#f9fbfe}
 
-.ws-layout>.ws-main:has(.ws-fit-route>.playground) { max-width:2100px; }
-.playground { --pg-padding:clamp(12px,1vw,18px); --pg-small:clamp(12px,.75vw,15px); --pg-body:clamp(14px,.85vw,17px); font-size:var(--pg-body); }
+.playground { --pg-padding:var(--ws-gap); --pg-small:var(--ws-compact); --pg-body:var(--ws-body); font-size:var(--pg-body); }
 .playground,.playground-content,.playground-panel,.pg-request-body { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
 .playground-content,.playground-panels { gap:var(--pg-padding); }
 .playground-controls { flex:none; min-width:0; }
 .pg-toolbar,.pg-model,.pg-source,.pg-links,.pg-message-bar,.pg-compare {
   display:flex; align-items:center; min-width:0; gap:10px;
 }
-.pg-toolbar { min-height:42px; }
-.pg-request-count{font-size:13px;font-weight:400;margin-left:8px;color:#63738d}
-.pg-toolbar h1 { margin:0 10px 0 0; font-size:clamp(21px,1.25vw,26px); letter-spacing:-.035em; }
+.pg-request-count{font-size:var(--ws-caption);font-weight:400;margin-left:8px;color:#63738d}
+.pg-toolbar h1 { margin:0 10px 0 0; }
 .pg-source { background:none; padding:5px; border:none; color:#566782; font-size:var(--pg-small); gap:7px; max-width:24%; }
 .pg-source svg { flex:none; }
 .pg-source span,.pg-run-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pg-source:hover { color:var(--accent); }
 .pg-model { flex:0 1 310px; min-width:165px; gap:0; margin-left:auto; border:1px solid var(--border); background:#fff; border-radius:7px; padding:0 3px; }
 .pg-model .icon-button { flex:none; border-left:1px solid var(--border); border-radius:0 4px 4px 0; }
-.pg-toolbar select { background:transparent; border:0; min-width:0; color:#32415c; text-overflow:ellipsis; padding:6px; font:inherit; height:36px; }
+.pg-toolbar select { background:transparent; border:0; min-width:0; color:#32415c; text-overflow:ellipsis; padding:6px; font:inherit; height:calc(var(--ws-header-height) - 2px); }
 #pg-call { max-width:18%; color:#526382; font-size:var(--pg-small); border-left:1px solid var(--border); }
-#pg-model { flex:1; font-size:clamp(13px,.8vw,16px); }
-.pg-toolbar :is(.primary,.secondary) { height:38px; padding-inline:18px; white-space:nowrap; flex:none; }
+#pg-model { flex:1; font-size:var(--ws-body); }
+.pg-toolbar :is(.primary,.secondary) { flex:none; }
 .playground .icon-button { color:#657794; }
 .playground .icon-button:hover,.playground .icon-button[aria-pressed=true],.playground .icon-button[aria-expanded=true] { background:#eff2fc; color:var(--accent); }
 
@@ -65,14 +63,15 @@
 }
 .playground .text-button { display:inline-flex; gap:5px; align-items:center; font-size:var(--pg-small); white-space:nowrap; }
 .playground .text-button:hover:not(:disabled) { text-decoration:underline; }
-.playground-controls :is(.ws-help,.error-inline) { margin:8px 0 0; font-size:var(--pg-small); }
+.playground-controls :is(.pg-help,.error-inline) { margin:8px 0 0; font-size:var(--pg-small);line-height:1.6; }
+.playground-controls .pg-help { color:var(--ws-muted); }
 .playground-panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr); flex:1; min-height:0; }
 .pg-panel-bar,.pg-panel-footer,.pg-answer>header {
   flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
 }
 .pg-panel-bar { border-bottom:1px solid var(--border); padding:0 var(--pg-padding); min-height:50px; flex-wrap:nowrap; }
 .pg-panel-bar>.pg-links { margin-left:auto; flex:none; gap:5px; }
-.pg-panel-bar>strong { white-space:nowrap; font-weight:600; }
+.pg-panel-bar>strong { white-space:nowrap; font-weight:600; font-size:var(--ws-section); }
 .pg-run-name { color:#667691; font-size:var(--pg-small); }
 .pg-history { min-width:0; text-overflow:ellipsis; font-size:var(--pg-small); padding:5px; border:0; color:#556482; background:transparent; }
 .pg-compare select { padding:5px 7px; font-size:var(--pg-small); min-height:30px; }

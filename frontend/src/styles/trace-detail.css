@@ -1,4 +1,4 @@
-.ws-layout > .ws-main.ws-fit-main:has(.trace-detail-screen) {
+.ws-layout > .ws-main.ws-fit-main:has(.ws-fit-route .trace-detail-screen) {
   max-width: none;
   margin-inline: 0;
 }
@@ -289,7 +289,7 @@
 
 /* Keep navigation and common actions visible without consuming the reading area. */
 @media (min-width: 1024px) {
-  .ws-layout > .ws-main.ws-fit-main:has(.trace-detail-screen) { padding-block: clamp(10px, 1.2dvh, 16px); }
+  .ws-layout > .ws-main.ws-fit-main:has(.ws-fit-route .trace-detail-screen) { padding-block: clamp(10px, 1.2dvh, 16px); }
   .trace-detail-screen { gap: 8px; }
   .trace-detail-header .ws-breadcrumb { margin-bottom: 4px; }
   .trace-detail-header .ws-heading { margin-bottom: 6px; }

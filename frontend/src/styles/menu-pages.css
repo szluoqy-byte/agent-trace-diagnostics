@@ -1,0 +1,111 @@
+/* The six navigation destinations share one frame. Detail and editing screens
+   retain their own reading widths and more compact headers. */
+.task-workbench {
+  --ws-body:15px;
+  --ws-heading-size:28px;
+  --ws-header-height:40px;
+  --ws-gap:18px;
+  --ws-inset:22px;
+  --ws-compact:calc(var(--ws-body) - 1px);
+  --ws-caption:calc(var(--ws-body) - 2px);
+  --ws-tab:calc(var(--ws-body) + 1px);
+  --ws-section:calc(var(--ws-body) + 2px);
+  --ws-ink:#14243e;
+  --ws-muted:#5c6c84;
+  --ws-line:#d9e1ed;
+}
+@media (min-width:2200px) {
+  .task-workbench {
+    --ws-body:16px;
+    --ws-heading-size:30px;
+    --ws-header-height:44px;
+    --ws-gap:22px;
+    --ws-inset:28px;
+  }
+}
+
+.ws-sidebar-nav a {font-size:var(--ws-body);gap:12px;line-height:1.5}
+.ws-sidebar-nav svg {flex:none;stroke-width:1.8}
+.ws-layout>.ws-main.ws-menu-page {
+  max-width:2100px;
+  padding-block:var(--ws-inset);
+  font-size:var(--ws-body);
+  color:var(--ws-ink);
+}
+.ws-menu-page :is(.ws-heading,.pg-toolbar) {
+  flex:none;align-items:center;min-height:var(--ws-header-height);margin:0;
+}
+.ws-menu-page>.ws-heading,.ws-menu-page>.ws-fit-route>.ws-heading {margin-bottom:var(--ws-gap)}
+.ws-menu-page :is(.ws-heading,.pg-toolbar) h1 {
+  color:var(--ws-ink);font-size:var(--ws-heading-size);font-weight:700;line-height:1.35;letter-spacing:-.5px;
+}
+.ws-menu-page :is(.ws-heading-title,.quality-title) {gap:10px}
+.ws-menu-page .ws-heading .ws-actions {gap:12px}
+.ws-menu-page :is(.ws-heading,.pg-toolbar,.model-settings-heading) :is(.primary,.secondary):not(.small) {
+  min-height:var(--ws-header-height);padding:8px 18px;font-size:var(--ws-body);line-height:1.4;
+}
+.ws-menu-page .ws-heading select,.ws-menu-page .pg-model {
+  min-height:var(--ws-header-height);font-size:var(--ws-body);border-color:#c6d0e0;
+}
+.ws-menu-page .ws-surface {border-color:var(--ws-line);border-radius:8px}
+
+/* Search and status controls occupy the same row above each data table. */
+.ws-menu-page .ws-fit-route>:is(.library-filters,.ws-toolbar),.ws-menu-page>.settings-model-tabs {
+  padding:0;margin:0 0 calc(var(--ws-gap) - 4px);gap:12px;
+}
+.ws-menu-page :is(.ws-toolbar,.library-filters,.library-extra) :is(input,select,.secondary,.ws-segments button) {
+  min-height:calc(var(--ws-header-height) - 2px);font-size:var(--ws-body);border-radius:6px;
+}
+.ws-menu-page .library-filters .secondary {padding-block:6px}
+.ws-menu-page .ws-fit-route>.library-extra {margin:0 0 calc(var(--ws-gap) - 4px)}
+.ws-menu-page :is(.ws-toolbar,.library-filters,.library-extra) :is(input,select) {
+  color:#233550;border-color:#c6d0e0;
+}
+.ws-menu-page :is(.ws-toolbar,.library-filters,.library-extra) :is(label,.text-button) {
+  font-size:var(--ws-compact);
+}
+.ws-menu-page .library-search {max-width:380px}
+.ws-menu-page .ws-toolbar input {width:285px}
+.ws-menu-page .ws-segments button {color:var(--ws-muted);font-weight:500;padding-block:6px}
+.ws-menu-page .ws-segments button.active {color:var(--accent);font-weight:600}
+
+/* Keep the footer anchored when the user pages through different row counts. */
+.ws-menu-page .ws-fit-route>.ws-table-frame {flex:1}
+.ws-menu-page .ws-table-frame>.ws-table-scroll {flex:1}
+.ws-menu-page .ws-table-frame>.ws-table-scroll:has(+.empty) {flex:none}
+.ws-menu-page .ws-task-frame>.ws-table-scroll:has(>.empty) {display:flex;flex-direction:column}
+.ws-menu-page .ws-table-frame .empty {flex:1;font-size:var(--ws-body);color:var(--ws-muted)}
+.ws-menu-page .ws-selection,.ws-menu-page .ws-selection .ws-action-menu>button {font-size:var(--ws-compact)}
+.ws-menu-page .ws-table-frame>.ws-pagination {padding:10px 18px}
+.ws-menu-page .ws-table-frame table {font-size:var(--ws-compact);color:#34455e}
+.ws-menu-page .ws-table-scroll :is(.ws-task-table,.library-table) th {
+  padding-block:12px;background:#f0f4fa;color:#34445d;font-weight:600;font-size:var(--ws-compact);
+}
+.ws-menu-page .ws-table-frame td {height:clamp(70px,6.6dvh,86px);line-height:1.5}
+.ws-menu-page .ws-table-frame :is(.ws-trace-title,.ws-task-name) {font-size:var(--ws-body);font-weight:600}
+.ws-menu-page .ws-table-frame td small {font-size:var(--ws-caption);color:var(--ws-muted);line-height:1.5}
+.ws-menu-page .ws-table-frame :is(.text-button,.muted,.ws-selection>span) {font-size:var(--ws-compact)}
+.ws-menu-page :is(.ws-table-frame,.ws-settings-body) .ws-badge {font-size:var(--ws-caption);font-weight:500}
+.ws-menu-page .ws-pagination {font-size:var(--ws-compact);color:var(--ws-muted)}
+.ws-menu-page .ws-pagination :is(select,button) {font-size:var(--ws-compact);min-height:32px;border-radius:6px}
+.ws-menu-page .ws-pagination select {padding-block:4px}
+
+/* Settings panels use the same scale as the list views and the dashboard. */
+.ws-menu-page>.settings-model-tabs {gap:28px}
+.ws-menu-page .settings-model-tabs button {padding:6px 2px 10px;font-size:var(--ws-tab);font-weight:550}
+.ws-menu-page .settings-model-tabs button:not([aria-selected=true]) {color:var(--ws-muted)}
+.ws-menu-page .model-settings-heading {align-items:center}
+.ws-menu-page .model-settings-heading p {font-size:var(--ws-body);color:var(--ws-muted);margin:0}
+.ws-menu-page .model-settings-empty {padding:42px 20px;text-align:center;font-size:var(--ws-body);color:var(--ws-muted)}
+.ws-menu-page .model-connection-title h2,.ws-menu-page .cache-settings h2 {font-size:var(--ws-section)}
+.ws-menu-page .model-connection-details {flex:1}
+.ws-menu-page .model-connection dl {
+  grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:8px 18px;margin-top:14px;
+  font-size:var(--ws-body);line-height:1.55;
+}
+.ws-menu-page .ws-settings-body :is(dt,.model-connection-details>p,.cache-settings-intro) {
+  font-size:var(--ws-compact);color:var(--ws-muted);
+}
+.ws-menu-page :is(.model-runtime-summary summary,.model-connection-actions button,.cache-settings button) {
+  font-size:var(--ws-compact);
+}
