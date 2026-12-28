@@ -10,6 +10,7 @@ from tracelens.model_runtime.errors import ModelError
 from tracelens.quality.call_evidence import focus
 from tracelens.quality.observations import profile
 from tracelens.trajectories.execution_model import execution_trace
+from . import budget, segments
 from .scope import clipped, source_version
 
 PROMPT = {
@@ -72,7 +73,7 @@ CITATION_INSTRUCTIONS = {
 SCHEMA = ('{"traces":[{"id":"T1","findings":[{"summary":"...","category":"...","step":0,"quote":"...",'
           '"support":{"step":1,"quote":"..."}}],"control":{"step":2,"quote":"..."}}]}')
 # Bound both one unusually long execution and the sum of short executions.
-STEP_LIMIT = 200
+STEP_LIMIT = segments.STEP_LIMIT
 TEXT_LIMIT = 14000
 REFERENCE_THRESHOLD = 10000
 BATCH_CHARS = 42000
@@ -118,13 +119,14 @@ FAILED_RECEIPT = re.compile(
     r'\b(?:traceback|exception|failed)\b|执行失败|异常退出', re.I)
 
 
-def _steps(messages, events, *, supplement=False, focus_steps=()):
-    indices = [i for i, m in enumerate(messages) if m.get('content', '').strip()]
+def _steps(messages, events, *, supplement=False, focus_steps=(), indices=None):
+    if indices is None:
+        indices = [i for i, m in enumerate(messages) if m.get('content', '').strip()]
     priority = set(focus_steps).intersection(indices)
     if supplement:
         priority.update(i for i in indices if i in events or (
             messages[i].get('role') == 'tool' and FAILED_RECEIPT.search(messages[i]['content'][:2048])))
-    step_limit = 96 if supplement else STEP_LIMIT
+    step_limit = segments.SUPPLEMENT_STEPS if supplement else STEP_LIMIT
     if len(indices) > step_limit:
         # Protect user turns, execution markers and both ends. Spread remaining slots across the whole path.
         anchors = {i for i in indices if messages[i].get('role') == 'user' or i in events}
@@ -153,17 +155,25 @@ def _steps(messages, events, *, supplement=False, focus_steps=()):
     return [steps[i] for i in indices]
 
 
-def window(data, ref, diagnosis=None, hints=()):
-    messages = data['messages']
+def _events(data):
     events = {}
     for event in profile(data)['events'].values():
         for call in event['calls']:
             if call['step'] is not None:
                 events[call['step']] = {'event': clipped(event['label'], 80), **{
                     k: call[k] for k in ('recovered', 'concurrent', 'return_step') if call.get(k) is not None}}
+    return events
+
+
+def window(data, ref, diagnosis=None, hints=(), *, events=None, indices=None, segment=None):
+    messages = data['messages']
+    if events is None:
+        events = _events(data)
+    if indices is not None:
+        events = {i: events[i] for i in indices if i in events}
     peers = focus(hints)
     focus_steps = [i for entry in peers for i in entry['steps']]
-    steps = _steps(messages, events, supplement=bool(diagnosis), focus_steps=focus_steps)
+    steps = _steps(messages, events, supplement=bool(diagnosis), focus_steps=focus_steps, indices=indices)
     visible = {s['step'] for s in steps}
     for hint in peers:
         hint['steps'] = [i for i in hint['steps'] if i in visible]
@@ -172,7 +182,7 @@ def window(data, ref, diagnosis=None, hints=()):
     return {'id': ref, **({'known_issue': diagnosis} if diagnosis else {}), 'goal': clipped(data.get('task_description'), 480),
             'outcome': data.get('outcome', 'unknown'),
             'assessment': clipped(data.get('outcome_deviation') or data.get('business_analysis'), 600),
-            'steps': steps, 'step_count': len(messages),
+            'steps': steps, 'step_count': len(messages), **({'segment': segment} if segment else {}),
             **({'peer_calls': peers} if peers else {}),
             'events': [{'step': i, **events[i]} for i in event_order[:24]]}
 
@@ -306,7 +316,7 @@ def _probes(data, view, result):
     probes = []
     for s in view['steps']:
         i, text = s['step'], s['text']
-        if (s['role'] != 'tool' or i in used or i in recovered or s.get('excerpt')
+        if (s['role'] != 'tool' or i in used or i in recovered or s.get('excerpt') or not segments.owns(view, i)
                 or not FAILED_STATUS.search(text) or text not in data['messages'][i]['content']):
             continue
         probes.append(Finding(step=i, category='tool', summary='unverified receipt', quote=text[-240:]))
@@ -315,11 +325,13 @@ def _probes(data, view, result):
     return probes
 
 
-def _materialize(source, data, view, result):
+def _materialize(source, data, view, result, *, requests=None):
     samples = []
     seen = set()
+    result.findings = [f for f in result.findings if segments.owns(view, f.step)]
     findings = [*result.findings, *_probes(data, view, result)]
-    requests = local_requests(data, {item.step for item in findings})
+    if requests is None:
+        requests = local_requests(data, {item.step for item in findings})
     for pos, item in enumerate(findings):
         key = (item.step, item.quote, item.summary)
         if key in seen:
@@ -333,11 +345,12 @@ def _materialize(source, data, view, result):
             'outcome_deviation': view['assessment'], 'quote_kind': 'matched', 'quote': _context(item, data, view),
             'step': item.step, 'category': item.category, 'summary': item.summary,
             'context': surroundings(view, item, requests),
+            **({'fragment_quote': item.quote} if (view.get('segment') or {}).get('fragment') else {}),
             **({'probe': True} if pos >= len(result.findings) else {}),
             **({'support_step': item.support.step, 'support_quote': _context(item.support, data, view)} if item.support else {}),
         })
     return {'samples': samples, 'control': result.control.model_dump() if result.control else None,
-            'excerpted': len(view['steps']) < len(data['messages']) or any(
+            'excerpted': ('segment' not in view and len(view['steps']) < len(data['messages'])) or any(
                 s['text'] != data['messages'][s['step']]['content'].strip() for s in view['steps'])}
 
 
@@ -405,57 +418,123 @@ async def extract(model, sources, loader, completed, diagnoses=None, hints=None)
     batch = {}
     size = 0
 
-    async def flush():
-        def save(answers):
-            for ref, answer in answers.items():
-                src, data, view = batch[ref]
-                completed[src['trace_id']] = _materialize(src, data, view, answer)
+    state = getattr(model, 'discovery_state', {})
+    pending = state.setdefault('segments', {})
 
-        async def request(subset, indexed):
-            if indexed:
-                payload, catalog = indexed_steps(subset)
-                stage = 'raw_references'
-                schema = SCHEMA.replace('"quote":"..."', '"quote":"P1"')
+    async def request(subset, indexed):
+        if indexed:
+            payload, catalog = indexed_steps(subset)
+            stage = 'raw_references'
+            schema = SCHEMA.replace('"quote":"..."', '"quote":"P1"')
+        else:
+            payload = {'traces': [view for _, _, view in subset.values()]}
+            stage, schema = 'raw_observations', SCHEMA
+
+        def check(raw):
+            entries = Extractions.model_validate(raw).traces
+            if len(entries) != len(subset) or {r.id for r in entries} != set(subset):
+                return {}, ['partition']
+            checked = {}
+            for entry in entries:
+                single = {'traces': [entry.model_dump()]}
+                source = {entry.id: subset[entry.id]}
+                result, errors = resolve_refs(single, catalog, source) if indexed else validated(single, source)
+                if errors and errors != ['citation']:
+                    return {}, errors
+                checked.update(result)
+            return checked, []
+
+        if len(subset) > 1 and budget.weight(payload) > BATCH_CHARS:
+            # Indexing fragments adds JSON fields. Bound the actual serialized
+            # request too, not just the unindexed estimate used for packing.
+            raise budget.overflow(stage, model.usage, 'context')
+        instruction = CITATION_INSTRUCTIONS[model.language][int(indexed)]
+        extra = SUPPLEMENT[model.language] if any('known_issue' in view for _, _, view in subset.values()) else ''
+        if any('segment' in view for _, _, view in subset.values()):
+            extra += segments.RULES[model.language]
+        if any(view.get('peer_calls') for _, _, view in subset.values()):
+            extra += ('peer_calls 标出同版本多条执行出现的调用和本条步骤。优先读相应输入、回执与后续恢复。'
+                      'release 为版本对照，含成功、失败和未知。频次和成败不能证明偏差。正常拦截、合理轮询、'
+                      '并发或恢复不能单独判错。同一动作只取一次，只用本条 steps 作为引文。'
+                      if model.language == 'zh' else
+                      ' peer_calls flags local steps recurring in this release. Check actual inputs, results, '
+                      'parallelism and recovery. Release counts and outcomes are comparisons only. '
+                      'Do not flag frequency, expected guards or polling alone. Cite only this execution, once per action.')
+        prompt = '\n'.join((PROMPT[model.language] + extra, instruction, schema))
+        return await budget.ask(model, prompt, payload, check, stage)
+
+    async def read_parts(source, data, views, *, split=None):
+        tid = source['trace_id']
+        saved = pending.setdefault(tid, {})
+        parts = []
+        requests = None
+
+        async def read(view, depth):
+            nonlocal requests
+            # Checkpoint only materialized facts. Never retain prompt bodies or
+            # truncated JSON. None records an oversized parent already split.
+            view['id'] = 'T1'
+            key = budget.signature(source['digest'], view)
+            if key not in saved:
+                try:
+                    if split and depth == 0:
+                        raise split
+                    subset = {'T1': (source, data, view)}
+                    response = await request(subset, budget.weight(view) >= REFERENCE_THRESHOLD)
+                    if not response:
+                        response = await request(subset, True)
+                    if not response:
+                        raise ModelError('原始轨迹引文与步骤不符，请重试。', issues=['citation'], usage=model.usage)
+                    # Index native call inputs once per long execution, not once per window.
+                    if requests is None:
+                        requests = local_requests(data, range(len(data['messages'])))
+                    saved[key] = _materialize(source, data, view, response['T1'], requests=requests)
+                except ModelError as exc:
+                    if not budget.too_large(exc):
+                        raise
+                    if budget.can_narrow({'traces': [view]}):
+                        # A gateway rejecting the input has done no generation.
+                        # Keep halving until a single primary step if necessary.
+                        # Bound retries after sampled output to protect cost.
+                        if depth >= 3 and 'context' not in exc.issues:
+                            raise
+                    elif 'context' not in exc.issues or not segments.can_fragment(view):
+                        raise
+                    saved[key] = None
+            if saved[key] is None:
+                for child in segments.narrow(view):
+                    await read(child, depth + 1)
             else:
-                payload = {'traces': [view for _, _, view in subset.values()]}
-                stage, schema = 'raw_observations', SCHEMA
+                parts.append(saved[key])
 
-            def check(raw):
-                entries = Extractions.model_validate(raw).traces
-                if len(entries) != len(subset) or {r.id for r in entries} != set(subset):
-                    return {}, ['partition']
-                checked = {}
-                for entry in entries:
-                    single = {'traces': [entry.model_dump()]}
-                    source = {entry.id: subset[entry.id]}
-                    result, errors = resolve_refs(single, catalog, source) if indexed else validated(single, source)
-                    if errors and errors != ['citation']:
-                        return {}, errors
-                    checked.update(result)
-                return checked, []
+        for view in views:
+            await read(view, 0)
+        completed[tid] = await segments.combine(model, source, parts, (diagnoses or {}).get(tid))
+        pending.pop(tid)
 
-            instruction = CITATION_INSTRUCTIONS[model.language][int(indexed)]
-            extra = SUPPLEMENT[model.language] if any('known_issue' in view for _, _, view in subset.values()) else ''
-            if any(view.get('peer_calls') for _, _, view in subset.values()):
-                extra += ('peer_calls 标出同版本多条执行出现的调用和本条步骤。优先读相应输入、回执与后续恢复。'
-                          'release 为版本对照，含成功、失败和未知。频次和成败不能证明偏差。正常拦截、合理轮询、'
-                          '并发或恢复不能单独判错。同一动作只取一次，只用本条 steps 作为引文。'
-                          if model.language == 'zh' else
-                          ' peer_calls flags local steps recurring in this release. Check actual inputs, results, '
-                          'parallelism and recovery. Release counts and outcomes are comparisons only. '
-                          'Do not flag frequency, expected guards or polling alone. Cite only this execution, once per action.')
-            prompt = '\n'.join((PROMPT[model.language] + extra, instruction, schema))
-            return await model.ask(prompt, payload, check, stage)
+    async def submit(entries, repair=False):
+        subset = {v['id']: (src, data, v) for src, data, v in entries if src['trace_id'] not in completed}
+        if not subset:
+            return
+        indexed = repair or sum(budget.weight(v) for _, _, v in subset.values()) >= REFERENCE_THRESHOLD
+        try:
+            response = await request(subset, indexed)
+        except ModelError as exc:
+            if not budget.too_large(exc) or len(subset) != 1:
+                raise
+            src, data, view = next(iter(subset.values()))
+            await read_parts(src, data, [view], split=exc)
+            return
+        for ref, answer in response.items():
+            src, data, view = subset[ref]
+            completed[src['trace_id']] = _materialize(src, data, view, answer)
 
-        response = await request(batch, size >= REFERENCE_THRESHOLD)
-        save(response)
         # A bad citation in one record cannot force re-extraction of other records.
-        missing = {k: v for k, v in batch.items() if k not in response}
+        missing = [row for ref, row in subset.items() if ref not in response]
         if missing:
-            repaired = await request(missing, True)
-            save(repaired)
-            if len(repaired) != len(missing):
+            if repair:
                 raise ModelError('原始轨迹引文与步骤不符，请重试。', issues=['citation'], usage=model.usage)
+            await budget.run(missing, lambda rows: submit(rows, True))
 
     for source in sources:
         tid = source['trace_id']
@@ -466,20 +545,34 @@ async def extract(model, sources, loader, completed, diagnoses=None, hints=None)
         diagnosis = (diagnoses or {}).get(tid) if anchor else None
         if not data or (anchor and not diagnosis) or digest(data, anchor) != source['digest']:
             raise ModelError('原始轨迹或业务分析已变化，请刷新版本范围。', usage=model.usage)
-        view = window(data, 'T' + str(len(batch) + 1), diagnosis, (hints or {}).get(tid, ()))
+        local = (hints or {}).get(tid, ())
+        limit = segments.SUPPLEMENT_STEPS if diagnosis else STEP_LIMIT
+        if len(data['messages']) > limit or tid in pending:
+            spans = list(segments.spans(data['messages'], limit))
+            if spans or tid in pending:
+                if batch:
+                    await budget.run(list(batch.values()), submit)
+                    batch, size = {}, 0
+                events = _events(data)
+                views = (window(data, 'T1', diagnosis, local, events=events, indices=indices, segment=span)
+                         for indices, span in (spans or [(None, None)]))
+                await read_parts(source, data, views)
+                continue
+        view = window(data, 'T' + str(len(batch) + 1), diagnosis, local)
         direct = None if diagnosis else compact_evidence(source, data, view)
         if direct:
             completed[tid] = direct
             continue
-        weight = len(json.dumps(view, ensure_ascii=False, separators=(',', ':')))
-        if batch and (size + weight > BATCH_CHARS or len(batch) >= min(8, max(1, min(4096, model.settings.max_tokens) // 500))):
-            await flush()
+        weight = budget.weight(view)
+        capacity = min(8, max(1, min(budget.OUTPUT_LIMIT, model.settings.max_tokens) // 640))
+        if batch and (size + weight > BATCH_CHARS or len(batch) >= capacity):
+            await budget.run(list(batch.values()), submit)
             batch, size = {}, 0
             view['id'] = 'T1'
         batch[view['id']] = source, data, view
         size += weight
     if batch:
-        await flush()
+        await budget.run(list(batch.values()), submit)
 
 
 def controls(sources, completed=None):

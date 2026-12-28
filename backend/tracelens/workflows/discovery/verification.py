@@ -7,6 +7,7 @@ from pydantic import Field, StrictInt
 
 from tracelens.contracts import Contract
 from .grouping import group_order
+from . import budget
 from .scope import clipped, source_version
 from .incremental import fingerprint
 from .raw import contrasts
@@ -232,16 +233,35 @@ def _windows(ids, limit):
 
 
 def window_limit(model):
-    return min(14, max(2, model.settings.max_tokens // 185))
+    return min(14, max(2, min(model.settings.max_tokens, budget.OUTPUT_LIMIT) // 185))
 
 
 async def _judge(model, jobs, *, blind=False):
     limit = window_limit(model)
-    batch, slots = [], []
-    count = 0
+    def split(rows):
+        if len(rows) > 1:
+            return budget.halves(rows)
+        job, refs = rows[0]
+        if len(refs) <= 2:
+            return [], rows
+        left, right = budget.halves(refs[1:])
+        return [(job, [refs[0], *left])], [(job, [refs[0], *right])]
 
-    async def flush():
+    async def submit(rows):
+        batch = []
+        for index, (job, refs) in enumerate(rows, 1):
+            proposal = job['proposal']
+            if isinstance(proposal.get('controls'), list):
+                # A chunk must never cite out-of-window IDs as its own counterexamples.
+                proposal = {**proposal, 'controls': [
+                    {**c, 'member_ids': [i for i in c['member_ids'] if i in refs]}
+                    if 'member_ids' in c else c for c in proposal['controls']
+                ]}
+            batch.append({'id': 'C' + str(index), **proposal,
+                          'members': [job['members'][i] for i in refs]})
         payload = {'checks': batch}
+        if budget.splittable(payload) and budget.weight(payload) > 28000:
+            raise budget.overflow('verification', model.usage, 'context')
         event_rules = EVENT_RULES[model.language] if any(c['kind'] == 'event' for c in batch) else ''
         if any(m.get('call_context') or any('calls' in e for o in m.get('observations', []) for e in o['events'])
                for c in batch for m in c['members']):
@@ -277,22 +297,28 @@ async def _judge(model, jobs, *, blind=False):
                             '不能省略 reason。' if model.language == 'zh' else
                             'Only id, step, role inside members. Require reason at check level alongside trigger, behavior, intervention. ')
         instructions = INDIVIDUAL_PROMPT if all(c['kind'] == 'individual' for c in batch) else PROMPT
-        reply = await model.ask(instructions[model.language] + event_rules + '\n' + SCHEMA, payload,
+        reply = await budget.ask(model, instructions[model.language] + event_rules + '\n' + SCHEMA, payload,
                                 lambda data: validate_checks(data, payload), 'verification')
-        for item, job in zip(batch, slots):
+        for item, (job, _) in zip(batch, rows, strict=True):
             job['verdicts'].append(reply[item['id']])
 
+    rows, count, tokens, chars = [], 0, 0, 0
     for job in jobs:
         for refs in _windows(list(job['members']), limit):
-            if batch and count + len(refs) > limit:
-                await flush()
-                batch, slots, count = [], [], 0
-            batch.append({'id': 'C' + str(len(batch) + 1), **job['proposal'],
-                          'members': [job['members'][i] for i in refs]})
-            slots.append(job)
+            # Each independent verdict also needs an explanation and proof fields.
+            # A dozen singletons cost more output than a dozen members in one check.
+            cost = 260 + 55 * len(refs)
+            weight = budget.weight(job['proposal']) + sum(budget.weight(job['members'][i]) for i in refs)
+            if rows and (count + len(refs) > limit or chars + weight > 28000
+                         or tokens + cost > min(model.settings.max_tokens, budget.OUTPUT_LIMIT)):
+                await budget.run(rows, submit, split)
+                rows, count, tokens, chars = [], 0, 0, 0
+            rows.append((job, refs))
             count += len(refs)
-    if batch:
-        await flush()
+            tokens += cost
+            chars += weight
+    if rows:
+        await budget.run(rows, submit, split)
 
 
 async def _challenge_merges(model, jobs):

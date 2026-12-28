@@ -261,7 +261,7 @@ class Store(VersionStore, TaskStore, TaskImprovementStore, InspectionStore, Qual
         with self.connect() as db:
             jobs = db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),)).rowcount
             feedback = db.execute("UPDATE feedback_runs SET status='failed', error='单条改进建议已停止生成', updated_at=? WHERE status IN ('queued','running')", (now(),)).rowcount
-            improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致建议生成中断，可重试' WHERE status='running'").rowcount
+            improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致分析中断，可重试' WHERE status='running'").rowcount
             inspections = db.execute("UPDATE inspection_items SET status='failed', error='服务重启导致质检中断，可重试' WHERE status='running'").rowcount
         return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements,
                 "recovered_inspections": inspections}

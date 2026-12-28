@@ -65,8 +65,8 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       {scope.plan?.raw_count?<span>{coverageLabel(scope.plan)}</span>:null}
       <span className="discovery-grow"/>
       {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动共性挖掘</button>:null}
-      {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post('/discovery-tasks/'+id+'/retry'),'已提交重试，保留已归组的证据')}>
-        <RotateCcw size={15}/>重试未完成归组</button>:null}
+      {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post('/discovery-tasks/'+id+'/retry'),'已提交重试，复用已完成的分析')}>
+        <RotateCcw size={15}/>重试未完成分析</button>:null}
       {live&&status==='completed'&&issues.length>1?(sharedAdvice?
         <a href={'#/tasks/improvements/'+firstAdvice.id} className="secondary">查看全部建议</a>:
         <a href={adviceLink(id)} className="secondary">{singles===issues.length?'为全部单例生成建议':

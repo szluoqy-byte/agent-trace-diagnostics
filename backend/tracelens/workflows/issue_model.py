@@ -8,7 +8,8 @@ import httpx
 from openai import APIError, APIStatusError
 
 from tracelens.model_runtime.chat import chat_completions
-from tracelens.observability import log_event
+from tracelens.observability import log_event, log_scope
+from tracelens.workflows.discovery import budget as discovery_budget
 from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
@@ -73,6 +74,7 @@ class ImprovementModel:
         self.language = normalize_prompt_language(settings.prompt_language)
         self.format_option = {'response_format': {'type': 'json_object'}}
         self.blocked = None
+        self.discovery_state = {} if operation == 'issue_discovery' else None
 
     async def _complete(self, system, user, budget):
         request = {'max_tokens': budget,
@@ -90,7 +92,43 @@ class ImprovementModel:
         if response.usage:
             for field in ('prompt_tokens', 'completion_tokens'):
                 self.usage[field] += getattr(response.usage, field, 0) or 0
-        return response.choices[0] if response.choices else None
+        return (response.choices[0] if response.choices else None), response.usage
+
+    async def _discovery_completion(self, system, user, budget, stage):
+        """Allow for hidden reasoning before splitting a valid evidence window."""
+        state = self.discovery_state
+        initial = min(self.settings.max_tokens, discovery_budget.OUTPUT_LIMIT)
+        pressure = None
+        while True:
+            try:
+                with log_scope(stage=stage, output_limit=budget):
+                    choice, usage = await self._complete(system, user, budget)
+            except APIStatusError as exc:
+                if budget <= initial or not discovery_budget.reservation_rejected(exc):
+                    raise
+                # A larger reservation can exceed an otherwise valid context.
+                # Back off on explicit size errors only, never on auth or rate limits.
+                budget = max(initial, (budget + 1) // 2)
+                state['output_limit'] = budget
+                log_event('discovery.output_budget_reduced', operation=self.operation, stage=stage,
+                          http_status=exc.status_code, output_limit=budget)
+                if budget == initial and pressure:
+                    # This very request already exhausted the initial allowance.
+                    raise discovery_budget.overflow(stage, self.usage, pressure=pressure, limit=budget) from exc
+                continue
+            pressure = discovery_budget.reasoning_pressure(choice, usage)
+            if not pressure:
+                return choice, budget
+            log_event('model.response_rejected', level='WARNING', operation=self.operation, stage=stage,
+                      error_code='length', output_limit=budget, output_tokens=pressure.get('output_tokens'),
+                      reasoning_tokens=pressure.get('reasoning_tokens'))
+            if budget >= self.settings.max_tokens or 'output_limit' in state:
+                raise discovery_budget.overflow(stage, self.usage, pressure=pressure, limit=budget)
+            # Keep the exact prompt, case IDs and citations. Remember the learned
+            # allowance across stages and retries of this task, never across tasks.
+            budget = state['output_limit'] = self.settings.max_tokens
+            log_event('discovery.output_budget_raised', operation=self.operation, stage=stage,
+                      output_limit=budget, **pressure)
 
     async def ask(self, prompt, payload, validate, stage):
         """Repair one invalid response. Validators only return independently grounded partial items."""
@@ -98,20 +136,36 @@ class ImprovementModel:
             raise ModelError(self.blocked, usage=self.usage)
         user = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
         system = prompt
-        budget = min(self.settings.max_tokens, 4096)
+        discovery = self.operation == 'issue_discovery' and stage in discovery_budget.STAGES
+        budget = min(self.settings.max_tokens, discovery_budget.OUTPUT_LIMIT)
+        if discovery:
+            budget = min(self.settings.max_tokens, self.discovery_state.get('output_limit', budget))
         best = None
         try:
-            for _ in range(2):
-                choice = await self._complete(system, user, budget)
+            for attempt in range(2):
+                if discovery:
+                    choice, budget = await self._discovery_completion(system, user, budget, stage)
+                else:
+                    with log_scope(stage=stage, output_limit=budget):
+                        choice, _ = await self._complete(system, user, budget)
                 issue = 'empty'
                 if choice:
                     content = choice.message.content
                     if choice.finish_reason == 'content_filter' or getattr(choice.message, 'refusal', None):
                         log_event('model.response_rejected', level='WARNING', stage=stage, error_code='filtered')
                         raise ModelError('模型拒绝返回结果或触发内容过滤。', usage=self.usage)
-                    if choice.finish_reason == 'length':
+                    if choice.finish_reason in discovery_budget.LENGTH_REASONS:
                         issue = 'length'
-                        budget = min(self.settings.max_tokens, 8192)
+                        if discovery:
+                            # Do not repeat a multi-item request that cannot fit. Give an
+                            # indivisible request one compact retry within its configured limit.
+                            if discovery_budget.splittable(payload) or discovery_budget.can_narrow(payload) or attempt:
+                                log_event('model.response_rejected', level='WARNING', operation=self.operation,
+                                          stage=stage, error_code=issue)
+                                raise discovery_budget.overflow(stage, self.usage)
+                            budget = self.discovery_state.get('output_limit', self.settings.max_tokens)
+                        else:
+                            budget = min(self.settings.max_tokens, 8192)
                     elif content and content.strip():
                         try:
                             answer, issues = validate(read_json(content))
@@ -133,6 +187,10 @@ class ImprovementModel:
                 return best
             raise ModelError(error, issues=[issue], usage=self.usage)
         except APIStatusError as exc:
+            if discovery and discovery_budget.context_rejected(exc):
+                log_event('model.response_rejected', level='WARNING', operation=self.operation, stage=stage,
+                          error_code='context', http_status=exc.status_code)
+                raise discovery_budget.overflow(stage, self.usage, 'context') from exc
             hint = MODEL_HTTP_HINTS.get(exc.status_code, '请检查模型服务状态。')
             message = f'模型请求失败（HTTP {exc.status_code}）。{hint}'
             if exc.status_code in (401, 403, 404):

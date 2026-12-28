@@ -7,6 +7,7 @@ from functools import partial
 from tracelens.quality import call_evidence
 from tracelens.quality.observations import profile
 from tracelens.storage.tasks import review_input
+from tracelens.workflows.discovery import segments
 from tracelens.workflows.discovery.incremental import fingerprint
 from tracelens.workflows.discovery.raw import digest
 
@@ -31,13 +32,16 @@ def include(db, scope, agent, *, assist=True):
                 step = call_evidence.original_step(root, data, partial(review_input, db, root['job_id']))
                 if step is not None:
                     root['original_step'] = step
-        if not any(m.get('content', '').strip() for m in data.get('messages', [])):
+        steps = sum(bool(m.get('content', '').strip()) for m in data.get('messages', []))
+        if not steps:
             if not root:
                 record['reason'] = 'empty_trace'
             continue
         anchor = fingerprint(root) if root else None
+        windows = segments.window_count(steps, segments.SUPPLEMENT_STEPS if root else segments.STEP_LIMIT)
         sources.append({'trace_id': tid, 'title': record['title'], 'digest': digest(data, anchor),
                         'outcome': record['outcome'], 'ref': 'R' + str(len(sources) + 1),
+                        **({'planned_windows': windows} if windows > 1 else {}),
                         **({'diagnosis_digest': anchor} if root else {})})
         if root:
             # Preserve the diagnosis and its review link. Only one execution enters the denominator.
@@ -68,10 +72,15 @@ def reuse(agent, old, mode):
         # newly relevant windows. Changing the prevalence alone never invalidates extraction.
         current = {e['key'] for e in agent.get('call_evidence', {}).get(tid, [])[:4]}
         seen = {e['key'] for e in old.get('call_evidence', {}).get(tid, [])[:4]}
-        if mode == 'rebuild' or past.get('digest') != src['digest'] or current - seen:
+        # Upgrade sampled long executions once. Existing task snapshots and
+        # short-execution digests remain valid for history and retries.
+        sampled = 'planned_windows' in src and not past.get('window_count')
+        if mode == 'rebuild' or sampled or past.get('digest') != src['digest'] or current - seen:
             src['pending'] = True
             continue
         src.update(control=past.get('control'), excerpted=past.get('excerpted', False))
+        if 'window_count' in past:
+            src['window_count'] = past['window_count']
         if 'fusion' in past:
             src['fusion'] = past['fusion']
         for sample in cached[tid]:
@@ -93,6 +102,8 @@ def materialize(scope, results, *, partial=False):
                 item = completed[src['trace_id']]
                 agent['samples'].extend(item['samples'])
                 src.update(control=item['control'], excerpted=item['excerpted'])
+                if 'window_count' in item:
+                    src['window_count'] = item['window_count']
                 if 'fusion' in item:
                     src['fusion'] = item['fusion']
         describe(scope, agent)
@@ -109,6 +120,8 @@ def describe(scope, agent):
         if tid in sources and not sources[tid].get('pending'):
             items = observations[tid]
             record.update(observations=len(items), excerpted=sources[tid]['excerpted'])
+            if 'window_count' in sources[tid]:
+                record['window_count'] = sources[tid]['window_count']
             if record.get('supplement'):
                 record['fusion'] = sources[tid].get('fusion', [])
             elif items:

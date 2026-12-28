@@ -22,7 +22,7 @@ export const active = (status:ImprovementStatus) => status==='queued' || status=
 export type ScopeRequest = {discovery_id?:string; issue_keys?:string[]; trace_ids?:string[]; source_task_id?:string; source_run_id?:string}
 export const handlingLabels={added:'新增',changed:'证据变化',recheck:'重新判断',rebound:'更新引用',retained:'沿用结果'}
 export type ScopeRecord = {
-  outcome?:'succeeded'|'failed'|'unknown';observations?:number;excerpted?:boolean;raw_reason?:string
+  outcome?:'succeeded'|'failed'|'unknown';observations?:number;excerpted?:boolean;window_count?:number;raw_reason?:string
   supplement?:boolean;fusion?:{step:number;quote:string;relation:'same'|'repeat'|'uncertain';reason:string}[]
   handling?:keyof typeof handlingLabels
   trace_id:string; title:string; job_id?:string|null; task_id?:string|null; task_name?:string|null

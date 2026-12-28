@@ -101,6 +101,7 @@ function Form({params,agents,original}:{params:URLSearchParams;agents:AgentOptio
           <dt>业务失败</dt><dd>{preview.failed} / {preview.total} 条</dd>
           <dt>复用诊断</dt><dd>{plan.diagnosis_count??preview.included} 条</dd>
           <dt>本次读取原文</dt><dd>{plan.raw_pending??0} 条</dd>
+          {plan.long_traces?<><dt>长轨迹分段</dt><dd>{plan.long_traces} 条，预计 {plan.planned_windows} 段</dd></>:null}
           <dt>沿用归组结果</dt><dd>{plan.retained} 条</dd>
           <dt>交给模型判断</dt><dd>{plan.model_count} 条</dd>
         </dl>:<p className="muted">请选择需要挖掘的 Agent 版本。</p>}

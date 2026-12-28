@@ -198,11 +198,22 @@ class JobQueue:
                     continue
                 try:
                     if discovery:
-                        if agent.get('raw_sources'):
-                            result = await discover_issues(agent, execution, prior,
-                                                           loader=lambda tid: (self.store.trace(tid) or {}).get('data'))
-                        else:
-                            result = await discover_issues(agent, execution, prior)
+                        saved_requests = 0
+
+                        def checkpoint(progress):
+                            nonlocal saved_requests
+                            current = progress['usage']['requests']
+                            if current - saved_requests < 8:
+                                return
+                            saved_requests = current
+                            progress['usage'] = {k: v + (prior.get('usage') or {}).get(k, 0)
+                                                 for k, v in progress['usage'].items()}
+                            results[key] = {**progress, 'retrying': True}
+                            self.store.update_task_improvement(report_id, results)
+
+                        result = await discover_issues(agent, execution, prior,
+                                                       loader=self.store.discovery_input,
+                                                       checkpoint=checkpoint)
                     else:
                         result = await generate_agent_suggestions(
                             agent, job['snapshot']['goal'], execution, prior=prior,
@@ -215,7 +226,7 @@ class JobQueue:
                 usage = {field: (prior.get('usage') or {}).get(field, 0) + (result.get('usage') or {}).get(field, 0)
                          for field in ('requests', 'prompt_tokens', 'completion_tokens')}
                 if prior.get('status') == 'partial' and result['status'] == 'failed':
-                    result = {**prior, 'error': result['error']}
+                    result = ({**result, 'status': 'partial'} if discovery else {**prior, 'error': result['error']})
                 result.pop('retrying', None)
                 results[key] = {**result, 'usage': usage}
                 self.store.update_task_improvement(report_id, results)

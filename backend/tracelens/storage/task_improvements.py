@@ -73,6 +73,10 @@ class TaskImprovementStore:
         db.executemany('INSERT OR IGNORE INTO improvement_sources SELECT ?,id FROM jobs WHERE id=? AND trace_id=?',
                        ((task_id, r.get('job_id'), r['trace_id']) for r in records if not r.get('reason')))
 
+    def discovery_input(self, trace_id):
+        with self.connect() as db:
+            return discovery_raw.read(db, trace_id)
+
     def discovery_scope(self, agent, agent_version, mode='update', regroup_keys=None, include_raw=False):
         with self.connect() as db:
             db.execute('BEGIN')
@@ -168,6 +172,8 @@ class TaskImprovementStore:
                 return None
             result = self._improvement_record(row)
             if result['kind'] == 'discovery':
+                for outcome in result['results'].values():
+                    outcome.pop('_discovery', None)
                 if result['status'] in ('failed', 'partial', 'running'):
                     discovery_raw.materialize(result['snapshot'], result['results'], partial=True)
                 result['publication'] = releases.publication(db, task_id, result['snapshot'], result['results'])

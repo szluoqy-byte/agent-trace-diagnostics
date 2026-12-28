@@ -8,6 +8,7 @@ export type Release={agent:string;agent_version:string}
 export type Request=Release & {mode?:Mode;regroup_keys?:string[]}
 export type Plan={
   raw_count?:number;raw_pending?:number;diagnosis_count?:number;supplement_count?:number;supplement_pending?:number
+  long_traces?:number;planned_windows?:number
   control_count?:number;base_id:string|null;mode:Mode;regroup_keys:string[];affected:number;model_count:number
   added:number;changed:number;removed:number;rebound:number;retained:number;rechecked:number
 }

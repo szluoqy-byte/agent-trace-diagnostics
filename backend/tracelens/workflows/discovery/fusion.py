@@ -7,6 +7,7 @@ from pydantic import Field, StrictInt
 
 from tracelens.contracts import Contract
 from tracelens.quality.call_evidence import context
+from . import budget
 from .scope import clipped
 from .verification import _member
 
@@ -107,10 +108,12 @@ def _resolve(item, reviews, language):
 
 async def fuse(model, diagnoses, completed, hints=None):
     """One bounded cross-check per window, shared with singleton verification and resumable on retry."""
-    limit = min(10, max(3, min(model.settings.max_tokens, 4096) // 300))
-    batch, expected, jobs = [], {}, []
+    limit = min(10, max(3, min(model.settings.max_tokens, budget.OUTPUT_LIMIT) // 400))
+    rows, count = [], 0
 
-    async def flush():
+    async def submit(part):
+        batch = [entry for entry, _, _ in part]
+        expected = {c['id']: c['step'] for entry in batch for c in entry['candidates']}
         prompt = PROMPT[model.language]
         if any(c.get('call_context') for e in batch for c in e['candidates']):
             prompt += ('call_context 仅供比对，频次不证明偏差。核对并发和同参后续返回，无损恢复应排除。'
@@ -131,9 +134,9 @@ async def fuse(model, diagnoses, completed, hints=None):
                        ' Each execution is a distinct trace. Retain similar findings across traces for grouping. '
                        'Only for repeat, add repeat_of with the ID of a retained independent candidate in this '
                        'same execution. Never mark a sole candidate repeat.')
-        response = await model.ask(prompt + '\n' + SCHEMA, {'executions': batch},
+        response = await budget.ask(model, prompt + '\n' + SCHEMA, {'executions': batch},
                                    lambda data: validate(data, expected, owners), 'fusion')
-        for item, ids in jobs:
+        for _, item, ids in part:
             _resolve(item, [response[ref] if isinstance(ref, str) else ref for ref in ids], model.language)
 
     for tid, known in diagnoses.items():
@@ -144,9 +147,9 @@ async def fuse(model, diagnoses, completed, hints=None):
         if not samples:
             item['fusion'] = []
             continue
-        if batch and len(expected) + len(samples) > limit:
-            await flush()
-            batch, expected, jobs = [], {}, []
+        if rows and count + len(samples) > limit:
+            await budget.run(rows, submit)
+            rows, count = [], 0
         candidates, ids = [], []
         steps = Counter(s['step'] for s in samples)
         for sample in samples:
@@ -156,9 +159,9 @@ async def fuse(model, diagnoses, completed, hints=None):
                                   reason='描述和引文与已采信的诊断相同。' if model.language == 'zh'
                                   else 'Description and quote match the existing diagnosis.'))
                 continue
-            ref = 'C' + str(len(expected) + 1)
+            count += 1
+            ref = 'C' + str(count)
             ids.append(ref)
-            expected[ref] = sample['step']
             # Blind the check to the extractor's hypothesis unless it is needed to
             # distinguish two claims about the same step.
             proposal = {}
@@ -172,7 +175,8 @@ async def fuse(model, diagnoses, completed, hints=None):
         if not candidates:
             _resolve(item, ids, model.language)
             continue
-        jobs.append((item, ids))
-        batch.append({'known_issue': known, 'candidates': candidates, 'control': item.get('control')})
-    if batch:
-        await flush()
+        entry = {'known_issue': known, 'candidates': candidates, 'control': item.get('control')}
+        rows.append((entry, item, ids))
+    if rows:
+        # All siblings of an execution stay together for repeat_of validation.
+        await budget.run(rows, submit)

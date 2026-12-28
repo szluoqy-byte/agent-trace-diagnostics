@@ -381,7 +381,7 @@ it('shows call comparisons only on the matching issue and links the original ste
 })
 
 it('counts raw observations once per execution and links each problem back to its own step',async()=>{
-  const rows=[{...samples[0],job_id:null,source:'raw',outcome:'succeeded',observations:2},
+  const rows=[{...samples[0],job_id:null,source:'raw',outcome:'succeeded',observations:2,window_count:6},
     {...samples[1],job_id:null,source:'raw',outcome:'unknown',observations:0}]
   const raw=[rows[0],{...rows[0],id:'E3',step:9,summary:'第二个问题'}]
   const data={...report,available_jobs:[],snapshot:{...report.snapshot,total:2,included:2,failed:0,
@@ -398,6 +398,7 @@ it('counts raw observations once per execution and links each problem back to it
   expect(screen.getByRole('button',{name:'1 条未发现问题'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'1 条已归组'}))
   expect(screen.getByText('读取明细只看首项、回复未查证金额')).toBeTruthy()
+  expect(screen.getByText('原文分 6 段分析 · 按一条轨迹计数')).toBeTruthy()
   expect(screen.queryByText('样本 2')).toBeNull()
 })
 

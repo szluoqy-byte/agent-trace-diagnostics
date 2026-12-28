@@ -31,6 +31,8 @@ API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`ta
 
 结果质检的后台作业按 `operation=inspection` 记录，使用 `task_id`、`trace_id`、`job_id` 和 `attempt` 追踪单条轨迹的各次尝试。已有业务分析的轨迹在领取前跳过，不产生模型请求日志。重启时 `queue.recovered` 中的 `recovered_inspections` 表示中断并标为失败的质检项数，排队中的记录保留。
 
+共性挖掘按任务筛选 `operation=issue_discovery`。在 `model.request.finished` 核对阶段 `stage`、请求输出上限 `output_limit`、实际输入输出及可用的推理 token 用量。`finish_reason=length` 表示回答被截断，仅凭它不能确定供应商的总上下文大小。若推理占据绝大多数输出，查看 `discovery.output_budget_raised` 后的请求是否使用了任务配置。该事件的 `reasoning_limit` 表明服务报告了推理用量，`empty_length` 仅表明截断时正文为空。网关拒绝过大的输出预留会记录 `discovery.output_budget_reduced`。HTTP 413 或明确报告上下文超限且无法再下调输出预留的 400、422 记作 `error_code=context`。出现 `discovery.window_split` 后可查看同任务缩小请求后的结果。请求日志不保存轨迹正文、提示词和模型回答。
+
 质检复查没有覆盖所有候选时，`model.response_rejected` 的 `error_code` 为 `incomplete_inspection_review`。已有风险时的独立断言补查若请求失败，会记录 `comparison_unavailable`，先前已核验的发现仍会保留。报告中的 `pair_candidates` 记录本次尝试核对的空回执与后续说明配对数，`pair_added` 记录新增项数。没有新增项不代表所有候选均已核实。
 
 与上述补查互斥的追问影响核验请求失败时，记录 `impact_unavailable`，仍保留原风险。报告 `impact_checked` 表示已尝试核验，`clarification_notes` 表示核实后保留措辞说明的项数。原话和追问不写入运行日志。

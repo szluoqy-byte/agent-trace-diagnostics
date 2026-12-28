@@ -187,6 +187,9 @@ def plan_update(agent, old, result, mode, keys):
              'affected': len(added_ids | changed_ids | removed_ids | rebound_ids | model)}
     if 'raw_sources' in agent:
         diagnoses = {s['trace_id'] for s in agent['samples'] if s['source'] != 'raw'}
+        long = [s['planned_windows'] for s in agent['raw_sources'] if s.get('pending') and 'planned_windows' in s]
+        if long:
+            stats.update(long_traces=len(long), planned_windows=sum(long))
         stats.update(raw_count=len(after_raw), raw_pending=len(incoming), diagnosis_count=len(diagnoses),
                      supplement_count=len(diagnoses & after_raw), supplement_pending=len(diagnoses & incoming))
     return stats, catalog, prior, actions

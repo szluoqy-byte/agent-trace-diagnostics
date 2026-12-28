@@ -10,6 +10,7 @@ from tracelens.contracts import Contract
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import log_event
 
+from . import budget
 from .scope import HUMAN, clipped
 
 RANK = {'high': 0, 'medium': 1, 'low': 2}
@@ -109,7 +110,7 @@ def batches(cases, max_tokens):
         duplicates.setdefault(first['id'], []).append(entry['id'])
     batch = []
     size = 0
-    limit = min(BATCH_SIZE, max(2, max_tokens // 150))
+    limit = min(BATCH_SIZE, max(1, min(max_tokens, budget.OUTPUT_LIMIT) // 200))
     for entry in unique.values():
         for field, length in (('quote', 180), ('task_description', 120), ('outcome_deviation', 200)):
             if field in entry:
@@ -129,11 +130,15 @@ def bigrams(text):
     return set(zip(text, text[1:]))
 
 
-def catalog(groups, batch):
+def catalog(groups, batch, limit=CATALOG_SIZE):
     # Rank the complete Agent catalog independently for each case. Round-robin
     # the best hits so a long diagnosis cannot crowd out another case's match.
     candidates = list(groups.values())
-    if len(candidates) > CATALOG_SIZE:
+
+    def compact(item):
+        return {k: item[k] for k in ('id', 'label', 'rationale', 'example') if k in item}
+
+    if len(candidates) > limit or sum(budget.weight(compact(g)) for g in candidates) > MAX_CASE_CHARS:
         features = [bigrams(g['label'] + ' ' + g.get('rationale', '') + ' ' +
                             g.get('example', {}).get('summary', '')) for g in candidates]
         rankings = []
@@ -141,10 +146,17 @@ def catalog(groups, batch):
             terms = bigrams(case.get('summary', '') + ' ' + case.get('diagnosis_path', ''))
             rankings.append(sorted(range(len(features)), key=lambda i: (
                 -len(terms & features[i]) / max(1, len(terms | features[i])), -len(candidates[i]['member_ids']), i
-            ))[:CATALOG_SIZE])
+            ))[:limit])
         hits = dict.fromkeys(i for rank in zip(*rankings) for i in rank)
-        candidates = [candidates[i] for i in list(hits)[:CATALOG_SIZE]]
-    return [{k: g[k] for k in ('id', 'label', 'rationale', 'example') if k in g} for g in candidates]
+        candidates = [candidates[i] for i in list(hits)[:limit]]
+    selected, size = [], 0
+    for g in candidates:
+        item = compact(g)
+        size += budget.weight(item)
+        if selected and size > MAX_CASE_CHARS:
+            break
+        selected.append(item)
+    return selected
 
 
 def group_order(group, cases):
@@ -164,23 +176,32 @@ async def discover(model, name, cases, prior, *, history=(), tested=None, rules=
     resolved = set(unassigned).union(*(g['member_ids'] for g in groups.values()))
     remaining = [c for key, c in cases.items() if key not in resolved]
     failed, error = [], None
-    for batch, duplicates in batches(remaining, model.settings.max_tokens):
+
+    async def submit(batch, limit=CATALOG_SIZE):
+        nonlocal error
         # Short consecutive IDs keep mixed-source records and multiple findings from one trace unambiguous.
         aliases = {}
         submitted = batch
         if any(c.get('source') == 'raw' for c in batch):
             aliases = {f'E{index}': c['id'] for index, c in enumerate(batch, 1)}
             submitted = [{**c, 'id': ref} for ref, c in zip(aliases, batch)]
-        payload = {'agent': name, 'cases': submitted, 'existing_groups': catalog(groups, batch)}
+        payload = {'agent': name, 'cases': submitted, 'existing_groups': catalog(groups, batch, limit)}
         schema = SCHEMA.replace('"member_ids"', '"basis":"...","member_ids"') if rules else SCHEMA
         try:
-            result = await model.ask(PROMPT[model.language] + rules + '\n' + schema % submitted[0]['id'], payload,
+            result = await budget.ask(model, PROMPT[model.language] + rules + '\n' + schema % submitted[0]['id'], payload,
                                      lambda data: validate_partition(data, payload, require_basis=bool(rules)), 'grouping')
         except ModelError as exc:
+            if rules and budget.too_large(exc):
+                offered = len(payload['existing_groups'])
+                if 'context' in exc.issues and len(batch) == 1 and offered > 1:
+                    # Re-rank against all candidates. Record only groups the
+                    # model actually saw in its successful comparison.
+                    return await submit(batch, (offered + 1) // 2)
+                raise
             error = str(exc)
             failed.extend(key for c in batch for key in duplicates[c['id']])
             log_event('improvement.batch_failed', level='WARNING', stage='grouping', trace_count=len(batch))
-            continue
+            return
         if aliases:
             result['unassigned_ids'] = [aliases[i] for i in result['unassigned_ids']]
             for group in result['groups']:
@@ -211,6 +232,16 @@ async def discover(model, name, cases, prior, *, history=(), tested=None, rules=
             for case in batch:
                 for key in duplicates[case['id']]:
                     tested[key] = known
+    for batch, duplicates in batches(remaining, model.settings.max_tokens):
+        try:
+            await budget.run(batch, submit)
+        except ModelError as exc:
+            # Even a single case could not fit. Do not repeat the same failure
+            # for every remaining case, or discard a committed left partition.
+            error = str(exc)
+            assigned = set(unassigned).union(*(g['member_ids'] for g in groups.values()))
+            failed = [ref for ref in cases if ref not in assigned]
+            break
     for group in groups.values():
         group.pop('example', None)
         group.pop('rationale', None)

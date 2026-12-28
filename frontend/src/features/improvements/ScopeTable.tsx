@@ -155,6 +155,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
               <td>{row.reason?exclusions[row.reason]??row.reason:filter==='pending'?null:row.source?sources[row.source]:'—'}
                 {row.supplement&&row.source!=='raw'?<small>{row.observations==null?'同时分析原文':row.observations?'原文补充 '+row.observations+' 个独立行为':'原文未发现其他独立问题'}{row.excerpted?' · 使用节选':''}</small>:
                   row.observations!=null?<small>{row.observations?row.observations+' 个行为证据':'未发现问题'}{row.excerpted?' · 使用节选':''}</small>:null}
+                {row.window_count?<small>原文分 {row.window_count} 段分析 · 按一条轨迹计数</small>:null}
                 {row.source!=='raw'&&row.review_reasons?.map(note=><small className="imp-review-reason" key={note.code}>{note.message}</small>)}
                 {row.reason==='pending_review'?<small>创建时按旧规则排除。复制任务可按当前步骤证据重新核对范围。</small>:null}
                 {review?<small><a href={'#'+review} onClick={event=>{

@@ -1,5 +1,6 @@
 """Combine supported diagnoses with checked behavioral observations for one release."""
 
+import asyncio
 from uuid import uuid4
 
 from tracelens.model_runtime.errors import ModelError
@@ -61,10 +62,18 @@ BEHAVIOR = {
 }
 
 
-async def discover_issues(agent, settings, prior, *, loader=None):
+async def discover_issues(agent, settings, prior, *, loader=None, checkpoint=None):
     sources = agent.get('raw_sources', [])
     completed = dict(prior.get('observations', {}))
+    state = prior.get('_discovery', {})
     async with improvement_model(settings, operation='issue_discovery') as model:
+        model.discovery_state = state
+
+        def save():
+            if checkpoint:
+                checkpoint({**prior, '_discovery': state, 'observations': completed, 'usage': model.usage})
+
+        model.discovery_checkpoint = save
         try:
             supplemental = {s['trace_id'] for s in sources if s.get('diagnosis_digest')}
             diagnoses = {s['trace_id']: anchor(s) for s in agent['samples']
@@ -72,12 +81,17 @@ async def discover_issues(agent, settings, prior, *, loader=None):
             hints = agent.get('call_evidence', {})
             await extract(model, sources, loader, completed, diagnoses, hints)
             await fuse(model, diagnoses, completed, hints)
-            samples = [*agent['samples'], *(s for row in completed.values() for s in row['samples'])]
+            # Ordering must be independent of how requests were split or resumed.
+            samples = [*agent['samples'], *(s for src in sources
+                       for s in completed.get(src['trace_id'], {}).get('samples', []))]
             outcome = await _group(agent, model, prior, samples, controls(sources, completed))
+        except asyncio.CancelledError:
+            save()
+            raise
         except ModelError as exc:
-            if not sources:
-                raise
             outcome = {**prior, 'status': 'failed', 'error': str(exc)}
+        if outcome['status'] != 'completed':
+            outcome['_discovery'] = state
         if sources:
             outcome['observations'] = completed
         return {**outcome, 'usage': model.usage}
