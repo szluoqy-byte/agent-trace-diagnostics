@@ -194,14 +194,6 @@ export function reportMarkdown(report:TrackingReport){
         row.title+(row.step!=null?' · #'+row.step:'')+(row.summary?' · '+row.summary:''),
       ].map(clean).join(' | ')+' |'))
   }
-  if(report.signals?.length){
-    const observed=(s:EventStats|null)=>s?s.exposed?s.count+' / '+s.exposed:'无同类调用':'—'
-    lines.push('','## 重复现象','','按执行去重，一条执行可以命中多种现象。相同事件不能证明共同原因。','',
-      '| 执行现象 | 当前命中 / 同类调用执行 | 基准命中 / 同类调用执行 | 异常调用 | 同参再调有返回 | 业务失败 / 成功 / 未判定 |',
-      '| --- | ---: | ---: | ---: | ---: | --- |',
-      ...report.signals.map(({op,label,current:s,baseline:b})=>'| '+[clean(op+' · '+label),observed(s),observed(b),
-        s.calls,s.recovered,[s.failed,s.succeeded,s.unknown].join(' / ')].join(' | ')+' |'))
-  }
   const checks=current.rows.filter(r=>r.notes.length)
   if(checks.length){
     lines.push('','## 需要核对的归因','',...checks.map(row=>'- '+clean(row.title)+' · '+

@@ -303,24 +303,22 @@ it('offers inspection for labels without analysis and preserves human business n
 })
 
 
-it('separates event recurrence, recovery and business outcome from primary issue tracking',async()=>{
+it('lets users inspect and remove existing watches without offering new ones',async()=>{
   const data=sample()
   const event={step:0,parent_step:null,span_id:'span-1',parent_exit:'',concurrent:true,recovered:false,return_step:null}
   const stats={count:2,calls:3,exposed:3,exposed_failed:1,exposed_succeeded:1,failed:1,succeeded:0,unknown:1,
     recovered:0,failure_rate:100,members:[{id:'a',count:2,recovered:false,events:[event,{...event,step:2}]},
       {id:'c',count:1,recovered:false,events:[event]}]}
   data.signals=[{key:'event-1',label:'超时',op:'工具',check:'核对后续返回',current:stats,followed:false,baseline:null}]
+  data.signals.push({...data.signals[0],key:'event-old',followed:true})
   await show(data)
-  fireEvent.click(button('重复现象（1）'))
-  const detail=within(await screen.findByRole('region',{name:'重复现象详情'}))
-  expect(detail.getByText('工具 · 超时')).toBeTruthy()
-  expect(detail.getByText('2 / 3')).toBeTruthy()
-  expect(detail.getAllByText('有并发调用')).toHaveLength(2)
-  expect(detail.queryByText(/改进建议/)).toBeNull()
-  expect(reportMarkdown(data)).toContain('工具 · 超时 | 2 / 3 | — | 3 | 0 | 1 / 0 / 1')
-  fireEvent.click(detail.getByRole('button',{name:'关注现象'}))
-  expect(put).toHaveBeenCalledWith('/quality/follow',{agent:data.agent,signal:'event-1',label:'超时',follow:true})
-  fireEvent.click(detail.getByRole('button',{name:'#2'}))
-  expect(location.hash).toContain('/library/a?step=2&span=span-1')
-  expect(history.state.qualityBack).toContain('signal=event-1')
+  expect(screen.queryByText(/重复现象/)).toBeNull()
+  expect(reportMarkdown(data)).not.toContain('工具 · 超时')
+  fireEvent.click(button('历史关注（1）'))
+  const detail=within(await screen.findByRole('dialog',{name:'历史关注'}))
+  expect(detail.getAllByRole('option')).toHaveLength(1)
+  expect(detail.getByRole('option',{name:'工具 · 超时'})).toBeTruthy()
+  expect(detail.queryByText('关注现象')).toBeNull()
+  fireEvent.click(detail.getByRole('button',{name:'取消历史关注'}))
+  expect(put).toHaveBeenCalledWith('/quality/follow',{agent:data.agent,signal:'event-old',label:'超时',follow:false})
 })

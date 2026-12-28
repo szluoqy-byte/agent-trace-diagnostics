@@ -51,10 +51,11 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
   const {current,agent}=report
   const issues=report.issues.filter(i=>i.count>0).map(i=>({...i,
     meta:[i.needs_refresh?'需更新归组':i.advice?adviceTitle(i.advice):'',i.followed?'已关注':''].filter(Boolean).join(' · ')}))
-  const start=<DiscoveryStart report={report} preview={preview}/>
   const analyzed=current.rows.filter(r=>r.discovery_id).length
   function update(changes:Record<string,string>){
     const query=new URLSearchParams(params)
+    query.delete('signal')
+    if(query.get('view')==='events')query.delete('view')
     query.set('agent',agent)
     query.set('agent_version',current.agent_version)
     for(const [key,val] of Object.entries(changes))if(val)query.set(key,val);else query.delete(key)
@@ -68,16 +69,16 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
     </div>
     <VersionScope report={report}/>
     {preview?.plan?.raw_count!==undefined&&current.stats.total>0&&
-      (issues.length||report.signals?.some(s=>s.current.count>1))?
+      issues.length>0?
       <div className="release-origin discovery-coverage">
         <strong>{preview.plan.base_id?'已挖掘 '+analyzed+' / '+current.stats.total+' 条':'可直接挖掘 '+preview.included+' 条轨迹'}</strong>
         <span>{coverageLabel(preview.plan)}</span>
-        <span>{preview.plan.affected?'启动任务后由模型核对执行行为，浏览重复现象无需调用模型。':'按不同轨迹计数，同一轨迹可以关联多个问题。'}</span>
+        <span>{preview.plan.affected?'启动后会结合调用记录和恢复情况核对问题。':'按不同轨迹计数，同一轨迹可以关联多个问题。'}</span>
       </div>:null}
     {params.has('issue')&&!issues.some(i=>i.key===params.get('issue'))?
       <div className="release-origin" role="status">所选问题在当前版本没有有效证据。</div>:null}
-    {issues.length||report.signals?.some(s=>s.current.count>1)?<IssueExplorer report={report} start={start} key={agent+current.agent_version} issues={issues} params={params} update={update}
+    {issues.length?<IssueExplorer key={agent+current.agent_version} issues={issues} params={params} update={update}
       detail={issue=><Evidence issue={issue} report={report} total={analyzed}/>}/>:
-      start}
+      <DiscoveryStart report={report} preview={preview}/>}
   </div>
 }

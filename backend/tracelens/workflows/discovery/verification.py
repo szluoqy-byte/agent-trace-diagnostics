@@ -243,6 +243,14 @@ async def _judge(model, jobs, *, blind=False):
     async def flush():
         payload = {'checks': batch}
         event_rules = EVENT_RULES[model.language] if any(c['kind'] == 'event' for c in batch) else ''
+        if any(m.get('call_context') or any('calls' in e for o in m.get('observations', []) for e in o['events'])
+               for c in batch for m in c['members']):
+            event_rules += ('调用统计仅作对照。recovered 指同参后续返回，不代表业务成功。并发、频次、'
+                            '同类报错均不能证明偏差。先核对每条实际违规动作，区分合理管控、正常轮询、无损恢复与可证损耗。'
+                            if model.language == 'zh' else
+                            ' Use call counts for comparison only. A later matching return need not mean business success. '
+                            'Reject inferences from concurrency, frequency or identical errors alone. Check normal controls, '
+                            'necessary polling and recovery against evidence of a concrete faulty action.')
         if any(c['kind'] == 'diagnosis' for c in batch):
             event_rules += ('对 diagnosis，若只有操作未完成、同样的结束状态和缺少产出，未记录相同的具体错误动作，'
                             '必须标 unknown。建议统一处理结束状态不能反证已发生相同的处理错误。'
@@ -320,7 +328,10 @@ async def verify(model, cases, groups, unassigned, signals, prior, *, fallback=N
                     group['label'] = clipped(proof['behavior'], 100)
             elif (cases[ref]['source'] == 'raw' or cases[ref].get('check_primary')) and not group.get('individual_check'):
                 own = [example for example in counterexamples if example['trace_id'] == cases[ref]['trace_id']]
-                pending.append({'group': group, 'members': {ref: _member(cases[ref])}, 'verdicts': [],
+                member = _member(cases[ref])
+                if cases[ref].get('call_context'):
+                    member['call_context'] = cases[ref]['call_context']
+                pending.append({'group': group, 'members': {ref: member}, 'verdicts': [],
                                 'proposal': {'kind': 'individual', 'label': group['label'],
                                              'controls': contrasts(group, cases, own)}})
             continue

@@ -16,6 +16,31 @@ export function published(report:Improvement):Issue[]{
   })
 }
 
+function CallComparison({issue,report}:{issue:Issue;report:Improvement}){
+  if(!issue.call_evidence?.length)return null
+  const samples=new Map(issue.cases.map(s=>[s.id,s]))
+  return <section className="discovery-call-evidence" aria-label="调用对照">
+    <h4>调用对照</h4>
+    {issue.call_evidence.map(({op,label,members,version},i)=><details key={i}>
+      <summary>{op} · {label}<span>本问题内 {members.length} 条轨迹有对应调用</span></summary>
+      <p>挖掘时同版本有 {version.exposed} 条轨迹包含这类调用，其中 {version.count} 条出现该记录，共 {version.calls} 次。
+        业务失败 {version.failed} 条，成功 {version.succeeded} 条，未判定 {version.unknown} 条。</p>
+      <p>{version.recovered?version.recovered+' 条轨迹在每次命中后都能查到同参调用的正常返回。':
+        '没有轨迹能确认每次命中后都有同参调用正常返回。'}
+        {version.count>members.length?'其余 '+(version.count-members.length)+' 条命中轨迹只作对照，未作为本问题的调用证据。':
+          '调用次数仅供对照，问题覆盖按轨迹去重。'}</p>
+      <ul>{members.map(m=>{
+        const sample=samples.get(m.ref)
+        if(!sample)return null
+        const raw={...sample,step:m.step,source:'raw' as const}
+        return <li key={m.ref}><a href={evidencePath(report,raw,new URLSearchParams())??undefined}
+          onClick={e=>openRawEvidence(e,raw)}>{sample.title} · 原始步骤 #{m.step}</a>
+          <span>{m.calls} 次调用{m.recovered?' · '+m.recovered+' 次同参再调有返回':''}{m.concurrent?' · 存在并发':''}</span></li>
+      })}</ul>
+    </details>)}
+  </section>
+}
+
 function Evidence({sample,report,issue,index}:{sample:Sample;report:Improvement;issue:Issue;index:number}){
   const position=new URLSearchParams({issue:issue.issue_key})
   const href=evidencePath(report,sample,position)
@@ -84,6 +109,7 @@ export function IssueDetail({issue,report,versionTotal}:{issue:Issue;report:Impr
     <div className="discovery-evidence-title"><h3>{raw?'执行证据':'诊断证据'}</h3>
       <span>{raw?'原始轨迹 '+raw+' 条 · ':''}人工结论 {human} 条 · AI 诊断 {count-human-raw} 条</span></div>
     <div className="discovery-evidence" tabIndex={0} role="region" aria-label={raw?'关联执行证据':'关联诊断证据'}>
+      <CallComparison issue={issue} report={report}/>
       {unsettled?<p className="improvement-warning">{unsettled} 条诊断存在分歧或归因疑点，交接前请核对原始步骤。</p>:null}
       {issue.cases.slice(0,limit).map((s,index)=><Evidence key={s.id} sample={s} index={index} report={report} issue={issue}/>)}
       {count>limit?<button className="text-button" onClick={()=>setLimit(limit+12)}>继续查看其余 {count-limit} 条</button>:null}

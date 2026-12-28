@@ -102,6 +102,8 @@ def batches(cases, max_tokens):
     duplicates = {}
     for case in cases:
         entry = evidence(case)
+        if case.get('call_context'):
+            entry['call_context'] = case['call_context']
         signature = tuple((k, v) for k, v in entry.items() if k != 'id')
         first = unique.setdefault(signature, entry)
         duplicates.setdefault(first['id'], []).append(entry['id'])

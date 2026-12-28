@@ -132,3 +132,13 @@
 .discovery-coverage {display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;font-size:14px;color:var(--subtle)}
 .discovery-coverage strong {font-weight:600;color:#244b85}
 .discovery-start .ws-actions>span {font-size:14px;color:var(--subtle)}
+
+.discovery-call-evidence {padding:14px 0;border-bottom:1px solid #e2e8f1;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.discovery-call-evidence h4 {font-size:15px;color:#334865;margin:0 0 4px}
+.discovery-call-evidence summary {cursor:pointer;color:var(--accent);padding:5px 0}
+.discovery-call-evidence summary span {color:var(--subtle);margin-left:16px}
+.discovery-call-evidence details[open] {background:#f6f9fd;padding:6px 14px 12px;border-radius:6px}
+.discovery-call-evidence p {margin:4px 0;color:#4c5f79}
+.discovery-call-evidence ul {margin:8px 0 0;padding:0;list-style:none}
+.discovery-call-evidence li {display:flex;justify-content:space-between;gap:18px;align-items:baseline}
+.discovery-call-evidence li span {flex-shrink:0;color:var(--subtle)}

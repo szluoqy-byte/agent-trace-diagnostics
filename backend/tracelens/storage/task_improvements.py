@@ -171,6 +171,8 @@ class TaskImprovementStore:
                 if result['status'] in ('failed', 'partial', 'running'):
                     discovery_raw.materialize(result['snapshot'], result['results'], partial=True)
                 result['publication'] = releases.publication(db, task_id, result['snapshot'], result['results'])
+                from tracelens.quality.call_evidence import for_report
+                for_report(result)
                 result['advice'] = discovery.advice_links(db, [task_id])[task_id]
                 pending = [r['job_id'] for r in result['snapshot']['records'] if r.get('reason') == 'pending_review']
                 result['reviewable_jobs'] = [r[0] for r in db.execute(

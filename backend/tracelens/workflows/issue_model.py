@@ -13,6 +13,9 @@ from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
 OUTPUT_ISSUES = {
+    'duplicate_scope': ('重复证据未指向本条轨迹保留的独立偏差，请重试。',
+                        'repeat_of 只能引用同一 execution 内保留的 independent ID。不同轨迹各自判定，单候选禁用 repeat。',
+                        'repeat_of must point to an independent ID within the same execution. Never deduplicate across traces.'),
     'fusion': ('补充行为缺少核验依据，请重试。', '独立行为需写明 trigger、behavior、intervention，证据不足选 uncertain。',
                'Supply trigger, behavior and intervention for independent findings. Use uncertain if unsupported.'),
     'citation': ('原始轨迹引文与步骤不符，请重试。', '请从对应 step 的 text 逐字复制较短的连续原文，不要省略、转义两次或改写。',

@@ -37,7 +37,12 @@ export type Sample = ScopeRecord & {
 }
 export type AgentGroup = {tracking_agent?:string; agent_version?:string; key:string; agent:{name:string; agent_id?:string}; count:number; discovery_count?:number; human?:number; samples:Sample[]}
 type Priority = 'high'|'medium'|'low'
-export type ProblemGroup = {issue_key?:string; id:string; label:string; basis?:string; individual_check?:{reason:string}; verification?:{kind?:'behavior';control_count?:number;checked:number;trigger:string;behavior:string;intervention:string;reason:string}; priority:Priority; member_ids:string[]; representative_ids:string[]}
+export type CallEvidence = {
+  op:string; label:string
+  version:{count:number;calls:number;exposed:number;failed:number;succeeded:number;unknown:number;recovered:number}
+  members:{ref:string;step:number;calls:number;recovered:number;concurrent:number}[]
+}
+export type ProblemGroup = {call_evidence?:CallEvidence[];issue_key?:string; id:string; label:string; basis?:string; individual_check?:{reason:string}; verification?:{kind?:'behavior';control_count?:number;checked:number;trigger:string;behavior:string;intervention:string;reason:string}; priority:Priority; member_ids:string[]; representative_ids:string[]}
 type Suggestion = {group_id?:string; priority:Priority; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
 type GroupResult = {
   status:'completed'|'partial'|'failed'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean

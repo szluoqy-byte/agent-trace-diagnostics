@@ -2,7 +2,11 @@
 
 import json
 from collections import Counter, defaultdict
+from functools import partial
 
+from tracelens.quality import call_evidence
+from tracelens.quality.observations import profile
+from tracelens.storage.tasks import review_input
 from tracelens.workflows.discovery.incremental import fingerprint
 from tracelens.workflows.discovery.raw import digest
 
@@ -12,8 +16,8 @@ def read(db, trace_id):
     return json.loads(row[0]) if row else {}
 
 
-def include(db, scope, agent):
-    sources = []
+def include(db, scope, agent, *, assist=True):
+    sources, rows = [], []
     roots = {s['trace_id']: s for s in agent['samples']}
     for record in scope['records']:
         if record.get('reason') == 'unknown_agent':
@@ -21,6 +25,12 @@ def include(db, scope, agent):
         tid = record['trace_id']
         root = roots.get(tid)
         data = read(db, tid)
+        if assist:
+            rows.append({'id': tid, 'outcome': record['outcome'], '_profile': profile(data)})
+            if root:
+                step = call_evidence.original_step(root, data, partial(review_input, db, root['job_id']))
+                if step is not None:
+                    root['original_step'] = step
         if not any(m.get('content', '').strip() for m in data.get('messages', [])):
             if not root:
                 record['reason'] = 'empty_trace'
@@ -36,6 +46,8 @@ def include(db, scope, agent):
         # Do not accidentally link to, or send the contents of, a superseded diagnosis.
         record.update(source='raw', job_id=None, review_id=None, task_id=None, task_name=None,
                       earlier_review=False, using_previous=False, raw_reason=record.pop('reason'))
+    if assist:
+        agent['call_evidence'] = call_evidence.collect(rows)
     agent['raw_sources'] = sources
     raw_only = sum('diagnosis_digest' not in src for src in sources)
     agent['count'] += raw_only
@@ -52,7 +64,11 @@ def reuse(agent, old, mode):
     for src in agent.get('raw_sources', []):
         tid = src['trace_id']
         past = previous.get(tid, {})
-        if mode == 'rebuild' or past.get('digest') != src['digest']:
+        # A second matching execution may expose a previously missed action. Re-read only
+        # newly relevant windows. Changing the prevalence alone never invalidates extraction.
+        current = {e['key'] for e in agent.get('call_evidence', {}).get(tid, [])[:4]}
+        seen = {e['key'] for e in old.get('call_evidence', {}).get(tid, [])[:4]}
+        if mode == 'rebuild' or past.get('digest') != src['digest'] or current - seen:
             src['pending'] = True
             continue
         src.update(control=past.get('control'), excerpted=past.get('excerpted', False))

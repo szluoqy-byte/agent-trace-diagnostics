@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 from tracelens.model_runtime.errors import ModelError
+from tracelens.quality import call_evidence
 from .raw import controls, distinct_members, extract
 
 from tracelens.workflows.issue_model import improvement_model
@@ -68,8 +69,9 @@ async def discover_issues(agent, settings, prior, *, loader=None):
             supplemental = {s['trace_id'] for s in sources if s.get('diagnosis_digest')}
             diagnoses = {s['trace_id']: anchor(s) for s in agent['samples']
                          if s['source'] != 'raw' and s['trace_id'] in supplemental}
-            await extract(model, sources, loader, completed, diagnoses)
-            await fuse(model, diagnoses, completed)
+            hints = agent.get('call_evidence', {})
+            await extract(model, sources, loader, completed, diagnoses, hints)
+            await fuse(model, diagnoses, completed, hints)
             samples = [*agent['samples'], *(s for row in completed.values() for s in row['samples'])]
             outcome = await _group(agent, model, prior, samples, controls(sources, completed))
         except ModelError as exc:
@@ -93,10 +95,24 @@ async def _group(agent, model, prior, samples, counterexamples):
         if (case['id'] not in established and case.get('source') == 'ai_unsettled' and not case.get('diagnosis_path')
                 and case.get('trace_id') in dual):
             case['check_primary'] = True
+    assisted = 'call_evidence' in agent
+    signals = agent.get('signals', [])
+    if assisted:
+        hints = agent['call_evidence']
+        signals = call_evidence.project(hints, samples)
+        for case in cases.values():
+            if facts := call_evidence.context(hints, case):
+                case['call_context'] = facts
     tested = dict(prior.get('tested', {}))
     rules = RULES[model.language]
     if any(s['source'] == 'raw' for s in samples):
         rules += BEHAVIOR[model.language]
+    if assisted and signals:
+        rules += ('\ncall_context 是引文所在步骤的调用对照。频次、相同错误或相同终态都不能作为归组依据。'
+                  '核对各自的输入、动作、返回和恢复情况。只有共同的具体偏差和干预位置才能合并。'
+                  if model.language == 'zh' else
+                  '\nUse call_context only to check recovery and compare exact cited steps. Shared errors, counts '
+                  'and outcomes cannot justify merging. Require the same specific faulty action and intervention.')
     # A lone observation with no existing issue has no comparison to make. Its
     # independent evidence check still runs and determines whether it can be published.
     if (len(cases) == 1 and samples[0]['source'] == 'raw' and not samples[0].get('verbatim')
@@ -121,10 +137,10 @@ async def _group(agent, model, prior, samples, counterexamples):
             fallback = await reconsider(model, agent['agent']['name'], cases, groups, unassigned, prior, rules,
                                         history=agent.get('catalog', ()))
         reviews, objections = await verify(
-            model, cases, groups, unassigned, agent.get('signals', []), prior, fallback=fallback,
+            model, cases, groups, unassigned, signals, prior, fallback=fallback, check_events=not assisted,
             counterexamples=counterexamples)
         if agent.get('raw_sources') and not agent.get('catalog'):
-            await verify_subsets(model, cases, groups, unassigned, objections, tested, agent.get('signals', []),
+            await verify_subsets(model, cases, groups, unassigned, objections, tested, signals,
                                  counterexamples)
     objections.extend(item for item in prior.get('objections', []) if item.get('kind') == 'individual'
                       and set(item['ids']) <= set(unassigned))

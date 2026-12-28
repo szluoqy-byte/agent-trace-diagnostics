@@ -165,11 +165,11 @@ flowchart LR
 
 ### 归组后的交叉核验
 
-TrajDebug-S、AgentDebugX-S、CHIEF-S 的有效失败诊断继续经同一证据入口进入[共性挖掘](../feedback.md)。单路与综合诊断均复用原有选步、人工优先和原文准入规则。TRACE-S 过程评估、成功或结果未知的执行可为现象提供对照，不提供失败主归因。本次调整位于引擎之外，不改变诊断输入、提示词、步骤编号或引擎输出。
+TrajDebug-S、AgentDebugX-S、CHIEF-S 的有效失败诊断继续经同一证据入口进入[共性挖掘](../feedback.md)。单路与综合诊断均复用原有选步、人工优先和原文准入规则。TRACE-S 过程评估、成功或结果未知的执行可为调用提供对照，不提供失败主归因。本次调整位于引擎之外，不改变诊断输入、提示词、步骤编号或引擎输出。
 
 未提供有效失败归因的执行，包括成功、未知以及仅有 TRACE-S 过程评分的执行，可直接提供行为证据。已有上述三种失败引擎的有效诊断时也分析原文。[同一执行的融合](../../backend/tracelens/workflows/discovery/fusion.py)在[任务编排](../../backend/tracelens/workflows/discovery/task.py)中接在原始引文校验后、跨轨迹分组前。诊断摘要、原文节选和可用事件链作为已知证据。提取候选未满上限时，完整工具回执中明确的失败状态或非零退出码可补入核验，已标恢复或对照的回执不补入。完全相同的描述和引文直接去重，有其他候选时才按执行合并请求模型复核。相同、重复、恢复、冲突或依据不足的观察不进入分组。独立偏差须说明触发、行为、干预位置与理由，成为单例时沿用该核验。原始轨迹的引用按入库步骤验证，诊断引用按引擎输入快照验证。仅用户启动共性任务后调用模型。原始单例按当前调用的输入、行为和前后证据核验。双路归组后，缺少已对齐事件链且有归因疑点的新 AI 诊断单例在[证据核验](../../backend/tracelens/workflows/discovery/verification.py)中与其他核验同批验证实际动作。该步骤只影响问题归属。核验签名按字段顺序标准化，避免保存和再读取时因事件字段排列不同误报过期。混合来源可跨诊断与原文补查漏归组。含原文的三条及以上新组合通过后，另行隐藏标签检查是否应拆分。有冲突时只对明确支持同一行为的未归组子集追加独立核验，剩余成员均有诊断时仍按诊断标准核验。[混合来源回归](../../backend/tests/test_raw_discovery.py)覆盖手动启动、单例否决、长短记录取证、逐条重试、冲突拆分、人工优先、两路去重、补充问题单选、证据失效与下游交接。此流程不改变任何引擎输出。
 
-[现象提取](../../backend/tracelens/quality/observations.py)按统一执行记录的步骤映射回查调用。用户启动共性挖掘后，[交叉核验](../../backend/tracelens/workflows/discovery/verification.py)处理有变化的共同机制及被多条有效诊断命中的事件。事件的原始步骤和诊断关键步骤分别引用。对照、增量复用与模型调用边界见[归组、发布与交接](../feedback.md#归组发布与交接)。验证入口另见 [test_execution_signals.py](../../backend/tests/test_execution_signals.py)。
+[调用特征](../../backend/tracelens/quality/observations.py)按统一执行记录的步骤映射回查。[共性任务](../../backend/tracelens/workflows/discovery/task.py)通过[调用对照](../../backend/tracelens/quality/call_evidence.py)为原文提取提供候选步骤。已有诊断的轨迹保留原结论，补充行为在[同轨迹融合](../../backend/tracelens/workflows/discovery/fusion.py)中核对，重复项须指向本条执行保留的独立行为。归组和[交叉核验](../../backend/tracelens/workflows/discovery/verification.py)按引文对齐原始步骤，参考并发、后续返回和同版本成败分布。无需先取得多条诊断，也不单独发起事件核验。参见[执行证据与核验边界](../feedback.md#执行证据与核验边界)与[回归测试](../../backend/tests/test_call_evidence.py)。
 
 ## 验证入口
 

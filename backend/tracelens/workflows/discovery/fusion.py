@@ -1,10 +1,12 @@
 """Resolve observations against a diagnosis before they can influence clustering."""
 
+from collections import Counter
 from typing import Literal
 
 from pydantic import Field, StrictInt
 
 from tracelens.contracts import Contract
+from tracelens.quality.call_evidence import context
 from .scope import clipped
 from .verification import _member
 
@@ -17,7 +19,9 @@ PROMPT = {
         'relation 只能是 same（已知问题的其他引文、传播或后果），repeat（与本次执行另一候选重复，仅保留证据最强的一条），'
         'uncertain（矛盾、证据不足、合理控制、正常恢复或仅有假设），independent（已证实且需额外干预的独立操作偏差）。'
         '同一操作的错误在其他层再次出现不能单独计数。同一步可以有不同偏差。不能推断未记录的根因、缺失字段来源或交付后果。'
-        '局部动作及其失败输入有明确回执即可核验，不要求证明业务失败。每项写 reason 说明证据和与已知问题的区别。'
+        '局部动作及其失败输入有明确回执即可核验，不要求证明业务失败。所有字段都只写本条证据可证的事实。'
+        '回执只显示运算、异常或值时，可以保留明确失败的操作，禁止猜测值对应的参数名、业务含义及上游来源。'
+        '每项写 reason 说明证据和与已知问题的区别。'
         '仅 independent 填写 trigger、behavior 和 intervention，behavior 为只陈述事实的简短问题标题，其余关系三项填空字符串。'
         '每个候选 id、step 原样返回且仅出现一次。每字段最多 100 字，中文，只输出 JSON。'
     ),
@@ -28,7 +32,9 @@ PROMPT = {
         'Use relation same for the known problem, propagation or consequences, repeat for an equivalent sibling '
         '(keep the strongest only), uncertain for contradictions, weak evidence, expected controls or normal recovery, '
         'independent only for a demonstrated action needing its own change. Different actions can share a step. '
-        'A local failure need not prove business failure. Do not infer causes or delivery effects from gaps. '
+        'A local failure need not prove business failure. Limit every field to grounded facts. '
+        'If a receipt shows only an operation and values, keep the observed failure without inferring '
+        'parameter names, meaning, origin or delivery effects. '
         'For each candidate return its id and step exactly once, explain evidence and distinction in reason. '
         'Only independent needs trigger, factual behavior title and intervention, otherwise use empty strings. English JSON only.'
     ),
@@ -41,6 +47,7 @@ class Review(Contract):
     id: str
     step: StrictInt
     relation: Literal['same', 'repeat', 'uncertain', 'independent']
+    repeat_of: str | None = None
     reason: str = Field(min_length=1, max_length=360, pattern=r'\S')
     trigger: str = Field(default='', max_length=240)
     behavior: str = Field(default='', max_length=240)
@@ -60,15 +67,21 @@ def anchor(case):
     return result
 
 
-def validate(data, expected):
+def validate(data, expected, owners=None):
     reviews = Reviews.model_validate(data).reviews
     if len(reviews) != len(expected) or {r.id: r.step for r in reviews} != expected:
         return {}, ['evidence']
+    by_id = {r.id: r for r in reviews}
     for item in reviews:
+        if item.relation == 'repeat':
+            retained = by_id.get(item.repeat_of)
+            if (not retained or retained.relation != 'independent' or not owners
+                    or owners[item.id] != owners[retained.id]):
+                return {}, ['duplicate_scope']
         if item.relation == 'independent' and not all(
                 text.strip() for text in (item.trigger, item.behavior, item.intervention)):
             return {}, ['fusion']
-    return {r.id: r for r in reviews}, []
+    return by_id, []
 
 
 def _resolve(item, reviews, language):
@@ -92,21 +105,34 @@ def _resolve(item, reviews, language):
     item.update(samples=accepted, fusion=notes)
 
 
-async def fuse(model, diagnoses, completed):
+async def fuse(model, diagnoses, completed, hints=None):
     """One bounded cross-check per window, shared with singleton verification and resumable on retry."""
     limit = min(10, max(3, min(model.settings.max_tokens, 4096) // 300))
     batch, expected, jobs = [], {}, []
 
     async def flush():
         prompt = PROMPT[model.language]
+        if any(c.get('call_context') for e in batch for c in e['candidates']):
+            prompt += ('call_context 仅供比对，频次不证明偏差。核对并发和同参后续返回，无损恢复应排除。'
+                       if model.language == 'zh' else
+                       ' Use call_context only for comparison. Check parallelism and later returns. '
+                       'Counts alone or harmless recovery do not show a defect.')
         if any(c.get('probe') for e in batch for c in e['candidates']):
             prompt += ('probe 是工具回执。只有明确的异常操作和触发输入或状态才成立。'
                        '正常探测、立即纠正且无明确损耗、仅有失败标志或诊断的下游后果必须排除。'
                        if model.language == 'zh' else
                        ' A probe is a tool receipt. Require a specific failed action and triggering state or input. '
                        'Reject normal probes, harmless immediate corrections, status alone and downstream consequences.')
+        owners = {c['id']: index for index, execution in enumerate(batch) for c in execution['candidates']}
+        if len(owners) > 1:
+            prompt += ('每个 executions 元素对应不同轨迹。跨轨迹的相同行为各自保留，留给下游归组。'
+                       '仅 repeat 必须额外填写 repeat_of，指向本条轨迹内保留的 independent 候选 ID。'
+                       '本条只有一个候选时禁用 repeat。' if model.language == 'zh' else
+                       ' Each execution is a distinct trace. Retain similar findings across traces for grouping. '
+                       'Only for repeat, add repeat_of with the ID of a retained independent candidate in this '
+                       'same execution. Never mark a sole candidate repeat.')
         response = await model.ask(prompt + '\n' + SCHEMA, {'executions': batch},
-                                   lambda data: validate(data, expected), 'fusion')
+                                   lambda data: validate(data, expected, owners), 'fusion')
         for item, ids in jobs:
             _resolve(item, [response[ref] if isinstance(ref, str) else ref for ref in ids], model.language)
 
@@ -122,6 +148,7 @@ async def fuse(model, diagnoses, completed):
             await flush()
             batch, expected, jobs = [], {}, []
         candidates, ids = [], []
+        steps = Counter(s['step'] for s in samples)
         for sample in samples:
             if (sample['quote'].strip() == known['quote'].strip()
                     and sample['summary'].strip() == known['summary'].strip()):
@@ -132,7 +159,15 @@ async def fuse(model, diagnoses, completed):
             ref = 'C' + str(len(expected) + 1)
             ids.append(ref)
             expected[ref] = sample['step']
-            proposal = {'probe': True} if sample.get('probe') else {'candidate': clipped(sample['summary'], 180)}
+            # Blind the check to the extractor's hypothesis unless it is needed to
+            # distinguish two claims about the same step.
+            proposal = {}
+            if sample.get('probe'):
+                proposal['probe'] = True
+            elif steps[sample['step']] > 1:
+                proposal['candidate'] = clipped(sample['summary'], 180)
+            if hints and (facts := context(hints, sample)):
+                proposal['call_context'] = facts
             candidates.append({**_member(sample), 'id': ref, **proposal})
         if not candidates:
             _resolve(item, ids, model.language)

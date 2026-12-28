@@ -345,7 +345,7 @@ it('requires reviewing the diff and sending the expected publication before swit
 })
 
 
-it('shows evidence before diagnosis, keeps the start journey and never offers advice for observations',async()=>{
+it('keeps the start journey when only unverified call matches exist',async()=>{
   history.replaceState(null,'','#/issues')
   const rows=['a','b'].map(id=>({id,title:id,summary:'',goal:'',outcome:'failed',issues:[],job_id:null}))
   const members=rows.map(r=>({id:r.id,count:1,events:[{step:0,span_id:'call'}]}))
@@ -358,16 +358,26 @@ it('shows evidence before diagnosis, keeps the start journey and never offers ad
     return {}
   })
   render(<App/>)
-  const detail=within(await screen.findByRole('region',{name:'重复现象详情'}))
-  expect(detail.queryByText('生成改进建议')).toBeNull()
-  expect(detail.getByText('补充失败诊断（2）')).toBeTruthy()
-  expect(detail.getByRole('link',{name:'跟踪复现'}).getAttribute('href')).toMatch(/agent_version=A&signal=event-1/)
-  fireEvent.click(screen.getByRole('tab',{name:/共性问题/}))
   expect(await screen.findByRole('heading',{name:'直接从轨迹发现共性问题'})).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab',{name:/重复现象/}))
-  fireEvent.click(screen.getAllByRole('button',{name:'#0'})[0])
-  expect(location.hash).toContain('step=0&span=call')
-  expect(history.state.discoveryBack).toContain('#/issues')
+  expect(screen.queryByRole('tab',{name:/重复现象/})).toBeNull()
+  expect(screen.queryByText('跟踪复现')).toBeNull()
+  expect(screen.queryByText('调用对照')).toBeNull()
+})
+
+it('shows call comparisons only on the matching issue and links the original step',async()=>{
+  const evidence={op:'工具 · 搜索',label:'超时',members:[{ref:'E1',step:4,calls:1,concurrent:0,recovered:0}],
+    version:{count:3,exposed:5,calls:9,failed:1,succeeded:1,unknown:1,recovered:1}}
+  const data={...report,results:{entry:{...report.results.entry,groups:[{...first,call_evidence:[evidence]},single]}}}
+  go('#/issues/d?issue=issue-x',true,data as unknown as typeof report)
+  const detail=within(await screen.findByRole('region',{name:'调用对照'}))
+  expect(within(screen.getByRole('tablist',{name:'问题分类'})).getAllByRole('tab')).toHaveLength(2)
+  fireEvent.click(detail.getByText('工具 · 搜索 · 超时'))
+  expect(detail.getByText('本问题内 1 条轨迹有对应调用')).toBeTruthy()
+  expect(detail.getByText(/同版本有 5 条轨迹/)).toBeTruthy()
+  expect(detail.getByText(/其余 2 条命中轨迹只作对照/)).toBeTruthy()
+  expect(detail.getByRole('link',{name:/原始步骤 #4/}).getAttribute('href')).toBe('#/library/t1?step=4&original=1')
+  fireEvent.click(screen.getByRole('tab',{name:/单例/}))
+  await waitFor(()=>expect(screen.queryByRole('region',{name:'调用对照'})).toBeNull())
 })
 
 it('counts raw observations once per execution and links each problem back to its own step',async()=>{

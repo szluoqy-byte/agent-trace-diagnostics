@@ -175,3 +175,9 @@
 .quality-table-foot>span {white-space:nowrap}
 .quality-table-foot .text-button {font-size:14px;overflow-wrap:anywhere;max-width:50%;min-width:0;display:flex;align-items:center;gap:6px;text-align:left}
 .quality-table-foot .text-button svg {flex:none}
+
+.quality-history .modal-body {display:grid;gap:16px;overflow-wrap:anywhere}
+.quality-history select {width:100%;min-width:0}
+.quality-history h3 {margin:0;font-size:16px}
+.quality-history p {line-height:1.65;margin:6px 0;color:var(--subtle)}
+.quality-history summary {cursor:pointer;padding:6px 0}

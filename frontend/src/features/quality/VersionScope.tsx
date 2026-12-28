@@ -28,8 +28,6 @@ export function VersionScope({report,compare=false}:{report:TrackingReport;compa
   function navigate(key:string,name:string,base?:string){
     const next=new URLSearchParams({agent:key,agent_version:name})
     const search=new URLSearchParams(location.hash.split('?')[1])
-    const signal=search.get('signal')
-    if(signal&&agent===key&&compare)next.set('signal',signal)
     if(base&&name&&base!==name&&key!=='unknown'){
       next.set('baseline',base)
       const focused=search.get('issue')||search.get('focus')

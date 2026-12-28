@@ -1,4 +1,4 @@
-import {SignalDetail,SignalList} from './ExecutionSignals'
+import HistoricalWatches from './HistoricalWatches'
 import {useState} from 'react'
 import ActionMenu from '../../components/ActionMenu'
 import {BookOpen,ChartNoAxesCombined,Download,FolderOpen,Info,RefreshCw} from 'lucide-react'
@@ -55,8 +55,8 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
   if(!report)return <p role="status">正在加载质量看板…</p>
   const {current,agents,agent,origin}=report
   const name=agentName(agents,agent)
-  const signals=report.signals??[]
-  const signal=signals.find(s=>s.key===params.get('signal'))
+  const watches=report.signals?.filter(s=>s.followed)??[]
+  const watch=watches.find(s=>s.key===params.get('signal'))
   const focused=params.get('issue')||params.get('focus')||''
   const empty=!current.stats.total
   const pairs=pairSummary(report)
@@ -68,7 +68,6 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
         added.every(r=>r.agent===agent&&r.agent_version===release)){
       const query=new URLSearchParams({agent,agent_version:release,baseline:current.agent_version})
       if(focused)query.set('focus',focused)
-      if(signal)query.set('signal',signal.key)
       go('/quality?'+query)
     }else openQuality(added.map(row=>row.id))
   }
@@ -91,7 +90,7 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
     <VersionScope report={report} compare/>
     {origin?<div className="release-origin">已根据{params.get('source')==='selection'?'所选轨迹':'来源任务'}定位到 {name} · {current.name}。
       统计包含该版本全部 {current.stats.total} 条轨迹。{origin.flatMap(a=>a.versions).length>1?'来源涉及多个 Agent 或版本，可在上方切换。':''}</div>:null}
-    <Metrics report={report} update={update} active={signal||params.has('issue')||params.has('side')||params.has('tab')?
+    <Metrics report={report} update={update} active={params.has('issue')||params.has('side')||params.has('tab')?
       undefined:params.get('business')||''}/>
     <div className="quality-notice" role="status">
       <Info size={18}/>
@@ -103,25 +102,19 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
         <span>持续失败 {pairs.failed} 组</span>
         {pairs.unknown?<span>结果未齐 {pairs.unknown} 组</span>:null}
       </span>:<span>{summaryText(report)}</span>}
-      {signals.length?<button className="text-button" onClick={()=>update({...clearFilters,signal:signal?'':signals[0].key})}>
-        {signal?'返回挖掘问题':'重复现象（'+signals.length+'）'}</button>:null}
-      {!empty&&!signal?<NextAction report={report}/>:null}
+      {watches.length?<button className="text-button" onClick={()=>update({signal:watches[0].key})}>
+        历史关注（{watches.length}）</button>:null}
+      {!empty?<NextAction report={report}/>:null}
       {!empty?<a href={releaseLink('issues',agent,current.agent_version)}>查看共性问题</a>:null}
       {pairs?.regressed?<button className="text-button"
         onClick={()=>update({...clearFilters,tab:'pairs',transition:'regressed'})}>查看回退</button>:null}
       {empty?<a href="#/library">前往轨迹库</a>:null}
     </div>
-    {signal?<div className="discovery-panels signal-panels">
-      <section className="ws-surface discovery-list" aria-label="重复现象列表">
-        <div className="quality-panel-header"><h2>重复现象</h2>
-          <button className="text-button" onClick={()=>update({signal:''})}>查看挖掘问题</button></div>
-        <SignalList items={signals} active={signal} select={key=>update({signal:key})}/>
-      </section>
-      <SignalDetail key={signal.key} item={signal} report={report} tracking/>
-    </div>:<div className="quality-panels">
+    {watch?<HistoricalWatches report={report} selected={watch} items={watches} select={signal=>update({signal})}/>:null}
+    <div className="quality-panels">
       <IssueList report={report} params={params} update={update}/>
       <Records report={report} params={params} update={update} open={setDetail}/>
-    </div>}
+    </div>
     {panel==='metrics'?<MetricsDialog report={report} onClose={close}/>:null}
     {panel==='standard'?<StandardDialog agent={agent} agents={agents} onClose={close}/>:null}
     {panel==='import'?<TraceImportDialog onClose={close} onImported={imported}

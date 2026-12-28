@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from tracelens.quality.call_evidence import project
+
 from .grouping import FIELDS, bigrams
 from .scope import clipped, source_version
 
@@ -82,8 +84,15 @@ def plan_update(agent, old, result, mode, keys):
                                [current[tid] for tid in pending]))
 
     # A changed counterexample can invalidate a mechanism without changing a diagnosis.
-    before = {s['key']: s for s in old.get('signals', [])}
-    after = {s['key']: s for s in agent.get('signals', [])}
+    auxiliary = 'call_evidence' in agent
+
+    def windows(source):
+        if auxiliary and 'call_evidence' in source:
+            return project(source['call_evidence'], source['samples'])
+        return source.get('signals', [])
+
+    before = {s['key']: s for s in windows(old)}
+    after = {s['key']: s for s in windows(agent)}
     old_refs = {s['id']: t for t, s in previous.items()}
     new_refs = {s['id']: t for t, s in current.items()}
     reviews = {}
@@ -92,6 +101,13 @@ def plan_update(agent, old, result, mode, keys):
         a, b = before.get(key, {}), after.get(key, {})
         past = {old_refs[i]: v for i, v in a.get('evidence', {}).items()}
         live = {new_refs[i]: v for i, v in b.get('evidence', {}).items()}
+        if auxiliary:
+            # Only an already merged group needs another common-mechanism check.
+            # New or changed raw input is scheduled separately by discovery_raw.reuse.
+            if past != live or a.get('counts') != b.get('counts'):
+                controls.update(ref for _, ids in groups.values() if len(ids) > 1
+                                for ref in ids if ref in current and (ref in past or ref in live))
+            continue
         review = result.get('signal_reviews', {}).get(key)
         if not review or past != live or a.get('counts') != b.get('counts') or pending.intersection(live):
             controls.update((past.keys() | live.keys()) & current.keys())

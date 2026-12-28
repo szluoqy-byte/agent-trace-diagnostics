@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, StrictInt
 
 from tracelens.contracts import Contract
 from tracelens.model_runtime.errors import ModelError
+from tracelens.quality.call_evidence import focus
 from tracelens.quality.observations import profile
 from tracelens.trajectories.execution_model import execution_trace
 from .scope import clipped, source_version
@@ -117,17 +118,18 @@ FAILED_RECEIPT = re.compile(
     r'\b(?:traceback|exception|failed)\b|执行失败|异常退出', re.I)
 
 
-def _steps(messages, events, *, supplement=False):
+def _steps(messages, events, *, supplement=False, focus_steps=()):
     indices = [i for i, m in enumerate(messages) if m.get('content', '').strip()]
-    priority = set()
+    priority = set(focus_steps).intersection(indices)
     if supplement:
-        priority = {i for i in indices if i in events or (
-            messages[i].get('role') == 'tool' and FAILED_RECEIPT.search(messages[i]['content'][:2048]))}
+        priority.update(i for i in indices if i in events or (
+            messages[i].get('role') == 'tool' and FAILED_RECEIPT.search(messages[i]['content'][:2048])))
     step_limit = 96 if supplement else STEP_LIMIT
     if len(indices) > step_limit:
         # Protect user turns, execution markers and both ends. Spread remaining slots across the whole path.
         anchors = {i for i in indices if messages[i].get('role') == 'user' or i in events}
-        reserved = set(indices[:5] + indices[-10:] + sorted(priority)[:24] + sorted(anchors)[:step_limit // 2])
+        selected = list(dict.fromkeys([*(i for i in focus_steps if i in priority), *sorted(priority)]))[:24]
+        reserved = set(indices[:5] + indices[-10:] + selected + sorted(anchors)[:step_limit // 2])
         rest = [i for i in indices if i not in reserved]
         count = step_limit - len(reserved)
         indices = sorted(reserved.union(rest[j * len(rest) // count] for j in range(count)))
@@ -151,7 +153,7 @@ def _steps(messages, events, *, supplement=False):
     return [steps[i] for i in indices]
 
 
-def window(data, ref, diagnosis=None):
+def window(data, ref, diagnosis=None, hints=()):
     messages = data['messages']
     events = {}
     for event in profile(data)['events'].values():
@@ -159,12 +161,20 @@ def window(data, ref, diagnosis=None):
             if call['step'] is not None:
                 events[call['step']] = {'event': clipped(event['label'], 80), **{
                     k: call[k] for k in ('recovered', 'concurrent', 'return_step') if call.get(k) is not None}}
-    steps = _steps(messages, events, supplement=bool(diagnosis))
+    peers = focus(hints)
+    focus_steps = [i for entry in peers for i in entry['steps']]
+    steps = _steps(messages, events, supplement=bool(diagnosis), focus_steps=focus_steps)
+    visible = {s['step'] for s in steps}
+    for hint in peers:
+        hint['steps'] = [i for i in hint['steps'] if i in visible]
+    peers = [h for h in peers if h['steps']]
+    event_order = sorted(events, key=lambda i: (i not in focus_steps, i))
     return {'id': ref, **({'known_issue': diagnosis} if diagnosis else {}), 'goal': clipped(data.get('task_description'), 480),
             'outcome': data.get('outcome', 'unknown'),
             'assessment': clipped(data.get('outcome_deviation') or data.get('business_analysis'), 600),
             'steps': steps, 'step_count': len(messages),
-            'events': [{'step': i, **events[i]} for i in sorted(events)[:24]]}
+            **({'peer_calls': peers} if peers else {}),
+            'events': [{'step': i, **events[i]} for i in event_order[:24]]}
 
 
 def _literal(ref, text, data):
@@ -390,7 +400,7 @@ def resolve_refs(response, catalog, batch):
     return validated(items.model_dump(), batch)
 
 
-async def extract(model, sources, loader, completed, diagnoses=None):
+async def extract(model, sources, loader, completed, diagnoses=None, hints=None):
     """Load at execution time, keep only checked excerpts, resume whole validated windows."""
     batch = {}
     size = 0
@@ -426,6 +436,14 @@ async def extract(model, sources, loader, completed, diagnoses=None):
 
             instruction = CITATION_INSTRUCTIONS[model.language][int(indexed)]
             extra = SUPPLEMENT[model.language] if any('known_issue' in view for _, _, view in subset.values()) else ''
+            if any(view.get('peer_calls') for _, _, view in subset.values()):
+                extra += ('peer_calls 标出同版本多条执行出现的调用和本条步骤。优先读相应输入、回执与后续恢复。'
+                          'release 为版本对照，含成功、失败和未知。频次和成败不能证明偏差。正常拦截、合理轮询、'
+                          '并发或恢复不能单独判错。同一动作只取一次，只用本条 steps 作为引文。'
+                          if model.language == 'zh' else
+                          ' peer_calls flags local steps recurring in this release. Check actual inputs, results, '
+                          'parallelism and recovery. Release counts and outcomes are comparisons only. '
+                          'Do not flag frequency, expected guards or polling alone. Cite only this execution, once per action.')
             prompt = '\n'.join((PROMPT[model.language] + extra, instruction, schema))
             return await model.ask(prompt, payload, check, stage)
 
@@ -448,7 +466,7 @@ async def extract(model, sources, loader, completed, diagnoses=None):
         diagnosis = (diagnoses or {}).get(tid) if anchor else None
         if not data or (anchor and not diagnosis) or digest(data, anchor) != source['digest']:
             raise ModelError('原始轨迹或业务分析已变化，请刷新版本范围。', usage=model.usage)
-        view = window(data, 'T' + str(len(batch) + 1), diagnosis)
+        view = window(data, 'T' + str(len(batch) + 1), diagnosis, (hints or {}).get(tid, ()))
         direct = None if diagnosis else compact_evidence(source, data, view)
         if direct:
             completed[tid] = direct

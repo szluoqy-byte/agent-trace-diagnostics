@@ -1,6 +1,6 @@
 # 天罗智能轨迹诊断系统架构
 
-天罗帮助业务与研发团队从真实执行记录中定位可验证的问题。轨迹库按入口 Agent 和 Agent 版本组织执行记录，保留业务方的验收结论，缺少分析时可先做结果质检。轨迹诊断对失败定位原因，对成功评估过程。系统从全部执行中提取重复现象，按有效失败诊断归组，核验共同机制并固定每组的成员和关键步骤证据。改进建议与质量看板引用同一组问题。团队在外部完成改动，导入新的执行记录验证效果。
+天罗帮助业务与研发团队从真实执行记录中定位可验证的问题。轨迹库按入口 Agent 和 Agent 版本组织执行记录，保留业务方的验收结论，缺少分析时可先做结果质检。轨迹诊断对失败定位原因，对成功评估过程。用户启动共性挖掘后，系统从原始轨迹提取行为，融合已有诊断，参考同版本调用对照核验共同机制，固定每组的成员和关键步骤证据。改进建议与质量看板引用同一组问题。团队在外部完成改动，导入新的执行记录验证效果。
 
 ## 系统全景
 
@@ -12,7 +12,7 @@ flowchart LR
     subgraph Tianluo["天罗智能轨迹诊断"]
         Workbench["工作台与 API<br/>轨迹库 · 分析任务 · 共性问题 · 质量看板"]
         Northbound["北向批量导入 API"]
-        Observation["重复现象<br/>异常、重试、恢复与同类调用对照"]
+        Observation["调用证据<br/>异常、重试、恢复与同类调用对照"]
         Quality["质量看板<br/>业务结果、问题复现与版本对比"]
         Adapter["适配器注册与来源证据读取"]
         Inspection["结果质检任务<br/>业务分析优先 · 业务判定建议与验收分析"]
@@ -35,9 +35,7 @@ flowchart LR
         Inspection -->|仅未评估项读取证据| Adapter
         Workbench -->|按轨迹诊断| Analysis
         Adapter -->|当前版本全部执行| Observation
-        Observation -->|直接查看重复现象| Workbench
-        Observation -->|关联诊断的调用与成败对照| Discovery
-        Observation -->|按执行去重复现| Quality
+        Observation -->|按原始步骤对齐的调用与成败对照| Discovery
         Workbench -->|选择 Agent 版本| Discovery
         Analysis -->|优先复用有效根因和复核| Discovery
         Store -->|其余执行的原始步骤与业务分析| Discovery
@@ -181,11 +179,11 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 
 `discovery_members` 保留每条诊断的主问题。`discovery_observations` 记录原始执行的多个行为与已检查但未发现问题的执行，沿用同一版本清单和问题标识。同一执行可同时出现在两张索引表。质量查询按问题标识合并，按不同轨迹计数。建议只接收所选问题的证据，单独选择补充问题也要核对其依赖的诊断。旧客户端须显式选用原始轨迹，避免扩大模型数据范围。版本证据不变时复用已完成的检查，包括空结果。
 
-[执行现象提取](../backend/tracelens/quality/observations.py)与主诊断共享统一执行记录。质量查询在本地读取所选版本的全部执行，按调用类型、组件与异常特征归集。同一执行可以命中多种现象。普通读取、关注和版本对比均无模型调用。共性挖掘对多条失败诊断共同命中的现象冻结步骤、调用标记、恢复信息和对照统计，使用单独的事件键，避免影响每条诊断的唯一主归属。
+[调用记录提取](../backend/tracelens/quality/observations.py)与诊断共享统一执行记录。[调用对照](../backend/tracelens/quality/call_evidence.py)仅统计同一入口 Agent、同一版本中至少两条不同轨迹命中的调用特征。成功、失败和未判定的记录均参与。工作台共性任务在原文提取、同轨迹融合、归组和核验中按需附带这些事实，沿用各阶段的模型请求。规则不创建问题、增加成员或改变业务判定。原文引用按原始步骤对齐，诊断引用须先核对原文，避免将投影步号直接当成原始步号。
 
 [增量归组](../backend/tracelens/workflows/discovery/incremental.py)按轨迹标识和行为序号对齐，用原始输入或诊断证据指纹判断内容是否改变，单独核对作业与复核引用。旧成员按本次证据编号重新映射。新增、证据改变和相关的未归组诊断参与主归组。[补充比对](../backend/tracelens/workflows/discovery/reconsider.py)可从首次混合归组的诊断、原文两侧或普通更新的新旧问题中选取代表，隐藏问题标签查找遗漏的匹配。首次只用原文时避免重复归组。旧单例和共性问题均可携带代表证据作为比较对象。跨版本只提供同一 Agent 的候选名称。复用已有问题标识必须有模型明确匹配和可核对的合并依据。单例与共性取决于当前有效成员数。
 
-[跨轨迹核验](../backend/tracelens/workflows/discovery/verification.py)在主归组之后、发布之前检查原始轨迹单例、共享机制和重复现象。未通过的单例留在证据明细，阻止未经核实的推断进入建议与跟踪。含原始证据的三条及以上新组合通过后，还会去掉组名与依据，检查是否需要分别干预。若有成员与提议冲突，[子集核验](../backend/tracelens/workflows/discovery/subsets.py)可对仍有独立支持的未归组成员重新取证，仍需逐条一致通过。按成员验证引用，保留触发条件、错误行为、干预点或未通过的理由。重复现象只有与经过核验的主诊断组相符才能链接该组。新增反例可触发重新核验，证据不变则复用。建议与问题跟踪继续使用已发布问题的持久标识，重复现象使用独立关注项。
+[跨轨迹核验](../backend/tracelens/workflows/discovery/verification.py)在主归组之后、发布之前检查原始轨迹单例和共享机制。未通过的单例留在证据明细，阻止未经核实的推断进入建议与跟踪。含原始证据的三条及以上新组合通过后，还会去掉组名与依据，检查是否需要分别干预。若有成员与提议冲突，[子集核验](../backend/tracelens/workflows/discovery/subsets.py)可对仍有独立支持的未归组成员重新取证，仍需逐条一致通过。按成员验证引用，保留触发条件、错误行为、干预点或未通过的理由。新增反例可触发重新核验，证据不变则复用。建议与问题跟踪使用同一已发布问题的持久标识。旧任务按原快照协议校验。
 
 提交、启动、重试和发布时校验生效记录与证据集合。普通更新全部成功后在一个事务内切换清单并写入[问题索引](../backend/tracelens/storage/discovery.py)。局部重新归组和全量重建先生成候选，用户核对差异后才发布。运行期间数据变化或部分失败时保留原清单。恢复历史记录时复核完整版本的当前证据与预览时的生效记录，防止覆盖并发发布。
 
@@ -197,7 +195,7 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 
 [共性问题](../frontend/src/features/discovery/VersionIssues.tsx)与[质量看板](../frontend/src/features/quality/QualityWorkspace.tsx)共用[质量接口](../backend/tracelens/api/quality.py)。选择任务或一组轨迹只能定位所属版本。页面读取此 Agent 该版本的完整集合，避免用一组失败样本代替业务成功率的分母。未标注单独展示。读取、关注和比较不调用模型，用户启动分析时才入队。
 
-版本总览和[单次挖掘报告](../frontend/src/features/discovery/IssueBoard.tsx)共用[问题列表](../frontend/src/features/discovery/IssueExplorer.tsx)，分别按当前有效成员和任务快照中的成员数区分共性问题与单例。版本总览还可查看[重复现象](../frontend/src/features/quality/ExecutionSignals.tsx)，与质量看板共用原始步骤跳转和恢复对照。单例按需展开，避免单次异常被当作重复故障。跨页面引用仍按原问题标识定位。
+版本总览和[单次挖掘报告](../frontend/src/features/discovery/IssueBoard.tsx)共用[问题列表](../frontend/src/features/discovery/IssueExplorer.tsx)，分别按当前有效成员和任务快照中的成员数区分共性问题与单例。问题详情可展开挖掘时的调用对照、同参后续返回和命中成员的原始步骤。质量看板提供[历史关注](../frontend/src/features/quality/HistoricalWatches.tsx)，供已有记录的用户查阅或取消关注。单例按需展开，避免单次异常被当作重复故障。跨页面引用仍按原问题标识定位。
 
 [质量投影](../backend/tracelens/quality/projection.py)分开业务判定、质检建议、诊断和过程质量证据。[问题关联](../backend/tracelens/storage/quality_issues.py)只查当前生效的成员，逐条匹配轨迹、Agent、版本、诊断、复核记录或原始证据指纹。业务更正、驳回或移出版本后立即从实时计数中排除，成员不完整时提醒更新。历史报告仍保留当时的证据和引用。
 

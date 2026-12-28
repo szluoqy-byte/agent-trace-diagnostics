@@ -4,7 +4,7 @@ import json
 import re
 from hashlib import sha256
 
-from tracelens.quality.observations import candidates, recurrences
+from tracelens.quality.observations import recurrences
 from tracelens.quality.comparison import compare, overview
 from tracelens.storage.quality_issues import attach_issue, follow_issue, tracking_issues
 from tracelens.quality.projection import project
@@ -115,13 +115,13 @@ def _signals(db, agent, current, previous, issues):
         "SELECT signal,label FROM quality_follows WHERE agent=? AND signal LIKE 'event-%'", (agent,))}
     signals = recurrences(current['rows'], previous['rows'] if previous else None, followed)
     if signals or any(i['count'] > 1 for i in issues):
-        from tracelens.storage.discovery_releases import current_id, read_report, stale_verifications
+        from tracelens.storage.discovery_releases import current_candidates, current_id, read_report, stale_verifications
         head = current_id(db, agent, current['agent_version'])
         frozen, report = read_report(db, head, agent)
         if frozen and any(g.get('verification') for g in report.get('groups', [])):
             active = {r['id'] for r in current['rows'] if r.get('discovery_id') == head and 'raw_observations' in r}
             live = {**frozen, 'raw_sources': [s for s in frozen.get('raw_sources', []) if s['trace_id'] in active]}
-            changed = stale_verifications(live, report['groups'], candidates(current['rows'], frozen))
+            changed = stale_verifications(live, report['groups'], current_candidates(current['rows'], frozen))
             for issue in issues:
                 if issue['key'] in changed and issue['count']:
                     issue.update(needs_refresh=True, advice=None)

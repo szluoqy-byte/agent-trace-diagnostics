@@ -25,7 +25,7 @@ export default function DiscoveryStart({report,preview}:{report:TrackingReport;p
         <div>
           <Layers3 size={22}/><h3>共性挖掘</h3>
           <strong>{preview?.included??stats.total} 条轨迹</strong>
-          <p>启动后检查原始轨迹，复用 {plan?.diagnosis_count??rows.filter(r=>r.eligible).length} 条有效诊断，并查找诊断之外的独立问题。业务结果保持不变。</p>
+          <p>启动后检查原始轨迹，复用 {plan?.diagnosis_count??rows.filter(r=>r.eligible).length} 条有效诊断，结合异常调用与恢复情况查找独立问题。业务结果保持不变。</p>
           {stats.total?<DiscoveryAction report={report} preview={preview} inline/>:<a href="#/library">导入轨迹</a>}
         </div>
         <ArrowRight size={19}/>

@@ -586,6 +586,8 @@ def test_fusion_enforces_grounded_independent_reviews_and_preserves_evidence():
         window, = payload['executions']
         seen.append(window)
         assert stage == 'fusion' and len(window['candidates']) == 2
+        assert window['candidates'][0]['candidate'] == '另一偏差'
+        assert 'candidate' not in window['candidates'][1]
         return check({'reviews': [dict(base, id=c['id'], step=c['step'], trigger='重试', behavior='重复写入',
                                        intervention='检查幂等键') for c in window['candidates']]})[0]
 

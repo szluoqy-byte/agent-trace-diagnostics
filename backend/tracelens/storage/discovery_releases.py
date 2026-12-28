@@ -2,6 +2,7 @@
 
 import json
 
+from tracelens.quality import call_evidence
 from tracelens.quality.observations import candidates, profile
 from tracelens.storage import discovery, discovery_raw
 from tracelens.workflows.discovery.raw import controls
@@ -72,6 +73,12 @@ def stale_verifications(agent, groups, signals):
             and g['verification']['stamp'] != verification_stamp(g, cases, signals, examples)}
 
 
+def current_candidates(rows, agent):
+    if 'call_evidence' in agent:
+        return call_evidence.project(call_evidence.collect(rows), agent['samples'])
+    return candidates(rows, agent)
+
+
 def execution_candidates(db, ids, agent):
     if len(agent['samples']) < 2:
         return []
@@ -79,10 +86,10 @@ def execution_candidates(db, ids, agent):
     for tid in ids:
         data = json.loads(db.execute('SELECT data FROM traces WHERE id=?', (tid,)).fetchone()[0])
         entries.append({'id': tid, 'outcome': data.get('outcome', 'unknown'), '_profile': profile(data)})
-    return candidates(entries, agent)
+    return current_candidates(entries, agent)
 
 
-def evidence(db, key, version, include_raw=False):
+def evidence(db, key, version, include_raw=False, *, legacy=False):
     ids = [r[0] for r in db.execute(f"""SELECT t.id FROM traces t
         WHERE agent_key({KEY})=? AND {VERSION}=? ORDER BY t.rowid""", (key, version))]
     if not ids or key == 'unknown':
@@ -94,15 +101,21 @@ def evidence(db, key, version, include_raw=False):
         identity = {'key': row['agent_key'], 'name': row['agent_name']}
         scope['agents'] = [{'key': identity['key'], 'agent': identity, 'count': 0, 'human': 0, 'samples': []}]
     agent, = scope['agents']
-    agent.update(tracking_agent=key, agent_version=version, signals=execution_candidates(db, ids, agent))
+    agent.update(tracking_agent=key, agent_version=version)
+    if not include_raw or legacy:
+        agent['signals'] = execution_candidates(db, ids, agent)
     if include_raw:
-        discovery_raw.include(db, scope, agent)
+        discovery_raw.include(db, scope, agent, assist=not legacy)
     return scope, agent
 
 
 def token(agent):
     raw = sorted((s['trace_id'], s['digest']) for s in agent.get('raw_sources', []))
-    return source_version([agent['tracking_agent'], agent['agent_version'], bindings(agent), *agent.get('signals', []), *raw])
+    # Older releases use diagnosis-only event keys. Preserve their publication/rollback protocol.
+    signals = agent.get('signals', [])
+    if 'call_evidence' in agent:
+        signals = [json.dumps(agent['call_evidence'], sort_keys=True)]
+    return source_version([agent['tracking_agent'], agent['agent_version'], bindings(agent), *signals, *raw])
 
 
 def activity(db, key, version, evidence_key=None):
@@ -168,7 +181,8 @@ def verify(db, scope, expected):
         raise ValueError('旧版挖掘任务仅供查看，请按 Agent 和版本新建任务。')
     release = identity(scope)
     if scope['revision'] != expected or current_id(db, *release) != scope['plan']['base_id'] or (
-            token(evidence(db, *release, include_raw='raw_sources' in scope['agents'][0])[1]) != scope['evidence_key']):
+            token(evidence(db, *release, include_raw='raw_sources' in scope['agents'][0],
+                           legacy='call_evidence' not in scope['agents'][0])[1]) != scope['evidence_key']):
         raise ValueError('版本范围、诊断证据或生效清单已变化，请刷新后重新确认。')
     if activity(db, *release).get('active_id'):
         raise ValueError('该 Agent 版本正在挖掘，请等待任务完成。')
@@ -224,7 +238,8 @@ def compatible(db, scope, state, head):
     if state == 'candidate' and head != scope['plan']['base_id']:
         return False
     try:
-        _, latest = evidence(db, *identity(scope), include_raw='raw_sources' in scope['agents'][0])
+        _, latest = evidence(db, *identity(scope), include_raw='raw_sources' in scope['agents'][0],
+                             legacy='call_evidence' not in scope['agents'][0])
     except ValueError:
         return False
     return token(latest) == token(scope['agents'][0])
