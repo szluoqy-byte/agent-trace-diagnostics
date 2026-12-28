@@ -1,4 +1,5 @@
 import HistoricalWatches from './HistoricalWatches'
+import {fullLink} from '../traces/versions'
 import {useState} from 'react'
 import ActionMenu from '../../components/ActionMenu'
 import {BookOpen,ChartNoAxesCombined,Download,FolderOpen,Info,RefreshCw} from 'lucide-react'
@@ -76,6 +77,7 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
       <div className="quality-title"><h1>质量看板</h1><button className="icon-button" title="刷新质量看板" aria-label="刷新质量看板"
         onClick={refresh} disabled={busy}><RefreshCw size={16}/></button></div>
       <div className="ws-actions">
+        {!empty&&agent&&agent!=='unknown'?<a className="secondary" href={fullLink(agent,current.agent_version)}>一键分析</a>:null}
         <button className="primary" disabled={busy} onClick={()=>setPanel('import')}>{empty?'导入轨迹':'导入新版本轨迹'}</button>
         <ActionMenu label="更多质量看板操作" caption="更多">
           {!empty?<a href={releaseLink('library',agent,current.agent_version)}>

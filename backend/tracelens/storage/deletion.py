@@ -66,7 +66,12 @@ class DeletionStore:
         task = db.execute('SELECT kind FROM analysis_tasks WHERE id=?', (task_id,)).fetchone()
         if not task:
             raise LookupError('分析任务不存在')
-        if task['kind'] in ('improvement', 'discovery'):
+        if db.execute('SELECT 1 FROM full_children WHERE id=?', (task_id,)).fetchone():
+            raise ValueError('该任务已被完整分析引用，请先删除关联的完整分析记录。')
+        if task['kind'] == 'full':
+            if db.execute("SELECT 1 FROM full_analyses WHERE id=? AND status='running'", (task_id,)).fetchone():
+                raise ValueError('完整分析正在运行，请完成后再删除。')
+        elif task['kind'] in ('improvement', 'discovery'):
             if db.execute("SELECT 1 FROM task_improvements WHERE id=? AND status IN ('queued','running')",
                           (task_id,)).fetchone():
                 raise ValueError('任务正在排队或运行，请完成后再删除。')

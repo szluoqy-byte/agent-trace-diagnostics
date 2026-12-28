@@ -19,7 +19,7 @@ function unresolvedInspections({counts}:AnalysisTask) {
 }
 
 function needsAttention(task:AnalysisTask) {
-  if(['partial','failed','insufficient','pending'].includes(task.status))return true
+  if(['waiting','partial','failed','insufficient','pending'].includes(task.status))return true
   const {counts}=task
   if(task.kind==='inspection')return counts.failed>0||unresolvedInspections(task)>0
   return (task.kind==null||task.kind==='diagnosis')&&(counts.failed>0||counts.review_pending>0)
@@ -35,6 +35,7 @@ function taskAgent(task:AnalysisTask){
 function taskLinks(task:AnalysisTask,href:string){
   const {counts,kind}=task
   if(task.status==='draft')return []
+  if(kind==='full'&&task.status==='waiting')return [{href,label:'继续分析',attention:true}]
   if(kind==='inspection'){
     const links=inspectionResultFilters(counts).map(([key,label,count])=>({
       href:href+'?filter='+key,label:count+' 条'+label,attention:key==='failed'
@@ -56,6 +57,7 @@ function taskLinks(task:AnalysisTask,href:string){
 }
 
 function TaskProgress({task}:{task:AnalysisTask}){
+  if(task.kind==='full')return <span className="ws-live-progress">{(task.stage??0)+1}/4 · {['结果质检','轨迹诊断','共性挖掘','改进建议'][task.stage??0]}</span>
   const grouped=task.kind==='improvement'||task.kind==='discovery'
   const done=grouped?(task.processed??0):(task.counts.completed??0)+(task.counts.failed??0)
   const total=(grouped?task.agent_count:task.kind==='inspection'?task.counts.included:task.input_count)??0
@@ -131,7 +133,7 @@ export default function TaskList(){
         <tbody>{currentPage.map(t=>{
           const pattern=t.kind==='failure_patterns'
           const improvement=t.kind==='improvement'||t.kind==='discovery'
-          const href=t.kind==='discovery'?'#/issues/'+t.id:pattern?patternTaskPath(t.id):t.kind==='inspection'?'#/tasks/inspections/'+t.id:improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
+          const href=t.kind==='full'?'#/tasks/full/'+t.id:t.kind==='discovery'?'#/issues/'+t.id:pattern?patternTaskPath(t.id):t.kind==='inspection'?'#/tasks/inspections/'+t.id:improvement?'#'+improvementPath(t.id):`#/tasks/${t.id}`
           const agent=taskAgent(t)
           const links=taskLinks(t,href)
           const active=t.status==='running'||t.status==='queued'
@@ -143,8 +145,8 @@ export default function TaskList(){
             <td><span className="ws-task-agent" title={t.agent_names||agent}>{agent||'—'}</span></td>
             <td>{t.input_count} 条</td>
             <td><div className="ws-status-cell">
-              <Badge value={t.status}>{improvement?statusLabels[t.status as ImprovementStatus]:t.kind==='inspection'?taskLabels[t.status as keyof typeof taskLabels]:undefined}</Badge>
-              {active?<TaskProgress task={t}/>:next?<a href={next.href}>{next.label}</a>:null}
+              <Badge value={t.status}>{t.status==='waiting'?'等待确认':improvement?statusLabels[t.status as ImprovementStatus]:t.kind==='inspection'?taskLabels[t.status as keyof typeof taskLabels]:undefined}</Badge>
+              {t.kind==='full'&&t.status==='completed'?<a href={href}>{t.issues} 个问题 · {t.suggestions} 条建议</a>:active?<TaskProgress task={t}/>:next?<a href={next.href}>{next.label}</a>:null}
             </div></td>
             <td className="muted" title={new Date(t.created_at).toLocaleString('zh-CN')}>{dateLabel(t.created_at)}</td>
             <td><ActionMenu label={t.name+' 的更多操作'}>
@@ -157,7 +159,7 @@ export default function TaskList(){
       </table>
       {!filtered.length && !error ? <div className="empty" role="status">
         {tasks?.length ? <><h3>没有符合筛选条件的任务</h3><p>调整搜索关键词或清除筛选条件后重试。</p></> :
-          tasks ? <><h3>暂无分析任务</h3><p>业务结果未知时先做{taskKindNames.inspection}，已明确时可直接做{taskKindNames.diagnosis}。</p></> : <p>正在加载分析任务…</p>}
+          tasks ? <><h3>暂无分析任务</h3><p>导入轨迹后，选择 Agent 和版本即可启动完整分析。</p></> : <p>正在加载分析任务…</p>}
       </div> : null}
     </div>
     {tasks?.length ? <Pagination entity="任务" unit="个" page={page} pages={pages} pageSize={pageSize} total={filtered.length} onPage={setPage} onSize={size=>{setPageSize(size);setPage(1)}}/> : null}

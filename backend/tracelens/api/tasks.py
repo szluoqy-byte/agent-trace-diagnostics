@@ -6,6 +6,7 @@ from fastapi.responses import Response
 from pydantic import Field, model_validator
 from tracelens.contracts import Contract
 from tracelens.api.improvements import register_improvements
+from tracelens.api.full_analysis import register_full_analysis
 from tracelens.api.inspections import register_inspections
 from tracelens.api.quality import register_quality
 from tracelens.quality.standards import agent_key
@@ -137,6 +138,7 @@ def attach_task_routes(app, store, settings, job_view):
             raise HTTPException(409, str(exc)) from exc
 
     register_improvements(router, store, settings, checked)
+    register_full_analysis(router, store, settings, checked)
     register_inspections(router, store, settings, checked)
     register_quality(router, store, checked)
 
@@ -260,11 +262,16 @@ def attach_task_routes(app, store, settings, job_view):
         return stage_preview([{'id':'official','name':'公开评测数据','errors':[], 'count':len(traces), 'formats':['messages'], 'traces':[t.preview_data() for t in traces]}])
 
     @router.get('/tasks')
-    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'discovery', 'improvement', 'inspection', 'all']='diagnosis'):
+    def tasks(kind: Literal['diagnosis', 'failure_patterns', 'discovery', 'improvement', 'inspection', 'full', 'all']='diagnosis'):
         result = []
         summaries = store.improvement_summaries() if kind in ('improvement', 'discovery', 'all') else {}
         inspections = store.inspection_summaries() if kind in ('inspection', 'all') else {}
+        full = store.full_summaries() if kind in ('full', 'all') else {}
         for task in store.tasks(kind):
+            if task['kind'] == 'full':
+                if info := full.get(task['id']):
+                    result.append({**task, **info})
+                continue
             if task['kind'] == 'inspection':
                 if info := inspections.get(task['id']):
                     result.append({**{k: v for k, v in task.items() if k not in ('diagnosis_mode', 'draft_auto_feedback')},

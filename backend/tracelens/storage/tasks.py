@@ -172,7 +172,9 @@ class TaskStore:
     def tasks(self, kind='diagnosis'):
         with self.connect() as db:
             return [dict(row) for row in db.execute(
-                "SELECT * FROM analysis_tasks WHERE ?='all' OR kind=? ORDER BY created_at DESC,id", (kind,kind))]
+                """SELECT * FROM analysis_tasks t WHERE kind=? OR
+                   (?='all' AND NOT EXISTS (SELECT 1 FROM full_children c WHERE c.id=t.id AND c.owned=1))
+                   ORDER BY created_at DESC,id""", (kind,kind))]
 
     def runs(self, task_id, *, latest_only=False):
         with self.connect() as db:
@@ -341,7 +343,7 @@ class TaskStore:
 
     @staticmethod
     def _fill_trace_outcome(db, trace_id, outcome, outcome_deviation=None, *, edit_existing=False,
-                            expected_revision=None, business_analysis=None, expected_business_analysis=None):
+                            expected_revision=None, business_analysis=None, expected_business_analysis=None, restoring=False):
         row = db.execute('SELECT hash,data FROM traces WHERE id=?', (trace_id,)).fetchone()
         if row is None:
             raise LookupError('轨迹不存在')
@@ -350,7 +352,7 @@ class TaskStore:
             raise ValueError('业务结果已被修改，请刷新页面后再编辑。')
         if expected_business_analysis is not None and expected_business_analysis != trace.business_analysis:
             raise ValueError('业务结果分析已被修改，请刷新页面后再编辑。')
-        if outcome == 'unknown' and trace.outcome != 'unknown':
+        if outcome == 'unknown' and trace.outcome != 'unknown' and not restoring:
             raise ValueError('已填写的业务结果不能改回未知。')
         if not edit_existing and trace.outcome == outcome:
             return False
@@ -560,10 +562,9 @@ class TaskStore:
             db.execute('INSERT INTO gdeclaw_trace_archives VALUES (?,?)', (trace_id, archive.sha256))
         return trace_id
 
-    def create_task(self, fields, *, traces=None, trace_ids=None, config=None, reject_active=False):
+    def create_task(self, fields, *, traces=None, trace_ids=None, config=None, reject_active=False, db=None):
         from tracelens.storage.sqlite import now
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with self.write(db) as db:
             if trace_ids is None:
                 trace_ids_to_use = []
                 for trace in traces:

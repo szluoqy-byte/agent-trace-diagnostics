@@ -93,7 +93,7 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByRole('cell',{name:'轨迹诊断'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'全部任务'}))
   const types=screen.getByRole('combobox',{name:'任务类型'})
-  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','结果质检','轨迹诊断','共性挖掘','改进建议'])
+  expect(within(types).getAllByRole('option').map(option=>option.textContent)).toEqual(['全部任务类型','完整分析','结果质检','轨迹诊断','共性挖掘','改进建议'])
   const header=screen.getByRole('columnheader',{name:'任务名称'})
   const footer=screen.getByRole('navigation',{name:'任务分页'})
   expect(screen.queryByRole('button',{name:'清除筛选'})).toBeNull()
@@ -115,11 +115,11 @@ it('filters active task types while keeping historical reports accessible and th
   expect(screen.getByRole('link',{name:'历史报告'})).toBeTruthy()
 })
 
-it('uses the same four task names for creation, filters, search and results',async()=>{
+it('uses the same task names for creation, filters, search and results',async()=>{
   window.history.replaceState(null,'','#/tasks')
   const original=vi.mocked(api).getMockImplementation()!
-  const kinds=['inspection','diagnosis','discovery','improvement']
-  const labels=['结果质检','轨迹诊断','共性挖掘','改进建议']
+  const kinds=['full','inspection','diagnosis','discovery','improvement']
+  const labels=['完整分析','结果质检','轨迹诊断','共性挖掘','改进建议']
   const tasks=kinds.map((kind,i)=>({...fixtures.task,id:kind,kind,name:'订单 '+i,status:'completed'}))
   await vi.mocked(api).withImplementation(async(path,options)=>path==='/tasks?kind=all'?tasks:original(path,options),async()=>{
     render(<App/>)
@@ -453,6 +453,7 @@ it('keeps failed library imports open for retry and refreshes once after a multi
   expect(vi.mocked(post)).toHaveBeenCalledWith('/import/confirm',{preview_id:'preview',agent_versions:{first:'v1',second:'v2'}})
   await waitFor(()=>expect(screen.getByText('已选 2 条')).toBeTruthy())
   expect(screen.getByText('已导入 2 条轨迹')).toBeTruthy()
+  expect(screen.getByRole('link',{name:'一键分析'}).getAttribute('href')).toBe('#/tasks/full/new')
   expect(calls.mock.calls.filter(([path])=>path.startsWith('/trace-library?'))).toHaveLength(1)
 })
 
@@ -618,4 +619,37 @@ it('search reveals and highlights a match beyond the collapsed preview of a long
 it('original quote jumps use Unicode offsets without shifting emoji-prefixed text',()=>{
   const {container}=render(<TraceViewer messages={[{step:0,role:'assistant',content:'😀original quote',name:'',source_step:'0'}]} criticalStep={null} selection={{step:0,quote:'original quote',start:1}}/>)
   expect(container.querySelector('mark')?.textContent).toBe('original quote')
+})
+
+it('starts a full analysis for a release with no trace selection or mandatory pauses',async()=>{
+  window.history.replaceState(null,'','#/tasks/full/new?agent=owner&agent_version=v2')
+  const original=vi.mocked(api).getMockImplementation()!
+  const scope={agent:'owner',agent_version:'v2',agent_name:'服务台',count:24,assessed:8,revision:'frozen'}
+  const body={...scope,name:'服务台 · v2 · 完整分析',id:'all',stage:0,steps:[
+    {key:'inspection',status:'waiting',children:[{id:'child'}],completed:16,eligible:12,skipped:8,total:16}],
+    pauses:['inspection'],issues:[],adoptions:[],status:'waiting',model:'fixture',diagnosis_mode:'standard'}
+  await vi.mocked(api).withImplementation(async(path,options)=>{
+    if(path==='/discovery-tasks/options')return [{key:'owner',name:'服务台',count:32,versions:[{name:'v1',count:8},{name:'v2',count:24}]}]
+    if(path==='/full-analyses/preview'){
+      expect(JSON.parse(String(options?.body))).toEqual({agent:'owner',agent_version:'v2'})
+      return scope
+    }
+    if(path==='/full-analyses/all')return body
+    return original(path,options)
+  },async()=>{
+    render(<App/>)
+    await screen.findByText('16 条')
+    expect(screen.getAllByRole<HTMLInputElement>('checkbox').every(item=>!item.checked)).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox',{name:/结果质检后/}))
+    vi.mocked(post).mockResolvedValueOnce({id:'all'})
+    fireEvent.click(screen.getByRole('button',{name:'启动完整分析'}))
+    await screen.findByRole('button',{name:'采纳 12 条并继续'})
+    const request=vi.mocked(post).mock.calls.at(-1)!
+    expect(request[0]).toBe('/full-analyses')
+    expect(request[1]).toMatchObject({agent:'owner',agent_version:'v2',revision:'frozen',pauses:['inspection'],diagnosis_mode:'standard'})
+    expect(request[1]).not.toHaveProperty('trace_ids')
+    vi.mocked(post).mockResolvedValueOnce({})
+    fireEvent.click(screen.getByRole('button',{name:'按现有记录继续'}))
+    await waitFor(()=>expect(post).toHaveBeenCalledWith('/full-analyses/all/continue',{stage:'inspection',adopt:false,issue_keys:undefined}))
+  })
 })

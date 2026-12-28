@@ -3,13 +3,14 @@ import type {AnalysisTask} from '../../workspace'
 export type TaskKind = Exclude<AnalysisTask['kind'], 'failure_patterns' | undefined>
 
 export const taskKindNames = {
+  full:'完整分析',
   inspection:'结果质检',
   diagnosis:'轨迹诊断',
   discovery:'共性挖掘',
   improvement:'改进建议',
 } satisfies Record<TaskKind,string>
 
-// Only these four kinds can be created. Historical failure patterns remain readable.
+// Historical failure patterns remain readable.
 export const taskKinds = Object.keys(taskKindNames) as TaskKind[]
 export function taskKindLabel(kind:AnalysisTask['kind']) {
   return kind==='failure_patterns'?'历史失败模式':taskKindNames[kind??'diagnosis']

@@ -164,11 +164,10 @@ class InspectionStore:
         with self.connect() as db:
             return _scope(db, trace_ids, allow_demo)
 
-    def create_inspection(self, name, trace_ids, revision, load_config, *, start, allow_demo=False):
+    def create_inspection(self, name, trace_ids, revision, load_config, *, start, allow_demo=False, db=None):
         from tracelens.storage.sqlite import now
         task_id = uuid.uuid4().hex
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with self.write(db) as db:
             scope = _scope(db, trace_ids, allow_demo)
             if scope['revision'] != revision:
                 raise ValueError('轨迹或业务分析已更新，请刷新质检范围后重新确认。')
@@ -383,11 +382,10 @@ class InspectionStore:
                        (review['id'], row['id'], decision, notes, review['created_at']))
         return review
 
-    def adopt_inspection(self, task_id, trace_id, *, outcome=None, analysis=None):
+    def adopt_inspection(self, task_id, trace_id, *, outcome=None, analysis=None, db=None):
         """Apply exactly one reviewed proposal and its audit record in a single transaction."""
         from tracelens.storage.sqlite import now
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with self.write(db) as db:
             row = db.execute(f"""SELECT i.id,i.snapshot,i.result,v.decision,{BUSINESS}
                 FROM inspection_items i JOIN traces t ON t.id=i.trace_id {LATEST_REVIEW}
                 WHERE i.task_id=? AND i.trace_id=? AND i.status='completed'""", (task_id, trace_id)).fetchone()

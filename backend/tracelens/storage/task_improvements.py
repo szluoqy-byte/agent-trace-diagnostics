@@ -94,12 +94,11 @@ class TaskImprovementStore:
                 return discovery.advice_scope(db, discovery_id, issue_keys, goal)
             return build_scope(db, task_id, run_id, trace_ids, goal)
 
-    def create_improvement(self, name, config, scope, expected, *, start=True):
+    def create_improvement(self, name, config, scope, expected, *, start=True, db=None):
         from tracelens.storage.sqlite import now
         task_id = uuid.uuid4().hex
         scope = {k: v for k, v in scope.items() if k != 'activity'}
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+        with self.write(db) as db:
             if plan := scope.get('plan'):
                 releases.verify(db, scope, expected)
                 if not plan['affected']:
@@ -209,9 +208,8 @@ class TaskImprovementStore:
                 WHERE i.id=? AND t.kind=?""", (task_id, kind)).fetchone()
             return json.loads(row[0]) if row else None
 
-    def retry_improvement(self, task_id):
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
+    def retry_improvement(self, task_id, db=None):
+        with self.write(db) as db:
             row = db.execute("""SELECT results,run_id,snapshot FROM task_improvements
                 WHERE id=? AND status IN ('partial','failed')""", (task_id,)).fetchone()
             if not row:

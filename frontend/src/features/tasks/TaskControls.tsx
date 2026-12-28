@@ -1,12 +1,12 @@
 import type {ReactNode} from 'react'
 import ActionMenu from '../../components/ActionMenu'
-import {ArrowLeft, Copy, Download, ListChecks, Plus, ScanSearch, Sparkles, Lightbulb} from 'lucide-react'
+import {Workflow, ArrowLeft, Copy, Download, ListChecks, Plus, ScanSearch, Sparkles, Lightbulb} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
 import {useWorkspace} from '../../workspace'
 import {taskKindNames,taskKinds,type TaskKind} from './taskNames'
 
-const creationPaths={discovery:'#/issues/new',diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
-const taskIcons={inspection:ListChecks,diagnosis:ScanSearch,discovery:Sparkles,improvement:Lightbulb}
+const creationPaths={full:'#/tasks/full/new',discovery:'#/issues/new',diagnosis:'#/tasks/new',improvement:'#/tasks/improvements/new',inspection:'#/tasks/inspections/new'}
+const taskIcons={full:Workflow,inspection:ListChecks,diagnosis:ScanSearch,discovery:Sparkles,improvement:Lightbulb}
 
 export function TaskNameField({custom,suggested,onChange}:{
   custom:string|null; suggested:string; onChange:(name:string|null)=>void
@@ -25,7 +25,7 @@ export function CopyTask({kind,id,name}:{kind:TaskKind; id:string; name?:string}
     href={base+'?source='+encodeURIComponent(id)}><Copy size={15}/>复制任务</a>
 }
 
-type SelectionActions=Record<Exclude<TaskKind,'improvement'|'discovery'>,()=>void>
+type SelectionActions=Record<Exclude<TaskKind,'full'|'improvement'|'discovery'>,()=>void>
 
 export function NewTask({fromSelection,diagnosisBlock,disabled}:{
   fromSelection?:SelectionActions;diagnosisBlock?:string;disabled?:boolean
@@ -34,7 +34,7 @@ export function NewTask({fromSelection,diagnosisBlock,disabled}:{
     {taskKinds.map(kind=>{
       const label=taskKindNames[kind],Icon=taskIcons[kind]
       if(!fromSelection)return <a key={kind} href={creationPaths[kind]}><Icon size={16}/>{label}</a>
-      if(kind==='improvement'||kind==='discovery')return null
+      if(kind==='full'||kind==='improvement'||kind==='discovery')return null
       const reason=kind==='diagnosis'?diagnosisBlock:undefined
       return <button key={kind} type="button" onClick={fromSelection[kind]} disabled={disabled||!!reason}
         aria-label={label} aria-description={reason}>

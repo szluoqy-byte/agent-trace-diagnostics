@@ -30,8 +30,21 @@ class JobQueue:
         self.prune_superseded_runs()
         self.started = True
         await self.apply_settings()
+        self.coordinator = asyncio.create_task(self.coordinate())
+
+    async def coordinate(self):
+        # Waiting for a child must never occupy a model worker (including concurrency=1).
+        while self.started:
+            try:
+                await asyncio.to_thread(self.store.advance_full_analyses)
+            except Exception as exc:
+                log_exception('analysis.coordinator_failed', exc)
+            await asyncio.sleep(0.6)
 
     async def stop(self):
+        if self.started:
+            self.coordinator.cancel()
+            await asyncio.gather(self.coordinator, return_exceptions=True)
         self.started = False
         for task in self.tasks.values():
             task.cancel()

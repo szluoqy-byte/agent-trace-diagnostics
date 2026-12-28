@@ -13,6 +13,7 @@ from tracelens.storage.trace_identity import SCHEMA as SOURCE_SCHEMA, backfill_s
 from tracelens.storage.business_results import job_input_sql, outdated_business_sql
 from tracelens.model_runtime.connections import ModelConnections
 from tracelens.storage.task_improvements import TaskImprovementStore
+from tracelens.storage.full_analysis import FullAnalysisStore
 from tracelens.storage.inspections import InspectionStore
 from tracelens.storage.quality import QualityStore
 from tracelens.storage.versions import SCHEMA as VERSION_SCHEMA, VersionStore, public_agent, version_rows
@@ -25,7 +26,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-class Store(VersionStore, TaskStore, TaskImprovementStore, InspectionStore, QualityStore, PatternStore, DeletionStore):
+class Store(FullAnalysisStore, VersionStore, TaskStore, TaskImprovementStore, InspectionStore, QualityStore, PatternStore, DeletionStore):
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         self.model_connections = ModelConnections(directory)
@@ -73,6 +74,7 @@ class Store(VersionStore, TaskStore, TaskImprovementStore, InspectionStore, Qual
         self.migrate_patterns()
         self.migrate_task_improvements()
         self.migrate_inspections()
+        self.migrate_full_analysis()
         self.migrate_quality()
         self.migrate_attribution()
         self.migrate_agent_identity()
@@ -127,6 +129,16 @@ class Store(VersionStore, TaskStore, TaskImprovementStore, InspectionStore, Qual
                     db.execute("UPDATE jobs SET result=json_set(result,'$.attribution',json(?)) WHERE id=?",
                                (json.dumps(projection,ensure_ascii=False),row['id']))
             db.execute('INSERT INTO workspace_meta VALUES (?,?)', (key,'1'))
+
+    @contextmanager
+    def write(self, db=None):
+        """Join the coordinator's transaction, or own a standalone write."""
+        if db is not None:
+            yield db
+            return
+        with self.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            yield connection
 
     @contextmanager
     def connect(self):

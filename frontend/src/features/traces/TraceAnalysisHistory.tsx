@@ -29,7 +29,7 @@ export function HistoryDialog({traceId,params,selectedId,title,onClose}:Props & 
     <ul>{data.tasks.map(task=>{
       const pattern=task.kind==='failure_patterns', improvement=task.kind==='improvement'
       const inspection=task.kind==='inspection'
-      const href=task.kind==='discovery'?'#/issues/'+task.id:inspection?'#/tasks/inspections/'+encodeURIComponent(task.id)+'?trace='+encodeURIComponent(traceId):pattern?patternTaskPath(task.id):improvement?'#/tasks/improvements/'+task.id:'#/tasks/'+encodeURIComponent(task.id)
+      const href=task.kind==='full'?'#/tasks/full/'+task.id:task.kind==='discovery'?'#/issues/'+task.id:inspection?'#/tasks/inspections/'+encodeURIComponent(task.id)+'?trace='+encodeURIComponent(traceId):pattern?patternTaskPath(task.id):improvement?'#/tasks/improvements/'+task.id:'#/tasks/'+encodeURIComponent(task.id)
       return <li key={task.id}><div className="trace-history-title">
         <small>{taskKindLabel(task.kind)}</small>
         <a href={href} title={task.name} onClick={onClose}>{displayTaskName(task.name,improvement)}</a>

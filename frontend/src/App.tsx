@@ -18,6 +18,7 @@ import type {LibrarySelection} from './features/traces/libraryState'
 
 const home = '/library'
 const PatternDetail = lazy(()=>import('./features/patterns/PatternDetail'))
+const FullAnalysis = lazy(()=>import('./features/full/FullAnalysis'))
 const TaskCreate = lazy(()=>import('./features/tasks/TaskCreate'))
 const InspectionCreate = lazy(()=>import('./features/inspections/InspectionCreate'))
 const InspectionDetail = lazy(()=>import('./features/inspections/InspectionDetail'))
@@ -37,7 +38,7 @@ export default function App(){
     const origin=state?.inspection?.back??state?.improvement?.back??state?.inspectionBack
     const createdFromQuality=origin?.startsWith('/quality')&&(path.startsWith('/tasks/')||path.startsWith('/issues/'))
     if(!replace&&!createdFromQuality){location.hash=path;return}
-    const keepOrigin=(state?.qualityBack||state?.discoveryBack||state?.adviceBack) && location.hash.split('?')[0]==='#'+path.split('?')[0]
+    const keepOrigin=(state?.fullBack||state?.qualityBack||state?.discoveryBack||state?.adviceBack) && location.hash.split('?')[0]==='#'+path.split('?')[0]
     history.replaceState(createdFromQuality?{qualityBack:'#'+origin}:keepOrigin?state:null,'','#'+path)
     window.dispatchEvent(new Event('hashchange'))
   },[])
@@ -117,7 +118,10 @@ export default function App(){
     onClick={event=>{event.preventDefault();history.back()}}>← 返回改进建议</a></div>:null}
   {workspaceState?.discoveryBack?.startsWith('#/issues')?<div className="ws-breadcrumb"><a href={workspaceState.discoveryBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回共性问题</a></div>:null}
-  {issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>
+  {workspaceState?.fullBack?.startsWith('#/tasks/full/')?<div className="ws-breadcrumb"><a href={workspaceState.fullBack}>← 返回完整分析</a></div>:null}
+  {parts[0]==='tasks'&&id==='full'&&patternId?<Suspense fallback={<p role="status">正在读取完整分析…</p>}>
+    <FullAnalysis key={patternId+url.search} id={patternId} params={url.searchParams} onCreated={clearLibrarySelection}/>
+  </Suspense>:issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>
     <DiscoveryCreate key={url.search} params={url.searchParams}/></Suspense>:
     issues&&id&&parts[2]==='traces'&&parts[3]?<ImprovementEvidence discover id={id} traceId={parts[3]} params={url.searchParams}/>:
     issues?<Suspense fallback={<p role="status">正在读取共性问题…</p>}>

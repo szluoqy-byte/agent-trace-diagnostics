@@ -7,7 +7,7 @@ import {playgroundLink} from '../playground/replayRequest'
 import {dateLabel} from '../../api'
 import {EditVersion,TraceImportDialog,type Imported} from './VersionEditor'
 import VersionFilters from './VersionFilters'
-import {releaseLink,unversioned} from './versions'
+import {fullLink,releaseLink,unversioned} from './versions'
 import {sourceLabel} from '../../branding'
 import DeleteRecord, {DeleteRecords, traceDeletionBlock} from '../../components/DeleteRecord'
 import LibraryTimeFilter from './LibraryTimeFilter'
@@ -33,6 +33,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
   const search = params.get('search') ?? ''
   const [searchInput, setSearchInput] = useState(search)
   const [historyTrace,setHistoryTrace]=useState<LibrarySelection|null>(null)
+  const [imported,setImported] = useState<{query:string;count:number}|null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [manage,setManage]=useState(false)
   const [editing,setEditing]=useState<LibrarySelection[]>()
@@ -82,6 +83,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
       next.set('agent',items[0].agent)
       if(items.every(r=>r.agent_version===items[0].agent_version))next.set('agent_version',items[0].agent_version)
     }
+    setImported({query:libraryFilterQuery(next),count:items.length})
     onSelect(items,libraryFilterQuery(next))
     go(libraryPath(next),true)
   }
@@ -141,10 +143,17 @@ export default function TraceLibrary({params, selected, onSelect}: {
       </div></div>
       <div className="ws-actions">
         {agent&&agent!=='unknown'&&release!==null?<a className="secondary" href={releaseLink('issues',agent,release)}>查看版本共性问题</a>:null}
+        {agents.length&&imported?.query!==filterQuery?<a className="secondary" href={fullLink(agent,release)}><Play size={15}/>一键分析</a>:null}
         <button className="secondary" aria-haspopup="dialog" disabled={busy||!agents.length} onClick={()=>setManage(true)}>版本管理</button>
         <button className="primary" aria-haspopup="dialog" disabled={busy} onClick={() => setImportOpen(true)}><Upload size={15}/>导入轨迹</button>
       </div>
     </div>
+    {imported?.query===filterQuery?<div className="ws-info ws-actions" role="status">
+      <strong>已入库或复用 {imported.count} 条轨迹</strong>
+      <span>{agent&&agent!=='unknown'&&release!==null?'已带入当前 Agent 和版本。':'请选择一个 Agent 和版本。'}完整分析覆盖该版本全部轨迹，不受勾选和时间筛选影响。</span>
+      <a className="primary" href={fullLink(agent,release)}><Play size={15}/>一键分析</a>
+      <button className="text-button" onClick={()=>setImported(null)}>收起</button>
+    </div>:null}
     {historyTrace?<HistoryDialog traceId={historyTrace.id} params={params} title={historyTrace.title} onClose={()=>setHistoryTrace(null)}/>:null}
     {importOpen ? <TraceImportDialog onClose={() => setImportOpen(false)} onImported={showImported}/> : null}
     {manage?<Suspense fallback={<p role="status">正在读取版本…</p>}><VersionManager agent={agent} agents={agents} onClose={()=>setManage(false)}

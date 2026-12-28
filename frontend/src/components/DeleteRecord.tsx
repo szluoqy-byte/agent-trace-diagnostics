@@ -5,9 +5,10 @@ import {api, post} from '../api'
 import {useWorkspace} from '../workspace'
 import {Dialog} from './Dialog'
 
-type RecordKind = 'diagnosis' | 'discovery' | 'improvement' | 'inspection' | 'failure_patterns' | 'trace'
+type RecordKind = 'full' | 'diagnosis' | 'discovery' | 'improvement' | 'inspection' | 'failure_patterns' | 'trace'
 
 const descriptions: Record<RecordKind, string> = {
+  full: '删除完整分析记录，已生成的阶段任务将单独保留，业务结果保持不变。',
   diagnosis: '删除该任务的诊断和复核记录。原始轨迹、共性问题和改进建议保留，历史报告将无法跳转到这些诊断。',
   discovery: '删除本次问题归组和实时跟踪中的关联记录。保留原诊断与已生成的建议。',
   inspection: '删除本次质检结果和质检复核记录。原始轨迹、业务评估和诊断记录均保留。',

@@ -7,6 +7,15 @@ export function agentName(options:Pick<AgentOption,'key'|'name'>[],key:string){
   return options.some(a=>a.name===name&&a.key!==key)?name+' · '+key.slice(0,6):name
 }
 
+export function fullLink(agent?:string,version?:string|null){
+  const params=new URLSearchParams()
+  if(agent&&agent!=='unknown'){
+    params.set('agent',agent)
+    if(version!=null)params.set('agent_version',version)
+  }
+  return '#/tasks/full/new'+(params.size?'?'+params:'')
+}
+
 export function releaseLink(page:'library'|'issues'|'quality',agent:string,version:string,issue?:string){
   const params=new URLSearchParams({agent,agent_version:version})
   if(page==='library')params.set('period','all')
