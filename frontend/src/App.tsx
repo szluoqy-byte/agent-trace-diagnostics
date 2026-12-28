@@ -37,7 +37,7 @@ export default function App(){
     const origin=state?.inspection?.back??state?.improvement?.back??state?.inspectionBack
     const createdFromQuality=origin?.startsWith('/quality')&&(path.startsWith('/tasks/')||path.startsWith('/issues/'))
     if(!replace&&!createdFromQuality){location.hash=path;return}
-    const keepOrigin=(state?.qualityBack||state?.discoveryBack) && location.hash.split('?')[0]==='#'+path.split('?')[0]
+    const keepOrigin=(state?.qualityBack||state?.discoveryBack||state?.adviceBack) && location.hash.split('?')[0]==='#'+path.split('?')[0]
     history.replaceState(createdFromQuality?{qualityBack:'#'+origin}:keepOrigin?state:null,'','#'+path)
     window.dispatchEvent(new Event('hashchange'))
   },[])
@@ -113,6 +113,8 @@ export default function App(){
   {!settingsPage||settingsBack?<div hidden={settingsPage} className={!settingsPage&&fitPage?'ws-fit-route':undefined}>
   {workspaceState?.qualityBack?.startsWith('#/quality')?<div className="ws-breadcrumb"><a href={workspaceState.qualityBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回质量看板</a></div>:null}
+  {workspaceState?.adviceBack?.startsWith('#/tasks/improvements/')?<div className="ws-breadcrumb"><a href={workspaceState.adviceBack}
+    onClick={event=>{event.preventDefault();history.back()}}>← 返回改进建议</a></div>:null}
   {workspaceState?.discoveryBack?.startsWith('#/issues')?<div className="ws-breadcrumb"><a href={workspaceState.discoveryBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回共性问题</a></div>:null}
   {issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>

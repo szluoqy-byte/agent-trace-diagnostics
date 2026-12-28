@@ -5,7 +5,7 @@ import uuid
 
 from tracelens.workflows.discovery.scope import PROMPT_VERSION, source_key, source_version
 from tracelens.storage.improvement_inputs import build_scope, evidence_snapshot, input_rows
-from tracelens.storage import discovery, discovery_releases as releases
+from tracelens.storage import discovery, discovery_raw, discovery_releases as releases
 from tracelens.workflows.discovery.task import DISCOVERY, ADVICE
 
 
@@ -73,10 +73,10 @@ class TaskImprovementStore:
         db.executemany('INSERT OR IGNORE INTO improvement_sources SELECT ?,id FROM jobs WHERE id=? AND trace_id=?',
                        ((task_id, r.get('job_id'), r['trace_id']) for r in records if not r.get('reason')))
 
-    def discovery_scope(self, agent, agent_version, mode='update', regroup_keys=None):
+    def discovery_scope(self, agent, agent_version, mode='update', regroup_keys=None, include_raw=False):
         with self.connect() as db:
             db.execute('BEGIN')
-            return releases.release_scope(db, agent, agent_version, mode, regroup_keys)
+            return releases.release_scope(db, agent, agent_version, mode, regroup_keys, include_raw)
 
     def publish_discovery(self, task_id, expected):
         with self.connect() as db:
@@ -101,7 +101,7 @@ class TaskImprovementStore:
                 if not plan['affected']:
                     if plan['base_id'] and plan['mode'] == 'update':
                         return plan['base_id']
-                    raise ValueError('当前版本暂无可挖掘的失败诊断。')
+                    raise ValueError('当前版本暂无可挖掘的轨迹证据。')
                 local = not plan['model_count']
                 seed = scope.pop('seed')
                 agent = scope['agents'][0]
@@ -168,6 +168,8 @@ class TaskImprovementStore:
                 return None
             result = self._improvement_record(row)
             if result['kind'] == 'discovery':
+                if result['status'] in ('failed', 'partial', 'running'):
+                    discovery_raw.materialize(result['snapshot'], result['results'], partial=True)
                 result['publication'] = releases.publication(db, task_id, result['snapshot'], result['results'])
                 result['advice'] = discovery.advice_links(db, [task_id])[task_id]
                 pending = [r['job_id'] for r in result['snapshot']['records'] if r.get('reason') == 'pending_review']
@@ -301,6 +303,10 @@ class TaskImprovementStore:
                 if row and status == 'completed':
                     scope = json.loads(row[0])
                     if 'plan' in scope:
+                        if any(a.get('raw_sources') for a in scope['agents']):
+                            discovery_raw.materialize(scope, results)
+                            db.execute('UPDATE task_improvements SET snapshot=?,results=? WHERE id=?',
+                                       (json.dumps(scope, ensure_ascii=False), json.dumps(results, ensure_ascii=False), report_id))
                         releases.finish(db, report_id, scope, results)
 
     @staticmethod

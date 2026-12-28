@@ -1,3 +1,4 @@
+import {coverageLabel} from './release'
 import {useMemo,useState} from 'react'
 import {Play,Plus,RotateCcw} from 'lucide-react'
 import {dateLabel,post} from '../../api'
@@ -29,9 +30,9 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
   const live=!report.publication||report.publication.state==='current'
   const singles=issues.filter(i=>i.cases.length===1).length
   const results=Object.values(report.results)
-  const assigned=issues.reduce((sum,issue)=>sum+issue.cases.length,0)
-  const unassigned=results.reduce((n,item)=>n+(item.unassigned_ids?.length??0),0)
-  const ungrouped=scope.included-assigned
+  const assigned=new Set(issues.flatMap(issue=>issue.cases.map(s=>s.trace_id))).size
+  const empty=scope.records?.filter(r=>r.source==='raw'&&r.observations===0).length??0
+  const ungrouped=scope.included-assigned-empty
   const excluded=scope.total-scope.included
   const visible=draft?tabs.slice(1):tabs
   const tab=visible.find(t=>t.id===params.get('tab'))?.id??visible[0].id
@@ -61,6 +62,7 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       <Badge value={status}/>
       <span>{scope.agents.length===1?scope.agents[0].agent.name+' · '+(scope.agents[0].agent_version||'未标注'):scope.agents.length+' 个 Agent'} · 纳入 {scope.included} / {scope.total} 条轨迹</span>
       {scope.source_task_id&&report.available_jobs.length?<a href={'#/tasks/'+scope.source_task_id}>查看来源任务</a>:null}
+      {scope.plan?.raw_count?<span>{coverageLabel(scope.plan)}</span>:null}
       <span className="discovery-grow"/>
       {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动共性挖掘</button>:null}
       {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post('/discovery-tasks/'+id+'/retry'),'已提交重试，保留已归组的证据')}>
@@ -85,15 +87,15 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
         </select>:null}
         {scope.agents.length>1?<span>任务总计</span>:null}
         <button disabled={!assigned} onClick={()=>traces('assigned')}>{assigned} 条已归组</button>
-        {ungrouped>0?<button onClick={()=>traces('ungrouped')}>{ungrouped} 条未归组
-          {ungrouped>unassigned?'（归组失败 '+(ungrouped-unassigned)+' 条）':null}</button>:null}
+        {empty>0?<button onClick={()=>traces('empty')}>{empty} 条未发现问题</button>:null}
+        {ungrouped>0?<button onClick={()=>traces('ungrouped')}>{ungrouped} 条未归组</button>:null}
         <button disabled={!excluded} onClick={()=>traces('excluded')}>{excluded} 条未纳入</button>
       </div>:null}
     </div>
     <div className="ws-fit-route discovery-panel" role="tabpanel" id={'discovery-panel-'+tab} aria-labelledby={'discovery-tab-'+tab}>
       {tab==='traces'?<ScopeTable key={params.get('filter')??''} rows={scope.records??[]} report={report} params={params}/>:
         tab==='config'?<Config report={report}/>:running?<div className="ws-surface empty" role="status">
-          <h3>正在按失败机制归组</h3><p>{scope.plan?'本次判断 '+scope.plan.model_count+' 条诊断，沿用 '+scope.plan.retained+' 条结果。':'正在分析诊断证据。'}离开页面后任务会继续运行。</p>
+          <h3>正在提取证据并核对共性问题</h3><p>{scope.plan?'本次判断 '+scope.plan.model_count+' 条轨迹，沿用 '+scope.plan.retained+' 条结果。':'正在分析执行证据。'}离开页面后任务会继续运行。</p>
         </div>:<IssueBoard report={report} issues={issues} params={params} update={update}/>}
     </div>
   </div>
@@ -107,6 +109,6 @@ export default function DiscoveryWorkspace({id,params}:{id?:string;params:URLSea
   if(error||tasks.error)return <div className="empty"><p role="alert">{error||tasks.error}</p>
     <button className="secondary" onClick={refresh}>重试</button> <a href="#/issues">返回共性问题</a></div>
   if(!current)return <VersionIssues params={params} tasks={tasks.data??[]}/>
-  if(!data)return <p role="status">正在读取诊断分组…</p>
+  if(!data)return <p role="status">正在读取问题分组…</p>
   return <Report key={data.id} report={data} params={params} tasks={tasks.data??[]}/>
 }

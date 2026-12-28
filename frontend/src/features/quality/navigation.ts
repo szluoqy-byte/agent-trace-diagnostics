@@ -13,6 +13,9 @@ export function trackTask(taskId:string){
 }
 
 export function showSource(path:string){
-  history.pushState({qualityBack:location.hash,qualitySelection:history.state?.qualitySelection},'','#'+path)
+  const back=location.hash.startsWith('#/issues')?{discoveryBack:location.hash}:
+    location.hash.startsWith('#/tasks/improvements/')?{adviceBack:location.hash}:
+    {qualityBack:location.hash,qualitySelection:history.state?.qualitySelection}
+  history.pushState(back,'','#'+path)
   window.dispatchEvent(new Event('hashchange'))
 }

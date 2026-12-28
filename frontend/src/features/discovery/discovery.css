@@ -128,3 +128,7 @@
 .discovery-regroup footer span {margin-right:auto}
 .discovery-diff-list header span {flex:none;font-size:14px;color:#3653bb}
 .discovery-diff-list p {margin:10px 0 0;color:#576882;font-size:14px;line-height:1.6}
+
+.discovery-coverage {display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;font-size:14px;color:var(--subtle)}
+.discovery-coverage strong {font-weight:600;color:#244b85}
+.discovery-start .ws-actions>span {font-size:14px;color:var(--subtle)}

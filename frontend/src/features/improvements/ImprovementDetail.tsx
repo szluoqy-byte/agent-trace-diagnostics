@@ -31,8 +31,8 @@ export function Config({report}:{report:Improvement}) {
       {taskNames.size?<><dt>来源任务</dt><dd>{[...taskNames.values()].join('、')}</dd></>:null}
       <dt>轨迹数量</dt><dd>已选 {snapshot.total} 条 · 业务失败 {snapshot.failed} 条 · 纳入 {snapshot.included} 条</dd>
       {snapshot.total>snapshot.included?<><dt>未纳入</dt><dd>{Object.entries(snapshot.exclusions).map(([k,v])=>(exclusions[k]??k)+' '+v+' 条').join(' · ')||'未保留明细'}</dd></>:null}
-      <dt>证据范围</dt><dd>采用任务创建时的诊断与复核，后续更改不影响本次报告。</dd>
-      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>每条轨迹最多关联一个主要问题。占比以该 Agent {snapshot.discovery_id?'原共性挖掘任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按失败机制归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
+      <dt>证据范围</dt><dd>按任务创建时的证据分析，后续更改不影响已完成的报告。</dd>
+      {fullScope(snapshot.version)?<><dt>问题归组</dt><dd>一条轨迹可关联多个问题，每个问题内按轨迹去重。占比以该 Agent {snapshot.discovery_id?'原共性挖掘任务':'本次'}纳入的轨迹数为分母，仅反映所选样本。{report.kind==='discovery'?'同一 Agent 内按执行行为和干预位置归组，单例与未归组证据单独列出。':'系统从各组中选取代表证据生成建议，引用数只统计建议实际引用的轨迹。'}</dd></>:null}
     </dl>
     <h3>模型与用量</h3><dl>
       <dt>分析模型</dt><dd>{report.model||'未调用模型'}</dd>
@@ -62,7 +62,7 @@ export function StartImprovement({report,onClose}:{report:Improvement;onClose:()
   }
   return <Dialog title={title} onClose={onClose} busy={busy}>
     <div className="modal-body">
-      <p>使用任务保存的 {report.snapshot.included} 条轨迹的诊断证据，{discovery?'在同一 Agent 内按失败机制归组。':report.snapshot.discovery_id?'沿用已发现的问题及其成员。':'按 Agent 分组生成。'}</p>
+      <p>使用任务保存的 {report.snapshot.included} 条轨迹的执行证据，{discovery?'在同一 Agent 内按执行行为和干预位置归组。':report.snapshot.discovery_id?'沿用已发现的问题及其成员。':'按 Agent 分组生成。'}</p>
       {restart?<p className="improvement-warning">{report.snapshot.discovery_id?'将沿用原问题分组，仅替换建议。':'将重新生成所有分组并替换当前结果。'}如需保留原报告或使用新的诊断结果，请复制任务。</p>:null}
       <DiagnosisModelField label="分析模型" options={models} onChange={setModel} disabled={busy}/>
       {error?<p className="error-inline" role="alert">{error}</p>:null}

@@ -19,9 +19,9 @@ function SelectDiscovery(){
     <TaskCreateHeader kind="improvement" copy={false}/>
     <section className="ws-content-scroll ws-surface ws-form-section">
       <h2>选择已发现的问题</h2>
-      <p className="muted">沿用已核对的诊断分组、影响范围和优先级。可以从问题详情为单个问题生成建议。</p>
+      <p className="muted">沿用共性挖掘的问题分组、影响范围和优先级。可以从问题详情为单个问题生成建议。</p>
       {error?<p role="alert">{error}</p>:!tasks?<p role="status">正在读取问题…</p>:
-        !tasks.length?<div className="empty"><p>还没有可用的问题，请先对失败诊断进行共性挖掘。</p>
+        !tasks.length?<div className="empty"><p>还没有可用的问题，请先选择 Agent 版本开始共性挖掘。</p>
           <a className="primary" href="#/issues">前往共性问题</a></div>:
           <table><thead><tr><th>共性挖掘任务</th><th>Agent / 版本</th><th>共性问题</th><th>单例</th><th>操作</th></tr></thead>
           <tbody>{tasks.map(t=><tr key={t.id}><td><a href={discoveryLink(t.id)}>{t.name}</a></td>
@@ -106,7 +106,7 @@ function CreateForm({original,selection,onCreated}:Props & {original:Improvement
           {!scope&&original?<p className="improvement-warning">历史报告未保存完整轨迹范围，请重新选择轨迹。</p>:null}
           {scope?.discovery_id?<><p className="muted">问题来自 <a href={discoveryLink(scope.discovery_id,scope.issue_keys?.[0])}>{preview?.discovery_name??taskKindNames.discovery}</a>。建议复用原分组和优先级，仅引用组内证据。</p>
           {preview?.issues?<div className="ws-table-frame ws-surface"><div className="ws-table-scroll"><table>
-            <thead><tr><th>诊断问题</th><th>Agent</th><th>关联轨迹</th></tr></thead>
+            <thead><tr><th>已发现的问题</th><th>Agent</th><th>关联轨迹</th></tr></thead>
             <tbody>{preview.issues.map(i=><tr key={i.key}>
               <td><a href={discoveryLink(scope.discovery_id!,i.key)}>{i.label}</a></td><td>{i.agent} · {i.agent_version||'未标注'}</td><td>{i.count} 条{i.count===1?' · 单例':''}</td></tr>)}</tbody>
           </table></div></div>:null}
@@ -144,7 +144,7 @@ function CreateForm({original,selection,onCreated}:Props & {original:Improvement
           <p className="muted">预计调用模型 {preview.agents.length} 次，重试可能增加调用。</p>:null}
         {error?<p className="error-inline" role="alert">{error}</p>:null}
         <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create} label="创建并生成建议"/>
-        <p className="ws-help">保存时固定证据。启动后发送所选问题、任务说明、验收偏差、诊断摘要和事件链、原文节选及优化目标。</p>
+        <p className="ws-help">保存时固定证据。启动后发送所选问题、任务说明、业务分析、诊断或行为摘要、原文节选及优化目标。</p>
       </aside>
     </div>
     {picker?<TracePicker kind="improvement" onClose={()=>setPicker(false)} onConfirm={ids=>choose({trace_ids:ids})}/>:null}

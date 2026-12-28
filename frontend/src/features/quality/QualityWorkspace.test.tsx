@@ -151,7 +151,7 @@ it('compares issue membership only on matched executions and separates missing e
   r.baseline=version('v1',previous)
   r.current=version('v2',after)
   r.comparison={comparable:true,overlap:0,reasons:[],pairs:after.map((a,n)=>({current:a.id,baseline:previous[n].id,basis:'case_key'}))}
-  expect(verification(r,issue)).toBe('1 组复现，1 组转成功，1 组仍失败但归因不同，2 组缺少判定或归组，1 条基准轨迹未配对。')
+  expect(verification(r,issue)).toBe('1 组复现，1 组转成功，1 组失败并命中其他问题，2 组尚未确认是否复现，1 条基准轨迹未配对。')
   expect(reportMarkdown(r)).toContain('1 组复现')
   r.comparison.comparable=false
   expect(verification(r,issue)).toBe('')
@@ -170,7 +170,7 @@ function manyIssues(){
 
 it('groups by current hits, prioritizes high risk, remembers filters and releases selection when switching tabs',async()=>{
   await show(manyIssues())
-  const list=within(screen.getByRole('region',{name:'诊断问题'}))
+  const list=within(screen.getByRole('region',{name:'挖掘问题'}))
   const common=list.getByRole('tab',{name:'共性问题（12个）'})
   expect(common.getAttribute('aria-selected')).toBe('true')
   expect(list.getAllByRole('button',{name:/^关注退款|^取消关注退款/})).toHaveLength(10)
@@ -300,4 +300,27 @@ it('offers inspection for labels without analysis and preserves human business n
     row('complete','succeeded',{inspection_id:null,job_id:'job'}),
   ])
   expect(work.inspectable.map(r=>r.id)).toEqual(['label'])
+})
+
+
+it('separates event recurrence, recovery and business outcome from primary issue tracking',async()=>{
+  const data=sample()
+  const event={step:0,parent_step:null,span_id:'span-1',parent_exit:'',concurrent:true,recovered:false,return_step:null}
+  const stats={count:2,calls:3,exposed:3,exposed_failed:1,exposed_succeeded:1,failed:1,succeeded:0,unknown:1,
+    recovered:0,failure_rate:100,members:[{id:'a',count:2,recovered:false,events:[event,{...event,step:2}]},
+      {id:'c',count:1,recovered:false,events:[event]}]}
+  data.signals=[{key:'event-1',label:'超时',op:'工具',check:'核对后续返回',current:stats,followed:false,baseline:null}]
+  await show(data)
+  fireEvent.click(button('重复现象（1）'))
+  const detail=within(await screen.findByRole('region',{name:'重复现象详情'}))
+  expect(detail.getByText('工具 · 超时')).toBeTruthy()
+  expect(detail.getByText('2 / 3')).toBeTruthy()
+  expect(detail.getAllByText('有并发调用')).toHaveLength(2)
+  expect(detail.queryByText(/改进建议/)).toBeNull()
+  expect(reportMarkdown(data)).toContain('工具 · 超时 | 2 / 3 | — | 3 | 0 | 1 / 0 / 1')
+  fireEvent.click(detail.getByRole('button',{name:'关注现象'}))
+  expect(put).toHaveBeenCalledWith('/quality/follow',{agent:data.agent,signal:'event-1',label:'超时',follow:true})
+  fireEvent.click(detail.getByRole('button',{name:'#2'}))
+  expect(location.hash).toContain('/library/a?step=2&span=span-1')
+  expect(history.state.qualityBack).toContain('signal=event-1')
 })

@@ -198,7 +198,11 @@ class JobQueue:
                     continue
                 try:
                     if discovery:
-                        result = await discover_issues(agent, execution, prior)
+                        if agent.get('raw_sources'):
+                            result = await discover_issues(agent, execution, prior,
+                                                           loader=lambda tid: (self.store.trace(tid) or {}).get('data'))
+                        else:
+                            result = await discover_issues(agent, execution, prior)
                     else:
                         result = await generate_agent_suggestions(
                             agent, job['snapshot']['goal'], execution, prior=prior,

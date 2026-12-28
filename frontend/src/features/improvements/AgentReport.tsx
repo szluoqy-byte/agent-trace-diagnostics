@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef} from 'react'
 import {ArrowUpRight} from 'lucide-react'
 import {discoveryLink,trackIssue} from '../discovery/navigation'
-import {active, evidencePath, evidenceSets, fullScope, problemPath, sources, statusLabels, type Improvement, type ProblemGroup} from './improvements'
+import {active, openRawEvidence, evidencePath, evidenceSets, fullScope, problemPath, sources, statusLabels, type Improvement, type ProblemGroup} from './improvements'
 
 const priorities = {high:'高优先级', medium:'中优先级', low:'低优先级'}
 
@@ -20,6 +20,7 @@ export default function AgentReport({report, selected, expanded, onSelect}: {
   const denominator=group.discovery_count??group.count
   const result = report.results[group.key]
   const byId = new Map(group.samples.map(sample => [sample.id,sample]))
+  const raw=new Set(group.samples.filter(s=>s.source==='raw').map(s=>s.trace_id)).size
   const allCases = fullScope(report.snapshot.version)
   const issues = result?.groups ?? []
   const unassigned = result?.unassigned_ids?.length ?? 0
@@ -49,7 +50,7 @@ export default function AgentReport({report, selected, expanded, onSelect}: {
     </nav> : null}
     <section className="ws-surface ws-content-scroll improvement-agent" key={report.id + group.key}>
       <header><h3 title={group.agent.agent_id}>{group.agent.name} · {group.agent_version||'未标注'}</h3>
-        <p>{group.human!=null?`人工结论 ${group.human} 条 · AI 结论 ${group.count-group.human} 条`:`纳入 ${group.count} 条`}
+        <p>{raw?'原始轨迹 '+raw+' 条 · ':null}{group.human!=null?`人工结论 ${group.human} 条 · AI 结论 ${(raw?group.samples.filter(s=>s.source!=='raw').length:group.count)-group.human} 条`:`纳入 ${group.count} 条`}
           {issues.length?` · ${issues.length} 个问题`:null}
           {!allCases?` · 抽样 ${group.samples.length} 条`:representatives.size?` · 代表证据 ${representatives.size} 条`:null}
           {result?.suggestions ? ` · 建议引用 ${cited.size} 条` : ''}
@@ -83,13 +84,15 @@ export default function AgentReport({report, selected, expanded, onSelect}: {
             const sample = byId.get(id)
             const href = sample && evidencePath(report, sample, new URLSearchParams({agent:group.key,suggestion:key}))
             return sample ? <li key={id}>
-              {href ? <a href={href}>{sample.title} · 步骤 #{sample.step}<ArrowUpRight size={13}/></a>
+              {href ? <a href={href} onClick={event=>openRawEvidence(event,sample)}>{sample.title} · 步骤 #{sample.step}<ArrowUpRight size={13}/></a>
                 : <span>{sample.title} · 步骤 #{sample.step}（原诊断已清理）</span>}
-              {sample.source ? <span className="improvement-source">{sources[sample.source]}</span> : null}
+              {sample.source ? <span className="improvement-source">{sample.supplement_check?'原文补充':sources[sample.source]}</span> : null}
+              {sample.turn_context?.map(turn=><p key={turn.step}>用户角色消息 #{turn.step} · {turn.text}</p>)}
               {sample.task_description ? <p>任务说明 · {sample.task_description}</p> : null}
-              {sample.outcome_deviation ? <p>事后验收偏差 · {sample.outcome_deviation}</p> : null}
-              <p>诊断结论 · {sample.summary}</p>
+              {sample.outcome_deviation ? <p>{sample.source==='raw'?'业务分析':'事后验收偏差'} · {sample.outcome_deviation}</p> : null}
+              <p>{sample.source==='raw'?'执行行为':'诊断结论'} · {sample.summary}</p>
               {sample.diagnosis_path?<p>诊断事件链 · {sample.diagnosis_path}</p>:null}
+              {sample.support_quote?<blockquote>佐证步骤 #{sample.support_step} · {sample.support_quote}</blockquote>:null}
               <blockquote>步骤 #{sample.step} {sample.quote_kind === 'step_excerpt' ? '原文节选' : '原文'} · {sample.quote}</blockquote>
             </li> : null
           })}</ul></details></>:issue?<p className="muted imp-no-suggestion">{missingAdvice(issue)}</p>:null}

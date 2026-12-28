@@ -14,9 +14,9 @@ function Regroup({report,close}:{report:TrackingReport;close:()=>void}){
   const [keys,setKeys]=useState<string[]>([])
   const [search,setSearch]=useState('')
   const choices=report.issues.filter(i=>i.count).map(({key,label,count})=>({key,label,count}))
-  const unresolved=current.rows.filter(r=>r.discovery_id&&!r.issues.length)
-  if(unresolved.length)choices.push({key:'unassigned',label:'未确定失败机制',count:unresolved.length})
-  const count=choices.filter(i=>keys.includes(i.key)).reduce((n,i)=>n+i.count,0)
+  const unresolved=current.rows.filter(r=>r.discovery_id&&(r.raw_observations??0)+Number(r.eligible)>r.issues.length)
+  if(unresolved.length)choices.push({key:'unassigned',label:'未确定归属的证据',count:unresolved.length})
+  const count=current.rows.filter(r=>r.issues.some(i=>keys.includes(i.key))||keys.includes('unassigned')&&unresolved.includes(r)).length
   return <Dialog title="局部重新归组" onClose={close} className="discovery-regroup">
     <div className="modal-body">
       <p>选择要重新判断的问题。系统会检查其全部成员能否拆分或合并，并保留其他成员的归属。</p>
@@ -28,7 +28,7 @@ function Regroup({report,close}:{report:TrackingReport;close:()=>void}){
             {i.label}<small>{i.key==='unassigned'?'未归组':i.count===1?'单例':'共性问题'} · {i.count} 条</small></label>)}
       </div>
     </div>
-    <footer><span>已选 {keys.length} 组，共 {count} 条有效诊断</span>
+    <footer><span>已选 {keys.length} 组，共 {count} 条轨迹</span>
       <button className="secondary" onClick={close}>取消</button>
       {keys.length?<a className="primary" href={createLink({agent,agent_version:current.agent_version},'regroup',keys)}>核对分析范围</a>:
         <button className="primary" disabled>核对分析范围</button>}</footer>
@@ -77,7 +77,7 @@ export default function ReleaseActions({report,tasks,preview,error}:DiscoveryPro
     {activity?.candidate_id?<a className="secondary" href={discoveryLink(activity.candidate_id)}>查看候选清单</a>:null}
     <DiscoveryAction report={report} preview={preview}/>
     {plan?.base_id&&!activity?.active_id&&preview?.included?<ActionMenu label="更多挖掘操作" caption="更多">
-      {!plan.affected?<button onClick={()=>setChoosing(true)}>局部重新归组</button>:null}
+      {!plan.affected&&current.rows.some(r=>r.discovery_id&&(r.eligible||r.raw_observations!==0))?<button onClick={()=>setChoosing(true)}>局部重新归组</button>:null}
       <a href={createLink(release,'rebuild')}>全量重建</a>
       <a href={discoveryLink(plan.base_id)}>查看生效记录</a>
     </ActionMenu>:null}

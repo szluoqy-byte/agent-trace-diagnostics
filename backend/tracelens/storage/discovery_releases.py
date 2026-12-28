@@ -2,12 +2,15 @@
 
 import json
 
-from tracelens.storage import discovery
+from tracelens.quality.observations import candidates, profile
+from tracelens.storage import discovery, discovery_raw
+from tracelens.workflows.discovery.raw import controls
 from tracelens.storage.improvement_inputs import evidence_snapshot, input_rows
 from tracelens.storage.versions import KEY, VERSION, public_agent
 from tracelens.workflows.discovery.incremental import bindings, differences, fingerprint, plan_update
 from tracelens.workflows.discovery.scope import source_version
 from tracelens.workflows.discovery.task import DISCOVERY
+from tracelens.workflows.discovery.verification import verification_stamp
 
 
 SCHEMA = """
@@ -62,7 +65,24 @@ def read_report(db, task_id, key):
     return agent, json.loads(row['results']).get(agent.get('key'), {})
 
 
-def evidence(db, key, version):
+def stale_verifications(agent, groups, signals):
+    cases = {s['id']: s for s in agent['samples']}
+    examples = controls(agent.get('raw_sources', []))
+    return {g['issue_key'] for g in groups if g.get('verification')
+            and g['verification']['stamp'] != verification_stamp(g, cases, signals, examples)}
+
+
+def execution_candidates(db, ids, agent):
+    if len(agent['samples']) < 2:
+        return []
+    entries = []
+    for tid in ids:
+        data = json.loads(db.execute('SELECT data FROM traces WHERE id=?', (tid,)).fetchone()[0])
+        entries.append({'id': tid, 'outcome': data.get('outcome', 'unknown'), '_profile': profile(data)})
+    return candidates(entries, agent)
+
+
+def evidence(db, key, version, include_raw=False):
     ids = [r[0] for r in db.execute(f"""SELECT t.id FROM traces t
         WHERE agent_key({KEY})=? AND {VERSION}=? ORDER BY t.rowid""", (key, version))]
     if not ids or key == 'unknown':
@@ -74,12 +94,15 @@ def evidence(db, key, version):
         identity = {'key': row['agent_key'], 'name': row['agent_name']}
         scope['agents'] = [{'key': identity['key'], 'agent': identity, 'count': 0, 'human': 0, 'samples': []}]
     agent, = scope['agents']
-    agent.update(tracking_agent=key, agent_version=version)
+    agent.update(tracking_agent=key, agent_version=version, signals=execution_candidates(db, ids, agent))
+    if include_raw:
+        discovery_raw.include(db, scope, agent)
     return scope, agent
 
 
 def token(agent):
-    return source_version([agent['tracking_agent'], agent['agent_version'], bindings(agent)])
+    raw = sorted((s['trace_id'], s['digest']) for s in agent.get('raw_sources', []))
+    return source_version([agent['tracking_agent'], agent['agent_version'], bindings(agent), *agent.get('signals', []), *raw])
 
 
 def activity(db, key, version, evidence_key=None):
@@ -101,13 +124,18 @@ def activity(db, key, version, evidence_key=None):
     return result
 
 
-def release_scope(db, key, version, mode='update', keys=None):
+def release_scope(db, key, version, mode='update', keys=None, include_raw=False):
     keys = sorted(keys or [])
-    scope, agent = evidence(db, key, version)
     base = current_id(db, key, version)
-    if mode != 'update' and not scope['included']:
-        raise ValueError('当前版本暂无可重新归组的有效诊断。')
     old, result = read_report(db, base, key)
+    # Old clients never implicitly submit raw data for model processing.
+    if old.get('raw_sources') and not include_raw:
+        raise ValueError('此版本已包含原始轨迹，请使用支持原始轨迹的共性挖掘入口。')
+    scope, agent = evidence(db, key, version, include_raw)
+    if mode != 'update' and not scope['included']:
+        raise ValueError('当前版本暂无可重新归组的有效证据。')
+    discovery_raw.reuse(agent, old, mode)
+    discovery_raw.describe(scope, agent)
     plan, catalog, prior, actions = plan_update(agent, old, result, mode, keys)
     for row in scope['records']:
         if row['trace_id'] in actions:
@@ -122,6 +150,7 @@ def release_scope(db, key, version, mode='update', keys=None):
             catalog.append({'id': 'H' + str(len(catalog) + 1), **dict(r)})
             seen.add(r['issue_key'])
     agent['catalog'] = catalog
+    agent['mode'] = mode
     evidence_key = token(agent)
     revision = source_version(['release-v1', base, mode, keys, evidence_key])
     return {**scope, 'version': DISCOVERY, 'source_task_id': None, 'source_run_id': None,
@@ -139,7 +168,7 @@ def verify(db, scope, expected):
         raise ValueError('旧版挖掘任务仅供查看，请按 Agent 和版本新建任务。')
     release = identity(scope)
     if scope['revision'] != expected or current_id(db, *release) != scope['plan']['base_id'] or (
-            token(evidence(db, *release)[1]) != scope['evidence_key']):
+            token(evidence(db, *release, include_raw='raw_sources' in scope['agents'][0])[1]) != scope['evidence_key']):
         raise ValueError('版本范围、诊断证据或生效清单已变化，请刷新后重新确认。')
     if activity(db, *release).get('active_id'):
         raise ValueError('该 Agent 版本正在挖掘，请等待任务完成。')
@@ -195,7 +224,7 @@ def compatible(db, scope, state, head):
     if state == 'candidate' and head != scope['plan']['base_id']:
         return False
     try:
-        _, latest = evidence(db, *identity(scope))
+        _, latest = evidence(db, *identity(scope), include_raw='raw_sources' in scope['agents'][0])
     except ValueError:
         return False
     return token(latest) == token(scope['agents'][0])

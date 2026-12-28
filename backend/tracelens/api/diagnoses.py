@@ -68,10 +68,12 @@ def attach_diagnosis_routes(app, store, settings):
         return job_detail(store, job_id)
 
     @app.get('/api/trace-library/{trace_id}/diagnosis')
-    def library_diagnosis(trace_id: str, job_id: str | None = Query(default=None, max_length=100)):
+    def library_diagnosis(trace_id: str, job_id: str | None = Query(default=None, max_length=100), original: bool = False):
         context = store.trace_library_diagnosis(trace_id, job_id)
         if context is None:
             raise HTTPException(404, '轨迹不存在')
+        if original and not job_id:
+            context = {**context, 'selected': None}
         selected = context['selected']
         if job_id and not selected:
             raise HTTPException(404, '此分析记录已清理或不属于当前轨迹。')

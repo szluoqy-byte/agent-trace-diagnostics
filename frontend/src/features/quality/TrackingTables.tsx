@@ -66,13 +66,13 @@ export function IssueList({report,params,update}:Props){
       i.followed?'已取消关注':'已关注，将在同一 Agent 范围内跨版本跟踪')
     if(savedFollow&&followed&&selected===i.key&&i.followed)filter({})
   }
-  const {eligible}=nextWork(current.rows)
-  const canStart=eligible.some(r=>!r.discovery_id)||issues.some(i=>i.count&&i.needs_refresh)
+  const pending=current.rows.filter(r=>!r.discovery_id)
+  const canStart=agent!=='unknown'&&(!!pending.length||issues.some(i=>i.count&&i.needs_refresh))
   const hasCurrent=groups.common.length+groups.single.length>0
   const filtered=!!(q.trim()||level||followed)
   const emptyFilter=!!groups[view].length&&!items.length
   const EmptyIcon=emptyFilter?Search:view==='single'?Files:Layers3
-  return <section className="ws-surface quality-issues" aria-label="诊断问题">
+  return <section className="ws-surface quality-issues" aria-label="挖掘问题">
     <Tabs id="quality-issue" label="问题分类" className="ws-tabs quality-type-tabs" items={tabs}
       active={view} onChange={switchTab}/>
     <div className="quality-results" role="tabpanel" id={'quality-issue-panel-'+view} aria-labelledby={'quality-issue-tab-'+view}>
@@ -108,9 +108,9 @@ export function IssueList({report,params,update}:Props){
           <EmptyIcon size={32} strokeWidth={1.6} aria-hidden="true"/>
           {emptyFilter?<><strong>没有符合筛选条件的{issueTypes[view]}</strong>
             <button className="text-button" onClick={()=>filter({q:'',priority:'',followed:''})}>清除问题筛选</button></>:
-            !hasCurrent?<GroupingPrompt report={report} ready={canStart?eligible.length:0}/>:
+            !hasCurrent?<GroupingPrompt report={report} ready={canStart?pending.length:0}/>:
             view==='common'?<><strong>暂未发现共性问题</strong>
-              <p>同一版本至少有 2 条失败轨迹指向同一原因时，才会归为共性问题。</p>
+              <p>同一版本至少有 2 条不同轨迹支持相同问题行为，才会归为共性问题。</p>
               <button className="text-button" onClick={()=>switchTab('single')}>查看单例问题</button></>:
             <><strong>暂无单例问题</strong>
               <button className="text-button" onClick={()=>switchTab('common')}>查看共性问题列表</button></>}
@@ -135,7 +135,7 @@ export function IssueList({report,params,update}:Props){
     {items.length||hasCurrent&&canStart?<div className="quality-legend">
       {items.length?<>{baseline?<span><i/>基准</span>:null}
         <span><i className="current"/>当前版本</span>
-        <span title="同一 Agent 内，已完成归组且比对过该问题的失败诊断">命中 / 已比对的失败诊断</span></>:null}
+        <span title="同一 Agent 内，已完成归组且比对过该问题的轨迹">命中 / 已比对轨迹</span></>:null}
       {hasCurrent&&canStart?<Discover report={report}/>:null}
     </div>:null}
   </section>
@@ -143,10 +143,10 @@ export function IssueList({report,params,update}:Props){
 
 function GroupingPrompt({report,ready}:{report:TrackingReport;ready:number}){
   const analyzed=report.current.rows.find(r=>r.discovery_id)?.discovery_id
-  if(ready)return <><strong>当前版本有 {ready} 条有效诊断</strong><Discover report={report} initial/></>
-  if(analyzed)return <><strong>暂无可归组的诊断证据</strong>
+  if(ready)return <><strong>当前版本有 {ready} 条轨迹可挖掘</strong><Discover report={report} initial/></>
+  if(analyzed)return <><strong>本次未发现可归组的问题</strong>
     <a href={discoveryLink(analyzed)}>查看共性挖掘任务</a></>
-  return <><strong>当前版本暂无归组结果</strong><p>先核对业务结果，再诊断失败轨迹。</p></>
+  return <><strong>当前版本暂无归组结果</strong><p>选择已识别的 Agent 版本即可直接挖掘。</p></>
 }
 
 export function nextWork(rows:RecordRow[]){
@@ -165,7 +165,7 @@ function ChooseTraces({report}:{report:TrackingReport}){
 }
 
 function Discover({report,initial=false}:{report:TrackingReport;initial?:boolean}){
-  return <a className={initial?'primary small':'secondary small'} title="按此 Agent 版本核对全部有效诊断"
+  return <a className={initial?'primary small':'secondary small'} title="复用有效诊断，同时检查原始轨迹中的独立问题"
     href={createLink({agent:report.agent,agent_version:report.current.agent_version})}>{initial?'开始共性挖掘':'更新共性问题'}</a>
 }
 
@@ -291,7 +291,7 @@ function RecordList(props:Props & WithOpen){
     </div>
     {paired?<Pairs {...props} query={query} requested={requested} setPage={setPage}
       update={changes=>{setPage(1);update(changes)}}/>:<>
-      {params.get('issue')&&!issue?<div role="status" className="quality-unavailable">所选问题在该范围内没有有效关联。下方展示当前版本轨迹，请核对诊断是否已更新。
+      {params.get('issue')&&!issue?<div role="status" className="quality-unavailable">所选问题在该范围内没有有效关联。下方展示当前版本轨迹，请核对执行证据是否已更新。
         <button className="text-button" onClick={()=>update({issue:''})}>清除选择</button></div>:null}
       <div className="quality-table-scroll" key={page+':'+query}>
         {items.length?<table className="quality-grid quality-row-table"><thead><tr>

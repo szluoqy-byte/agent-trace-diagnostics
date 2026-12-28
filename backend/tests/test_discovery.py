@@ -20,6 +20,11 @@ ADVICE = '/api/improvement-tasks'
 
 
 def discovery_reply(payload):
+    if 'checks' in payload:
+        return {'checks': [{'id': check['id'], 'reason': '每条引文均有对应的错误行为',
+                            'trigger': '查询', 'behavior': '读取不完整', 'intervention': '响应解析',
+                            'members': [{'id': m['id'], 'step': m['step'], 'role': 'cause'} for m in check['members']]}
+                           for check in payload['checks']]}
     result = reply(payload)
     for group in result.get('groups', []):
         group['basis'] = '多笔查询均只读取首行，退款明细映射需保留全部条目。'
@@ -130,14 +135,15 @@ def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
         data = finished(client, path)
         assert data['kind'] == 'discovery' and data['status'] == 'completed'
         assert data['snapshot']['exclusions'] == {'succeeded': 1, 'unknown': 1, 'missing_diagnosis': 1}
-        assert len(calls) == 1 and 'cases' in payloads(calls)[0]
+        assert len(calls) == 2 and 'cases' in payloads(calls)[0]
+        assert [m['id'] for m in payloads(calls)[1]['checks'][0]['members']] == ['E1', 'E2']
         assert all('outcome_deviation' not in item for item in payloads(calls)[0]['cases'])
         agent, = data['snapshot']['agents']
         assert all('outcome_deviation' in item for item in agent['samples'])
         grouped = data['results'][agent['key']]
         assert grouped['unassigned_ids'] == ['E4'] and not grouped.get('suggestions')
         matched = client.post(DISCOVER + '/preview', json=release()).json()
-        assert matched['plan']['base_id'] == data['id'] and len(calls) == 1
+        assert matched['plan']['base_id'] == data['id'] and len(calls) == 2
         assert client.post(DISCOVER + '/preview', json={'trace_ids': ids[:2]}).status_code == 422
         common, single = grouped['groups']
         assert common['basis'] and 'basis' not in single
@@ -165,9 +171,10 @@ def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
         assert result['groups'][0]['issue_key'] == common['issue_key']
         assert result['suggestions'][0]['group_id'] == common['id']
         assert result['suggestions'][0]['issue_key'] == common['issue_key']
-        assert len(calls) == 2 and 'cases' not in payloads(calls)[1]
-        assert len(payloads(calls)[1]['groups']) == 1 and common['issue_key'] not in json.dumps(payloads(calls))
-        assert payloads(calls)[1]['groups'][0]['basis'] == common['basis']
+        assert len(calls) == 3 and 'cases' not in payloads(calls)[2]
+        assert payloads(calls)[2]['groups'][0]['verification']['intervention'] == '响应解析'
+        assert len(payloads(calls)[2]['groups']) == 1 and common['issue_key'] not in json.dumps(payloads(calls))
+        assert payloads(calls)[2]['groups'][0]['basis'] == common['basis']
         draft = create(client, ADVICE, {'discovery_id': data['id']}, start=False)
         links = client.get(path).json()['advice']
         assert links[common['issue_key']]['id'] == advice['id'] and links[common['issue_key']]['suggested']
@@ -175,7 +182,7 @@ def test_one_identity_for_diagnosis_discovery_advice_and_tracking(work):
         assert report(client)['issues'][0]['advice']['id'] == advice['id']
         assert client.post(advice_path + '/start', json={'restart': True, 'model_connection_id': 'environment'}).is_success
         assert finished(client, advice_path)['status'] == 'completed'
-        assert len(calls) == 3 and all('cases' not in p for p in payloads(calls)[1:])
+        assert len(calls) == 4 and all('cases' not in p for p in payloads(calls)[1:])
         assert client.get(path).json()['results'] == data['results']
 
 
@@ -197,7 +204,7 @@ def test_same_agent_recurrence_is_explicit_and_unmeasured_is_not_a_fix(work):
         before = report(client, agent=issue['agent'], source='selection', trace_ids=ids[2:])['issues'][0]
         assert before['label'] == '未授权' and before['followed'] and before['observed'] == 0
         d2 = finished(client, create(client, DISCOVER, release('v2')))
-        assert d2['id'] != d1['id'] and payloads(calls)[1]['existing_groups'] == [{'id': 'H1', 'label': '未授权'}]
+        assert d2['id'] != d1['id'] and payloads(calls)[2]['existing_groups'] == [{'id': 'H1', 'label': '未授权'}]
         item = report(client, agent_version=current, baseline=base)['issues'][0]
         assert (item['count'], item['observed'], item['previous'], item['previous_observed']) == (1, 2, 2, 2)
         assert item['key'] == key and item['discovery_id'] == d2['id']
@@ -284,7 +291,8 @@ def test_partial_agent_is_not_published_until_its_membership_is_final(work, monk
         before = len(calls)
         assert client.post(path + '/retry').is_success
         complete = finished(client, path)
-        batch, = payloads(calls[before:])
+        batch, check = payloads(calls[before:])
+        assert len(check['checks'][0]['members']) == 3
         assert [c['id'] for c in batch['cases']] == ['E3']
         issue, = report(client)['issues']
         assert issue['key'] == first['issue_key'] and issue['count'] == 3
@@ -371,7 +379,7 @@ def test_mixed_versions_require_a_choice_and_correcting_one_keeps_frozen_reports
         assert not moved['issues'] and len(moved['current']['rows']) == 2
         assert all(r['eligible'] and r['job_id'] for r in moved['current']['rows'])
         assert client.get(path).json()['snapshot'] == original['snapshot']
-        assert len(calls) == 1
+        assert len(calls) == 2
         # Re-publish using current membership. Historical matching can preserve the issue key.
         second = finished(client, create(client, DISCOVER, release('beta')))
         assert second['snapshot']['agents'][0]['agent_version'] == 'beta'

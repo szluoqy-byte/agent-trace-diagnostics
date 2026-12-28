@@ -1,4 +1,4 @@
-"""Discover problems from diagnoses and recommend changes for saved groups."""
+"""Discover problems from execution evidence and recommend changes for saved groups."""
 
 from typing import Literal
 
@@ -46,6 +46,7 @@ class ImprovementStart(Contract):
 class DiscoveryScope(Contract):
     agent: str = Field(pattern=r'^[a-f0-9]{64}$')
     agent_version: AgentVersion
+    include_raw: bool = Field(default=False, description='保留有效诊断，同时分析可读原文，核验诊断之外的独立偏差。')
     mode: Literal['update', 'rebuild', 'regroup'] = 'update'
     regroup_keys: list[str] = Field(default_factory=list)
 
@@ -95,7 +96,8 @@ def register_reports(router, store, settings, checked, kind):
 
     def resolve(body):
         if discovery:
-            return checked(lambda: store.discovery_scope(body.agent, body.agent_version, body.mode, body.regroup_keys))
+            return checked(lambda: store.discovery_scope(body.agent, body.agent_version, body.mode, body.regroup_keys,
+                                                          include_raw=body.include_raw))
         return checked(lambda: store.improvement_scope(
             body.source_task_id, body.source_run_id, body.trace_ids, getattr(body, 'goal', '').strip(),
             discovery_id=body.discovery_id, issue_keys=body.issue_keys))

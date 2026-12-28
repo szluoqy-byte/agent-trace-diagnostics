@@ -18,12 +18,19 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
   const {busy,go,refresh,version} = useWorkspace()
   const [editingOutcome,setEditingOutcome] = useState(false)
   const jobId = params.get('analysis')
+  const original=!jobId&&params.get('original')==='1'
   const path = '/trace-library/' + encodeURIComponent(id) + '/diagnosis'
-  const {data,error} = useResource<Detail>(jobId ? path + '?' + new URLSearchParams({job_id:jobId}) : path, version, poll)
+  const {data,error} = useResource<Detail>(jobId ? path + '?' + new URLSearchParams({job_id:jobId}) : original?path+'?original=true':path, version, poll)
   const listParams = new URLSearchParams(params)
   listParams.delete('analysis')
+  listParams.delete('step')
+  listParams.delete('span')
+  listParams.delete('original')
+  const step=params.get('step'),span=params.get('span')
+  const selectedStep=step&&/^\d+$/.test(step)?Number(step):null
+  const initial=span||selectedStep!==null?{step:selectedStep,span_id:span||undefined,quote:''}:null
   const back = '#' + libraryPath(listParams)
-  const current = '#' + libraryResultPath(id, params)
+  const current = '#' + libraryResultPath(id, listParams)
   if (!data) return <div className="empty">
     {error ? <><h1>无法读取轨迹分析</h1><p role="alert">{error}</p><button className="secondary" onClick={refresh}>重新加载</button>
       <a href={jobId ? current : back}>{jobId ? '查看当前分析' : '返回轨迹库'}</a></> : '正在读取轨迹与分析结果…'}
@@ -45,7 +52,8 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
   </> : undefined
   const header = (reportActions:ReactNode) => <>
     <div className="ws-breadcrumb"><a href={back}>轨迹库</a><span>/</span><span>轨迹详情</span>
-      {jobId ? <a href={current}>查看当前分析</a> : null}
+      {original?<span>原始执行步骤</span>:null}
+      {jobId||original ? <a href={current}>查看当前分析</a> : null}
     </div>
     <TraceDiagnosisHeading trace={trace}
       status={!jobId && job?.business_outdated && latest?.status === 'completed' ? 'outdated' : (jobId ? selected?.status : latest?.status) ?? 'pending'}
@@ -59,7 +67,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
     </div> : null}
   </>
 
-  return <><TraceDiagnosisDetail key={id + ':' + (jobId ?? 'current')} trace={trace} job={job} header={header} historyParams={listParams}
+  return <><TraceDiagnosisDetail key={id + ':' + (jobId ?? (original?'original':'current'))} trace={trace} job={job} header={header} historyParams={listParams} initialSelection={initial}
     activity={jobId ? null : latest} readOnly={pinned || showingPrevious && running}
     source={selected?.run_id && selected.task_id && !running && !showingPrevious
       ? {taskName:selected.task_name ?? selected.task_id,model:selected.model,mode:selected.diagnosis_mode} : undefined}

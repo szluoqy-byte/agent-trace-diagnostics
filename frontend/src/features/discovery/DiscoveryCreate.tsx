@@ -50,7 +50,7 @@ function Form({params,agents,original}:{params:URLSearchParams;agents:AgentOptio
   const ready=!!plan?.affected&&!activity?.active_id&&!busy&&(local||!models.loading&&!models.error&&!models.missing)
   async function create(start:boolean){
     if(!request||!preview||!ready||start&&!local&&!models.selected)return
-    const response=await action(()=>post<{id:string}>('/discovery-tasks',{...request,revision:preview.revision,
+    const response=await action(()=>post<{id:string}>('/discovery-tasks',{...request,include_raw:true,revision:preview.revision,
       name:customName?.trim()||suggested,start,prompt_language:language,model_connection_id:models.selected?.id}),
       local?'已同步版本清单':start?'共性挖掘已提交':'已保存草稿',setError)
     if(response)go('/issues/'+response.id,true)
@@ -77,10 +77,10 @@ function Form({params,agents,original}:{params:URLSearchParams;agents:AgentOptio
             </select></label>
           </div>
           {!agents.length?<p>暂无已识别的 Agent。<a href="#/library">前往轨迹库</a></p>:
-          <p className="muted">{task?'此任务仅用于定位版本。':''}范围覆盖该版本全部轨迹，只纳入有有效诊断证据的业务失败。</p>}
+          <p className="muted">{task?'此任务仅用于定位版本。':''}启动后分析原始轨迹。已有诊断的轨迹也会检查其他独立问题，重复证据合并，保留人工结论和业务判定。</p>}
           {release&&!release.name?<p className="improvement-warning">未标注版本的轨迹将一起分析。若来源版本不同，请先<a href={releaseLink('library',key,'')}>标注版本</a>。</p>:null}
           {loadError?<p role="alert" className="error-inline">{loadError} <a href={link}>查看版本清单</a></p>:
-            preview&&plan?<>{mode!=='update'?<p className="ws-info">{mode==='rebuild'?'重新分析全部有效诊断，分组可能发生变化。':
+            preview&&plan?<>{mode!=='update'?<p className="ws-info">{mode==='rebuild'?'重新提取原始轨迹中的行为并与有效诊断一起归组，分组可能发生变化。':
               '重新判断所选问题的全部成员，可拆分或合并问题。'}先预览差异，确认发布后清单才会更新。</p>:null}
             {plan.affected?<p className="discovery-plan"><strong>{planLabel(plan)}</strong>{changes(plan)}</p>:null}
             <Range key={preview.revision} preview={preview}/>
@@ -99,7 +99,8 @@ function Form({params,agents,original}:{params:URLSearchParams;agents:AgentOptio
         {plan?.affected?<TaskNameField custom={customName} suggested={suggested} onChange={setName}/>:<h2>{title}</h2>}
         {preview&&plan?<dl>
           <dt>业务失败</dt><dd>{preview.failed} / {preview.total} 条</dd>
-          <dt>有效诊断</dt><dd>{preview.included} 条</dd>
+          <dt>复用诊断</dt><dd>{plan.diagnosis_count??preview.included} 条</dd>
+          <dt>本次读取原文</dt><dd>{plan.raw_pending??0} 条</dd>
           <dt>沿用归组结果</dt><dd>{plan.retained} 条</dd>
           <dt>交给模型判断</dt><dd>{plan.model_count} 条</dd>
         </dl>:<p className="muted">请选择需要挖掘的 Agent 版本。</p>}
@@ -109,7 +110,7 @@ function Form({params,agents,original}:{params:URLSearchParams;agents:AgentOptio
           <TaskSubmit ready={ready} canStart={!!models.selected} onCreate={create}
             label={mode==='update'?planLabel(plan):'生成候选清单'}/>:
           plan?.base_id&&mode==='update'?<><p>已是最新，无需调用模型。</p><a className="primary" href={link}>查看共性问题</a></>:null}
-        {plan?.model_count?<p className="ws-help">发送待判断的任务目标、诊断摘要、事件链及步骤原文节选。匹配问题时参考同版本代表证据及同一 Agent 的历史问题名称。</p>:null}
+        {plan?.model_count?<p className="ws-help">{plan.raw_pending?'本次从 '+plan.raw_pending+' 条轨迹提取行为'+(plan.supplement_pending?'，其中 '+plan.supplement_pending+' 条已有诊断':'')+'。向所选模型发送任务目标、业务分析、诊断摘要与步骤原文节选。':''}归组会使用诊断或行为摘要、原文证据和历史问题名称。跨轨迹合并前核对干预位置与恢复反例。</p>:null}
       </aside>
     </div>
   </>

@@ -92,7 +92,8 @@ def validate_partition(data, payload, *, require_basis=False):
 
 
 def evidence(case):
-    return {k: case[k] for k in FIELDS if k in case and case[k] != ''}
+    fields = FIELDS + ('outcome', 'support_step', 'support_quote') if case.get('source') == 'raw' else FIELDS
+    return {k: case[k] for k in fields if k in case and case[k] != ''}
 
 
 def batches(cases, max_tokens):
@@ -101,7 +102,7 @@ def batches(cases, max_tokens):
     duplicates = {}
     for case in cases:
         entry = evidence(case)
-        signature = tuple(entry.get(k) for k in FIELDS if k != 'id')
+        signature = tuple((k, v) for k, v in entry.items() if k != 'id')
         first = unique.setdefault(signature, entry)
         duplicates.setdefault(first['id'], []).append(entry['id'])
     batch = []
@@ -162,16 +163,26 @@ async def discover(model, name, cases, prior, *, history=(), tested=None, rules=
     remaining = [c for key, c in cases.items() if key not in resolved]
     failed, error = [], None
     for batch, duplicates in batches(remaining, model.settings.max_tokens):
-        payload = {'agent': name, 'cases': batch, 'existing_groups': catalog(groups, batch)}
+        # Short consecutive IDs keep mixed-source records and multiple findings from one trace unambiguous.
+        aliases = {}
+        submitted = batch
+        if any(c.get('source') == 'raw' for c in batch):
+            aliases = {f'E{index}': c['id'] for index, c in enumerate(batch, 1)}
+            submitted = [{**c, 'id': ref} for ref, c in zip(aliases, batch)]
+        payload = {'agent': name, 'cases': submitted, 'existing_groups': catalog(groups, batch)}
         schema = SCHEMA.replace('"member_ids"', '"basis":"...","member_ids"') if rules else SCHEMA
         try:
-            result = await model.ask(PROMPT[model.language] + rules + '\n' + schema % batch[0]['id'], payload,
+            result = await model.ask(PROMPT[model.language] + rules + '\n' + schema % submitted[0]['id'], payload,
                                      lambda data: validate_partition(data, payload, require_basis=bool(rules)), 'grouping')
         except ModelError as exc:
             error = str(exc)
             failed.extend(key for c in batch for key in duplicates[c['id']])
             log_event('improvement.batch_failed', level='WARNING', stage='grouping', trace_count=len(batch))
             continue
+        if aliases:
+            result['unassigned_ids'] = [aliases[i] for i in result['unassigned_ids']]
+            for group in result['groups']:
+                group['member_ids'] = [aliases[i] for i in group['member_ids']]
         examined = [g['id'] for g in payload['existing_groups']]
         unassigned.extend(key for ref in result['unassigned_ids'] for key in duplicates[ref])
         for item in result['groups']:

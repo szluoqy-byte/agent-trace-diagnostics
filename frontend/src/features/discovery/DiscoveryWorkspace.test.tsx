@@ -34,8 +34,8 @@ function go(hash='#/issues',hasTasks=true,discovery=report){
   vi.mocked(api).mockImplementation(async (path)=>{
     if(path==='/tasks?kind=discovery')return hasTasks?[example]:[]
     if(path==='/discovery-tasks/d')return discovery
-    if(path==='/discovery-tasks/preview')return {revision:'v',plan:{mode:'update',base_id:hasTasks?'d':null,affected:0,model_count:0},
-      activity:{},included:hasTasks?3:0}
+    if(path==='/discovery-tasks/preview')return {revision:'v',plan:{mode:'update',base_id:hasTasks?'d':null,affected:hasTasks?0:2,model_count:hasTasks?0:2,
+      raw_count:hasTasks?0:2,diagnosis_count:hasTasks?3:0},activity:{},included:hasTasks?3:2}
     if(path==='/improvement-tasks/a')return advice
     if(path==='/quality/report')return {
       agents:[{key:'agenthash',name:'客服',count:3,versions:[{name:'',count:3}]}],agent:'agenthash',
@@ -56,13 +56,15 @@ function go(hash='#/issues',hasTasks=true,discovery=report){
   render(<App/>)
 }
 
-it('starts with the business and diagnosis handoff and never makes up problems from inspection signals',async()=>{
+it('starts directly from raw evidence and keeps inspection and diagnosis optional',async()=>{
   go('#/issues',false)
-  expect(await screen.findByText('还没有可归组的失败诊断')).toBeTruthy()
+  expect(await screen.findByText('直接从轨迹发现共性问题')).toBeTruthy()
   expect(screen.getByRole('link',{name:'核对质检建议'}).getAttribute('href')).toContain('/inspections/inspection?trace=check')
   expect(screen.getByRole('button',{name:'新建轨迹诊断（1）'})).toBeTruthy()
-  expect(screen.getByRole('link',{name:'查看诊断进度'}).getAttribute('href')).toBe('#/quality?agent=agenthash&agent_version=')
-  expect(screen.queryByRole('link',{name:/开始共性挖掘/})).toBeNull()
+  expect(screen.getByRole('link',{name:'查看质量看板'}).getAttribute('href')).toBe('#/quality?agent=agenthash&agent_version=')
+  expect((await screen.findByRole('link',{name:'开始共性挖掘（2）'})).getAttribute('href')).toContain('agent=agenthash')
+  const preview=vi.mocked(api).mock.calls.find(([path])=>path.endsWith('/preview'))
+  expect(JSON.parse(String(preview?.[1]?.body))).toMatchObject({include_raw:true})
   expect(screen.queryByText('去标注版本')).toBeNull()
   expect(screen.queryByText('生成改进建议')).toBeNull()
   expect(post).not.toHaveBeenCalled()
@@ -108,12 +110,12 @@ it('keeps singleton evidence separate and uses the same durable key for both han
   expect(detail.getByRole('link',{name:'查看步骤 #1'}).getAttribute('href')).toBe('#/issues/d/traces/t1?issue=issue-x')
   expect(detail.getByRole('link',{name:'跟踪问题'}).getAttribute('href')).toBe(trackIssue('d','issue-x','agenthash'))
   expect(detail.getByRole('link',{name:'生成改进建议'}).getAttribute('href')).toBe(adviceLink('d','issue-x'))
-  expect(screen.getByText('覆盖 2 条失败轨迹')).toBeTruthy()
+  expect(screen.getByText('共 1 个问题 · 每个问题按轨迹去重')).toBeTruthy()
   expect(screen.queryByText(single.label)).toBeNull()
   fireEvent.click(screen.getByRole('tab',{name:'单例问题（1个）'}))
   expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
   expect(screen.queryByText('诊断结论 2')).toBeNull()
-  expect(screen.getByText(/只有一条证据/)).toBeTruthy()
+  expect(screen.getByText(/仅 1 条轨迹支持/)).toBeTruthy()
   fireEvent.click(screen.getByRole('tab',{name:/^共性问题/}))
   expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
@@ -226,7 +228,7 @@ it('ranks common issues by priority before reach, restores selection and isolate
   }}
   go('#/issues/d',true,discovery)
   expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
-  expect(screen.getByText('覆盖 5 条失败轨迹')).toBeTruthy()
+  expect(screen.getByText('共 2 个问题 · 每个问题按轨迹去重')).toBeTruthy()
   expect(screen.queryByText(single.label)).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:/多次漏查退货凭证/}))
   fireEvent.click(screen.getByRole('tab',{name:'单例问题（1个）'}))
@@ -286,7 +288,7 @@ it('offers a bounded regroup from the current release without submitting any tra
   const modal=within(screen.getByRole('dialog',{name:'局部重新归组'}))
   fireEvent.click(modal.getByRole('checkbox',{name:/回复未查证金额/}))
   fireEvent.click(modal.getByRole('checkbox',{name:/读取明细只看首项/}))
-  expect(modal.getByText('已选 2 组，共 3 条有效诊断')).toBeTruthy()
+  expect(modal.getByText('已选 2 组，共 3 条轨迹')).toBeTruthy()
   expect(modal.getByRole('link',{name:'核对分析范围'}).getAttribute('href')).toBe(
     '#/issues/new?agent=agenthash&agent_version=&mode=regroup&issue=issue-y&issue=issue-x')
   expect(post).not.toHaveBeenCalled()
@@ -319,7 +321,7 @@ it('resolves a diagnosis task to one explicit release and submits the entire ver
   expect(screen.queryByText('样本 1')).toBeNull()
   fireEvent.click(submit)
   await waitFor(()=>expect(post).toHaveBeenCalledWith('/discovery-tasks',expect.objectContaining({
-    agent:'a',agent_version:'v2',mode:'update',revision:'token',start:true,
+    agent:'a',agent_version:'v2',mode:'update',revision:'token',start:true,include_raw:true,
   })))
   const body=vi.mocked(post).mock.calls[0][1]
   expect(body).not.toHaveProperty('trace_ids')
@@ -340,4 +342,73 @@ it('requires reviewing the diff and sending the expected publication before swit
   expect(post).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'确认发布'}))
   expect(post).toHaveBeenCalledWith('/discovery-tasks/d/publish',{current_id:'previous'})
+})
+
+
+it('shows evidence before diagnosis, keeps the start journey and never offers advice for observations',async()=>{
+  history.replaceState(null,'','#/issues')
+  const rows=['a','b'].map(id=>({id,title:id,summary:'',goal:'',outcome:'failed',issues:[],job_id:null}))
+  const members=rows.map(r=>({id:r.id,count:1,events:[{step:0,span_id:'call'}]}))
+  vi.mocked(api).mockImplementation(async path=>{
+    if(path==='/tasks?kind=discovery')return []
+    if(path==='/quality/report')return {agent:'agenthash',agents:[{key:'agenthash',name:'客服',count:2,versions:[{name:'A',count:2}]}],
+      current:{name:'A',agent_version:'A',stats:{total:2,unknown:0,failed:2,succeeded:0},rows},issues:[],
+      signals:[{key:'event-1',op:'工具',label:'空返回',current:{count:2,exposed:2,calls:2,recovered:0,
+        failed:2,succeeded:0,unknown:0,exposed_failed:2,exposed_succeeded:0,failure_rate:100,members}}]}
+    return {}
+  })
+  render(<App/>)
+  const detail=within(await screen.findByRole('region',{name:'重复现象详情'}))
+  expect(detail.queryByText('生成改进建议')).toBeNull()
+  expect(detail.getByText('补充失败诊断（2）')).toBeTruthy()
+  expect(detail.getByRole('link',{name:'跟踪复现'}).getAttribute('href')).toMatch(/agent_version=A&signal=event-1/)
+  fireEvent.click(screen.getByRole('tab',{name:/共性问题/}))
+  expect(await screen.findByRole('heading',{name:'直接从轨迹发现共性问题'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab',{name:/重复现象/}))
+  fireEvent.click(screen.getAllByRole('button',{name:'#0'})[0])
+  expect(location.hash).toContain('step=0&span=call')
+  expect(history.state.discoveryBack).toContain('#/issues')
+})
+
+it('counts raw observations once per execution and links each problem back to its own step',async()=>{
+  const rows=[{...samples[0],job_id:null,source:'raw',outcome:'succeeded',observations:2},
+    {...samples[1],job_id:null,source:'raw',outcome:'unknown',observations:0}]
+  const raw=[rows[0],{...rows[0],id:'E3',step:9,summary:'第二个问题'}]
+  const data={...report,available_jobs:[],snapshot:{...report.snapshot,total:2,included:2,failed:0,
+    records:rows,agents:[{...agent,count:2,samples:raw}]},
+    results:{entry:{status:'completed',groups:[{...first,member_ids:['E1']},{...single,
+      individual_check:{reason:'同一动作的输入和返回不一致'}}]}}}
+  go('#/issues/d?issue=issue-y',true,data as unknown as typeof report)
+  const detail=within(await screen.findByRole('region',{name:'问题详情'}))
+  expect(detail.getByText('原始轨迹')).toBeTruthy()
+  expect(detail.getByText(/第二个问题/)).toBeTruthy()
+  expect(detail.getByText(/同一动作的输入和返回不一致/)).toBeTruthy()
+  expect(detail.getByRole('link',{name:'查看步骤 #9'}).getAttribute('href')).toBe('#/library/t1?step=9&original=1')
+  expect(screen.getByRole('button',{name:'1 条已归组'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'1 条未发现问题'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'1 条已归组'}))
+  expect(screen.getByText('读取明细只看首项、回复未查证金额')).toBeTruthy()
+  expect(screen.queryByText('样本 2')).toBeNull()
+})
+
+it('keeps the primary diagnosis and supplementary citations on the same execution',async()=>{
+  const proof={reason:'操作输入与回执不符'}
+  const extra={...samples[0],source:'raw',job_id:null,id:'E3',step:7,summary:'后续写入偏差',supplement_check:proof}
+  const rows=[{...samples[0],supplement:true,observations:1,review_reasons:[{code:'different',message:'主诊断存在分歧'}]},
+    {...samples[1],supplement:true,observations:0,fusion:[{relation:'same',step:8,reason:'诊断已覆盖',quote:'相同操作'}]}]
+  const data={...report,snapshot:{...report.snapshot,total:2,included:2,failed:2,
+    records:rows,agents:[{...agent,count:2,samples:[...samples.slice(0,2),extra]}]},
+    results:{entry:{status:'completed',groups:[first,{...single,individual_check:proof}]}}}
+  go('#/issues/d?issue=issue-y',true,data as unknown as typeof report)
+  const detail=within(await screen.findByRole('region',{name:'问题详情'}))
+  expect(detail.getByText('原文补充')).toBeTruthy()
+  expect(detail.queryByText(/主诊断存在分歧/)).toBeNull()
+  expect(detail.getByRole('link',{name:'查看诊断步骤 #1'}).getAttribute('href')).toBe('#/issues/d/traces/t1?issue=issue-y')
+  expect(detail.getByRole('link',{name:'查看步骤 #7'}).getAttribute('href')).toBe('#/library/t1?step=7&original=1')
+  expect(screen.queryByRole('button',{name:'1 条未发现问题'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'2 条已归组'}))
+  expect(screen.getByText('原文补充 1 个独立行为')).toBeTruthy()
+  expect(screen.getByText('原文未发现其他独立问题')).toBeTruthy()
+  expect(screen.getByText('步骤 #8 · 与诊断相同')).toBeTruthy()
+  expect(screen.getByText('定位原始步骤 #8').getAttribute('href')).toBe('#/library/t2?step=8&original=1')
 })

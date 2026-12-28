@@ -9,6 +9,7 @@ from tracelens.trajectories.snapshots import analysis_messages
 from tracelens.workflows.discovery.incremental import fingerprint
 from tracelens.workflows.discovery.scope import HUMAN, clipped, collect_case
 
+from .observations import profile
 from .standards import agent_key
 
 
@@ -33,7 +34,7 @@ def _tokens(attrs):
     return sum(counts) if None not in counts else None
 
 
-def performance(data, report):
+def performance(data, report, *, observations=None):
     """Use captured calls only. Model costs of running workbench analyses are unrelated."""
     metrics = {}
     quality = report.get('process_quality') or {}
@@ -42,7 +43,10 @@ def performance(data, report):
         if measure.get('status') == 'completed' and measure.get('score') is not None:
             metrics[dimension] = round(100 * measure['score'], 2)
     try:
-        spans = execution_trace(data, hydrate=False).spans
+        trace = execution_trace(data, hydrate=False)
+        spans = trace.spans
+        if observations is not None:
+            observations.update(profile(data, trace))
     except (ValueError, TypeError, KeyError, LookupError):
         # Historical imports may no longer have an installed source adapter.
         return metrics
@@ -85,6 +89,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
     diagnosis_review = review_decision(report, data=data) if valid and review not in HUMAN else None
     notes = review_reasons(report, assessment=diagnosis_review) if diagnosis_review else []
     evidence = collect_case(data, report, decision, assessment=diagnosis_review, include_path=True)[1] if valid else None
+    observations = {'ops': set(), 'events': {}}
     row = {
         'id': trace_id, 'title': clipped(data.get('title'), 250), 'agent': agent_key(identity),
         'agent_version': data.get('agent_version', ''), 'agent_name': identity.get('name') or '未识别 Agent', 'input_format': input_format,
@@ -101,7 +106,7 @@ def project(trace_id, data, *, inspection, inspection_id, report, decision, job_
         'category': clipped(concluded.get('category'), 120), 'summary': clipped(concluded.get('summary'), 480),
         'step': concluded.get('critical_step'), 'notes': notes, 'layer': warning.get('layer') if valid else None,
         'eligible': evidence is not None, 'evidence_digest': fingerprint(evidence) if evidence else None,
-        'metrics': performance(data, report),
+        'metrics': performance(data, report, observations=observations), '_profile': observations,
         'covered': bool(inspection or valid or report.get('process_quality')),
     }
     # Only a published discovery can supply a primary issue.

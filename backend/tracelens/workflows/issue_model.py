@@ -13,6 +13,12 @@ from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
 OUTPUT_ISSUES = {
+    'fusion': ('补充行为缺少核验依据，请重试。', '独立行为需写明 trigger、behavior、intervention，证据不足选 uncertain。',
+               'Supply trigger, behavior and intervention for independent findings. Use uncertain if unsupported.'),
+    'citation': ('原始轨迹引文与步骤不符，请重试。', '请从对应 step 的 text 逐字复制较短的连续原文，不要省略、转义两次或改写。',
+                 'Copy a short contiguous literal quote from the same step text. No ellipsis, rewriting or double escaping.'),
+    'verification': ('共同原因核验缺少依据，请重试。', '全部为 cause 时须给 trigger、behavior、intervention。证据不足则标出 related、unknown 或 recovered 成员。',
+                     'All cause requires trigger, behavior and intervention. Otherwise identify related, unknown or recovered members.'),
     'basis': ('问题合并缺少共同归因依据，请重试。', '合并或复用时在 basis 写明共同触发、错误行为和干预位置。证据不足时不要合并。',
               'For merges or reuse, explain the common trigger, faulty action and intervention in basis. Avoid unsupported merges.'),
     'partition': ('问题分组存在遗漏、重复或无效编号，请重试。', '仅使用本批提供的编号，确保每条记录严格出现一次。已有问题只能使用给出的 group_id。',
@@ -122,7 +128,7 @@ class ImprovementModel:
                 system = prompt + '\n' + (zh if self.language == 'zh' else en)
             if best:
                 return best
-            raise ModelError(error, usage=self.usage)
+            raise ModelError(error, issues=[issue], usage=self.usage)
         except APIStatusError as exc:
             hint = MODEL_HTTP_HINTS.get(exc.status_code, '请检查模型服务状态。')
             message = f'模型请求失败（HTTP {exc.status_code}）。{hint}'

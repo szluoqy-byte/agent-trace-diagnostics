@@ -1,3 +1,4 @@
+import {SignalDetail,SignalList} from './ExecutionSignals'
 import {useState} from 'react'
 import ActionMenu from '../../components/ActionMenu'
 import {BookOpen,ChartNoAxesCombined,Download,FolderOpen,Info,RefreshCw} from 'lucide-react'
@@ -25,13 +26,13 @@ function Metrics({report,update,active}:{report:TrackingReport;update:Update;act
     <button aria-pressed={active==='succeeded'} onClick={()=>filter('succeeded')}><span>业务成功率</span>{metric(rate(s.success_rate),base?rate(base.success_rate):undefined)}
       <small>{s.succeeded} 条成功 / {s.total-s.unknown} 条已判定</small></button>
     <button aria-pressed={active==='failed'} onClick={()=>filter('failed')}><span>业务失败</span>{metric(s.failed,base?.failed)}
-      <small>{report.current.rows.filter(r=>r.eligible).length} 条可参与共性挖掘</small></button>
+      <small>{report.current.rows.filter(r=>r.eligible).length} 条有有效诊断</small></button>
     <button aria-pressed={active==='unknown'} onClick={()=>filter('unknown')}><span>未判定</span>{metric(s.unknown,base?.unknown)}
       <small>{s.unknown?'暂不计入业务成功率':'当前版本已全部判定'}</small></button>
   </section>
 }
 
-const clearFilters={business:'',issue:'',focus:'',side:'',tab:'',transition:''}
+const clearFilters={signal:'',business:'',issue:'',focus:'',side:'',tab:'',transition:''}
 
 export default function QualityWorkspace({params,ids}:{params:URLSearchParams;ids:string[]}){
   const {refresh,busy,go}=useWorkspace()
@@ -54,6 +55,8 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
   if(!report)return <p role="status">正在加载质量看板…</p>
   const {current,agents,agent,origin}=report
   const name=agentName(agents,agent)
+  const signals=report.signals??[]
+  const signal=signals.find(s=>s.key===params.get('signal'))
   const focused=params.get('issue')||params.get('focus')||''
   const empty=!current.stats.total
   const pairs=pairSummary(report)
@@ -65,6 +68,7 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
         added.every(r=>r.agent===agent&&r.agent_version===release)){
       const query=new URLSearchParams({agent,agent_version:release,baseline:current.agent_version})
       if(focused)query.set('focus',focused)
+      if(signal)query.set('signal',signal.key)
       go('/quality?'+query)
     }else openQuality(added.map(row=>row.id))
   }
@@ -87,7 +91,7 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
     <VersionScope report={report} compare/>
     {origin?<div className="release-origin">已根据{params.get('source')==='selection'?'所选轨迹':'来源任务'}定位到 {name} · {current.name}。
       统计包含该版本全部 {current.stats.total} 条轨迹。{origin.flatMap(a=>a.versions).length>1?'来源涉及多个 Agent 或版本，可在上方切换。':''}</div>:null}
-    <Metrics report={report} update={update} active={params.has('issue')||params.has('side')||params.has('tab')?
+    <Metrics report={report} update={update} active={signal||params.has('issue')||params.has('side')||params.has('tab')?
       undefined:params.get('business')||''}/>
     <div className="quality-notice" role="status">
       <Info size={18}/>
@@ -99,16 +103,25 @@ export default function QualityWorkspace({params,ids}:{params:URLSearchParams;id
         <span>持续失败 {pairs.failed} 组</span>
         {pairs.unknown?<span>结果未齐 {pairs.unknown} 组</span>:null}
       </span>:<span>{summaryText(report)}</span>}
-      {!empty?<NextAction report={report}/>:null}
+      {signals.length?<button className="text-button" onClick={()=>update({...clearFilters,signal:signal?'':signals[0].key})}>
+        {signal?'返回挖掘问题':'重复现象（'+signals.length+'）'}</button>:null}
+      {!empty&&!signal?<NextAction report={report}/>:null}
       {!empty?<a href={releaseLink('issues',agent,current.agent_version)}>查看共性问题</a>:null}
       {pairs?.regressed?<button className="text-button"
         onClick={()=>update({...clearFilters,tab:'pairs',transition:'regressed'})}>查看回退</button>:null}
       {empty?<a href="#/library">前往轨迹库</a>:null}
     </div>
-    <div className="quality-panels">
+    {signal?<div className="discovery-panels signal-panels">
+      <section className="ws-surface discovery-list" aria-label="重复现象列表">
+        <div className="quality-panel-header"><h2>重复现象</h2>
+          <button className="text-button" onClick={()=>update({signal:''})}>查看挖掘问题</button></div>
+        <SignalList items={signals} active={signal} select={key=>update({signal:key})}/>
+      </section>
+      <SignalDetail key={signal.key} item={signal} report={report} tracking/>
+    </div>:<div className="quality-panels">
       <IssueList report={report} params={params} update={update}/>
       <Records report={report} params={params} update={update} open={setDetail}/>
-    </div>
+    </div>}
     {panel==='metrics'?<MetricsDialog report={report} onClose={close}/>:null}
     {panel==='standard'?<StandardDialog agent={agent} agents={agents} onClose={close}/>:null}
     {panel==='import'?<TraceImportDialog onClose={close} onImported={imported}

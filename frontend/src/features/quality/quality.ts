@@ -9,12 +9,12 @@ export type TrackedIssue = {
   discovery_id:string|null;agent_name:string;agent:string;priority:'high'|'medium'|'low';member_count:number
   advice?:AdviceRef|null;needs_refresh?:boolean;source_version?:string
   key:string;label:string;count:number;previous:number;observed:number;previous_observed:number;followed:boolean}
-export type Occurrence = {key:string;label:string;detail:string;source:string;step?:number|null}
+export type Occurrence = {key:string;label:string;detail:string;source:string;step?:number|null;raw?:boolean}
 export type RecordRow = LibrarySelection & {
   outcome:Outcome;agent:string;agent_name:string;analysis:string;goal:string;actual:string;finding:string;missing:string
   inspection_id:string|null;inspection_decision?:string|null;suggestion:Outcome|null;conflict:boolean;adopted:boolean
   job_id:string|null;discovery_id?:string;summary:string;category:string;layer:string|null;notes:ReviewReason[];issues:Occurrence[]
-  decision:string|null;step:number|null;eligible:boolean;conclusion_source:string;covered:boolean
+  raw_observations?:number;decision:string|null;step:number|null;eligible:boolean;conclusion_source:string;covered:boolean
   metrics:Partial<Record<MetricKey,number>>
 }
 export const measureNames={duration_ms:'执行耗时',tokens:'Token 用量',tools:'工具调用',efficiency:'工具效率',recovery:'异常恢复'}
@@ -27,7 +27,21 @@ export type VersionView={
 }
 export type Pair={current:string;baseline:string;basis:'case_key'|'task_key'|'goal_key'}
 export type Standard={standard:string;revision:number}
+export type CallEvidence = {
+  step:number|null;marker?:string;span_id:string|null;parent_step:number|null;parent_exit:string;concurrent:boolean
+  recovered:boolean;return_step:number|null
+}
+export type EventStats = {
+  members:{id:string;count:number;recovered:boolean;events:CallEvidence[]}[]
+  count:number;calls:number;exposed:number;exposed_failed:number;exposed_succeeded:number
+  failed:number;succeeded:number;unknown:number;failure_rate:number|null;recovered:number
+}
+export type ExecutionSignal = {
+  key:string;label:string;op:string;check:string;current:EventStats;baseline:EventStats|null
+  followed:boolean;review?:{reason:string;issue_key?:string;roles?:Record<string,string>}
+}
 export type TrackingReport = {
+  signals?:ExecutionSignal[]
   current:VersionView;baseline:VersionView|null;agents:AgentOption[];origin?:AgentOption[]|null;agent:string;issues:TrackedIssue[];standard:Standard|null
   comparison:{overlap:number;comparable:boolean;reasons:string[];pairs:Pair[]}|null
 }
@@ -51,6 +65,8 @@ export function taskLabel(row:RecordRow){
 export function topic(row:RecordRow,signal?:string){
   const issue=signal?row.issues.find(i=>i.key===signal):undefined
   if(issue)return issue
+  if(row.issues.some(i=>i.raw)||(!row.eligible&&row.raw_observations&&row.issues.length))return {
+    source:row.eligible?'诊断与原文':'原始轨迹',detail:row.issues.map(i=>i.label).join('、')}
   if(row.notes.length&&!(row.eligible&&row.summary))return {source:'归因核验',detail:row.notes[0].message}
   if(row.inspection_decision==='deferred'&&row.finding)return {source:'已暂缓',detail:row.finding}
   if(row.summary)return {source:row.conclusion_source,detail:row.summary}
@@ -112,13 +128,13 @@ export function verification(report:TrackingReport,issue:TrackedIssue){
   for(const {row,previous} of pairedRows(report,issue.key)){
     if(!hit(previous))incoming++
     else if(hit(row))repeated++
-    else if(row.outcome==='succeeded')improved++
+    else if(previous.outcome==='failed'&&row.outcome==='succeeded')improved++
     else if(row.outcome==='failed'&&row.issues.length)other++
     else uncertain++
   }
   const unmatched=Math.max(0,issue.previous-repeated-improved-other-uncertain)
-  const facts=[repeated&&repeated+' 组复现',improved&&improved+' 组转成功',other&&other+' 组仍失败但归因不同',
-    uncertain&&uncertain+' 组缺少判定或归组',unmatched&&unmatched+' 条基准轨迹未配对',
+  const facts=[repeated&&repeated+' 组复现',improved&&improved+' 组转成功',other&&other+' 组失败并命中其他问题',
+    uncertain&&uncertain+' 组尚未确认是否复现',unmatched&&unmatched+' 条基准轨迹未配对',
     incoming&&incoming+' 组仅当前版本命中'].filter(Boolean)
   return facts.length?facts.join('，')+'。':'没有命中该问题的配对用例，无法验证是否复现。'
 }
@@ -148,7 +164,7 @@ export function summaryText(report:TrackingReport){
   if(s.unknown&&proposed.length)return '未判定的 '+s.unknown+' 条中，'+proposed.join('、')+'。采纳前不计入成功率。'
   if(s.unknown)return '还有 '+s.unknown+' 条轨迹没有业务判定。先核对业务结果，再评估变化。'
   if(current.rows.some(r=>r.outcome==='failed'&&!r.job_id&&!r.linear_error)){
-    return '先诊断业务失败的轨迹，核对关键步骤，再进行共性挖掘。'
+    return '可直接从原始轨迹挖掘共性问题，需定位失败原因时再发起轨迹诊断。'
   }
   const remaining=current.rows.filter(r=>r.eligible&&!r.discovery_id).length
   const checks=current.rows.filter(r=>r.notes.length).length
@@ -169,7 +185,7 @@ export function reportMarkdown(report:TrackingReport){
   const lines=['# 质量看板 · '+clean(title),'',clean(scopeTitle(current))+
     (baseline?'，对比基准为 '+clean(scopeTitle(baseline)):'')+'。', '',clean(summaryText(report)),
     ...(comparison?.reasons.slice(1).map(r=>'- '+r)??[]), '',
-    '成功率按已判定业务结果计算。每条有效失败诊断最多归到一个主要问题。未分析不代表已解决。']
+    '成功率按已判定业务结果计算。共性挖掘复用有效诊断并分析原始轨迹，每个问题按轨迹去重。未分析不代表已解决。']
   if(regressed.length){
     lines.push('','## 优先核对的回退用例','','| 任务要求 | 基准交付或分析 | 当前版本交付或分析 | 当前版本证据 |','| --- | --- | --- | --- |',
       ...regressed.map(({row,previous})=>'| '+[
@@ -178,16 +194,24 @@ export function reportMarkdown(report:TrackingReport){
         row.title+(row.step!=null?' · #'+row.step:'')+(row.summary?' · '+row.summary:''),
       ].map(clean).join(' | ')+' |'))
   }
+  if(report.signals?.length){
+    const observed=(s:EventStats|null)=>s?s.exposed?s.count+' / '+s.exposed:'无同类调用':'—'
+    lines.push('','## 重复现象','','按执行去重，一条执行可以命中多种现象。相同事件不能证明共同原因。','',
+      '| 执行现象 | 当前命中 / 同类调用执行 | 基准命中 / 同类调用执行 | 异常调用 | 同参再调有返回 | 业务失败 / 成功 / 未判定 |',
+      '| --- | ---: | ---: | ---: | ---: | --- |',
+      ...report.signals.map(({op,label,current:s,baseline:b})=>'| '+[clean(op+' · '+label),observed(s),observed(b),
+        s.calls,s.recovered,[s.failed,s.succeeded,s.unknown].join(' / ')].join(' | ')+' |'))
+  }
   const checks=current.rows.filter(r=>r.notes.length)
   if(checks.length){
     lines.push('','## 需要核对的归因','',...checks.map(row=>'- '+clean(row.title)+' · '+
       row.notes.map(note=>clean(note.message)).join(' ')))
   }
   lines.push('',
-    '## 诊断问题','','| Agent | 问题 | 问题类型 | 当前版本命中 / 已比对 | 基准命中 / 已比对 | 问题编号 |','| --- | --- | --- | ---: | ---: | --- |',
+    '## 挖掘问题','','| Agent | 问题 | 问题类型 | 当前版本命中 / 已比对 | 基准命中 / 已比对 | 问题编号 |','| --- | --- | --- | ---: | ---: | --- |',
     ...report.issues.map(i=>'| '+clean(i.agent_name)+' | '+clean(i.label)+' | '+(!i.count&&!i.previous?'历史关注':(i.count||i.previous)>1?'共性问题':'单例')+' | '+(i.observed?i.count+' / '+i.observed:'未分析')+' | '+
       (baseline?i.previous_observed?i.previous+' / '+i.previous_observed:'未分析':'—')+' | '+clean(i.key)+' |'))
-  if(!report.issues.length)lines.push('','没有已归组的诊断问题。')
+  if(!report.issues.length)lines.push('','没有已归组的挖掘问题。')
   if(report.issues.length&&comparison?.comparable){
     lines.push('','## 问题复测','',...report.issues.map(i=>'- '+clean(i.label)+' · '+verification(report,i)))
   }
@@ -197,7 +221,7 @@ export function reportMarkdown(report:TrackingReport){
     lines.push('','## '+(scope===current?'当前版本':'对比基准')+' · '+clean(scopeTitle(scope)),'',
       '共 '+s.total+' 条，成功 '+s.succeeded+' 条，失败 '+s.failed+' 条，未判定 '+s.unknown+' 条。已判定成功率 '+rate(s.success_rate)+'。','',
       ...Object.entries(s.metrics).map(([k,m])=>'- '+measureNames[k as MetricKey]+'均值 '+measure(k as MetricKey,m.value)+'（'+m.count+' 条有记录）'),
-      '', '| 轨迹 | Agent | 任务要求 | 业务结果 | 诊断问题 | 证据摘要 |','| --- | --- | --- | --- | --- | --- |',
+      '', '| 轨迹 | Agent | 任务要求 | 业务结果 | 挖掘问题 | 证据摘要 |','| --- | --- | --- | --- | --- | --- |',
       ...scope.rows.map(row=>'| '+[row.title,row.agent_name,row.goal,businessOutcomes[row.outcome],row.issues.map(i=>i.label).join('、'),
         topic(row).source+' · '+topic(row).detail].map(clean).join(' | ')+' |'))
   }

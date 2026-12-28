@@ -9,19 +9,29 @@ from .scope import clipped, source_version
 def fingerprint(case):
     # Neither task/trace titles nor identifiers are model evidence. A new immutable
     # job with the same content only changes the link used to read the evidence.
+    if case.get('source') == 'raw':
+        return source_version([case['source_digest'], case.get('support_step'), case.get('support_quote'),
+                               *(case.get(k) for k in FIELDS if k not in ('id', 'outcome_deviation'))])
     return source_version([(k, case.get(k, '')) for k in FIELDS if k not in ('id', 'outcome_deviation')])
 
 
+def evidence_key(case):
+    if case.get('source') == 'raw':
+        return (case['trace_id'], case['slot'])
+    return case['trace_id']
+
+
 def by_trace(agent):
-    return {s['trace_id']: s for s in agent.get('samples', [])}
+    return {evidence_key(s): s for s in agent.get('samples', [])}
 
 
 def bindings(agent):
-    return sorted((tid, fingerprint(s), s['job_id'], s.get('review_id')) for tid, s in by_trace(agent).items())
+    return sorted((tid, fingerprint(s), s['job_id'], s.get('review_id')) for tid, s in by_trace(agent).items()
+                  if s.get('source') != 'raw')
 
 
 def members(agent, result):
-    ids = {s['id']: s['trace_id'] for s in agent.get('samples', [])}
+    ids = {s['id']: evidence_key(s) for s in agent.get('samples', [])}
     return {g['issue_key']: (g, [ids[ref] for ref in g['member_ids']]) for g in result.get('groups', [])}
 
 
@@ -37,8 +47,8 @@ def related(unassigned, pending):
             continue
         score = max(len(current & other) / len(current | other) for other in terms)
         if score >= .45:
-            ranked.append((-score, case['trace_id']))
-    return {tid for _, tid in sorted(ranked)[:10]}
+            ranked.append((-score, evidence_key(case)))
+    return {tid for _, tid in sorted(ranked, key=lambda x: (x[0], str(x[1])))[:10]}
 
 
 def plan_update(agent, old, result, mode, keys):
@@ -51,12 +61,15 @@ def plan_update(agent, old, result, mode, keys):
         current[tid].get(k) != previous[tid].get(k) for k in ('job_id', 'review_id'))}
     groups = members(old, result)
     unknown = set(result.get('unassigned_ids', []))
-    unresolved = {s['trace_id'] for s in old.get('samples', []) if s['id'] in unknown}
+    unresolved = {evidence_key(s) for s in old.get('samples', []) if s['id'] in unknown}
     pending = set(added | changed)
+    incoming = {s['trace_id'] for s in agent.get('raw_sources', []) if s.get('pending')}
+    before_raw = {s['trace_id'] for s in old.get('raw_sources', [])}
+    after_raw = {s['trace_id'] for s in agent.get('raw_sources', [])}
     if mode == 'rebuild':
         pending = set(current)
     elif mode == 'regroup':
-        if pending or removed or rebound:
+        if pending or removed or rebound or incoming or before_raw != after_raw:
             raise ValueError('版本证据已变化，请先更新共性问题。')
         selectable = {key: ids for key, (_, ids) in groups.items()}
         if unresolved:
@@ -68,17 +81,39 @@ def plan_update(agent, old, result, mode, keys):
         pending.update(related([current[tid] for tid in (unresolved & current.keys()) - pending],
                                [current[tid] for tid in pending]))
 
+    # A changed counterexample can invalidate a mechanism without changing a diagnosis.
+    before = {s['key']: s for s in old.get('signals', [])}
+    after = {s['key']: s for s in agent.get('signals', [])}
+    old_refs = {s['id']: t for t, s in previous.items()}
+    new_refs = {s['id']: t for t, s in current.items()}
+    reviews = {}
+    controls = set()
+    for key in before.keys() | after.keys():
+        a, b = before.get(key, {}), after.get(key, {})
+        past = {old_refs[i]: v for i, v in a.get('evidence', {}).items()}
+        live = {new_refs[i]: v for i, v in b.get('evidence', {}).items()}
+        review = result.get('signal_reviews', {}).get(key)
+        if not review or past != live or a.get('counts') != b.get('counts') or pending.intersection(live):
+            controls.update((past.keys() | live.keys()) & current.keys())
+        else:
+            roles = {current[old_refs[i]]['id']: role for i, role in review['roles'].items()}
+            reviews[key] = {**review, 'ids': list(b['evidence']), 'roles': roles}
+    # Keep primary assignments stable for controls-only changes. The independent pass
+    # below checks existing groups against changed controls without re-clustering them.
     # Remap E-numbers every time. Slot numbers are report-local and can change
     # when a trace is deleted, moves to another version or becomes eligible.
     stable = {tid: case['id'] for tid, case in current.items() if tid not in pending}
     prior = {'groups': [], 'tested': {}, 'unassigned_ids': []}
+    if reviews:
+        prior['signal_reviews'] = reviews
     catalog = []
+    active_traces = incoming | {c['trace_id'] for c in current.values()}
     for key, (group, ids) in groups.items():
         kept = [stable[tid] for tid in ids if tid in stable]
         valid = [current[tid] for tid in ids if tid in current and tid not in changed]
         local_id = 'H' + str(len(catalog) + 1)
         if not valid:
-            if changed.intersection(ids):
+            if changed.intersection(ids) or any(previous[t]['trace_id'] in active_traces for t in ids):
                 catalog.append({'id': local_id, 'issue_key': key, 'label': group['label']})
             continue
         example = valid[0]
@@ -90,17 +125,54 @@ def plan_update(agent, old, result, mode, keys):
             item = {**group, 'id': local_id, 'member_ids': kept, 'representative_ids': []}
             if len(kept) < len(ids):
                 item.pop('basis', None)
+                item.pop('verification', None)
+                if len(kept) > 1:
+                    controls.update(t for t in ids if t in stable)
             prior['groups'].append(item)
     for tid, ref in stable.items():
         if tid in unresolved:
             prior['unassigned_ids'].append(ref)
         prior['tested'][ref] = result.get('tested', {}).get(previous[tid]['id'], [])
-    stats = {'mode': mode, 'regroup_keys': keys, 'added': len(added), 'changed': len(changed),
-             'removed': len(removed), 'rebound': len(rebound), 'retained': len(stable),
-             'rechecked': len(pending - added - changed), 'model_count': len(pending),
-             'affected': len(added | changed | removed | rebound | pending)}
-    actions = {tid: ('added' if tid in added else 'changed' if tid in changed else 'recheck' if tid in pending
-                     else 'rebound' if tid in rebound else 'retained') for tid in current}
+    # Carry the explanation for a rejected individual observation when its
+    # execution was retained. Local IDs may change when other traces move.
+    for rejection in result.get('objections', []):
+        if rejection.get('kind') != 'individual':
+            continue
+        old_ref, = rejection['ids']
+        ref = stable.get(old_refs.get(old_ref))
+        if ref in prior['unassigned_ids']:
+            prior.setdefault('objections', []).append({
+                **rejection, 'ids': [ref], 'roles': {ref: rejection['roles'][old_ref]}})
+    # Recheck counterexamples when a raw source disappears or is superseded.
+    if before_raw - after_raw or incoming:
+        for g in prior['groups']:
+            if (g.get('verification') or {}).get('kind') == 'behavior':
+                controls.update(new_refs[i] for i in g['member_ids'])
+
+    def ids_of(refs):
+        return {t[0] if isinstance(t, tuple) else t for t in refs}
+
+    before_ids = ids_of(previous) | before_raw
+    after_ids = ids_of(current) | after_raw
+    added_ids, removed_ids = after_ids - before_ids, before_ids - after_ids
+    changed_ids = (ids_of(changed) | (before_raw ^ after_raw) | incoming) & before_ids & after_ids
+    if mode == 'rebuild':
+        digests = {s['trace_id']: s['digest'] for s in agent.get('raw_sources', [])}
+        changed_ids -= {s['trace_id'] for s in old.get('raw_sources', []) if digests.get(s['trace_id']) == s['digest']}
+    recheck = ids_of(pending) | incoming
+    model = recheck | ids_of(controls)
+    rebound_ids = ids_of(rebound)
+    actions = {tid: ('added' if tid in added_ids else 'changed' if tid in changed_ids else 'recheck' if tid in recheck
+                     else 'rebound' if tid in rebound_ids else 'retained') for tid in after_ids}
+    stats = {'mode': mode, 'regroup_keys': keys, 'added': len(added_ids), 'changed': len(changed_ids),
+             'removed': len(removed_ids), 'rebound': len(rebound_ids), 'retained': len(after_ids - recheck),
+             'rechecked': len(recheck - added_ids - changed_ids), 'model_count': len(model),
+             'control_count': len(model - recheck),
+             'affected': len(added_ids | changed_ids | removed_ids | rebound_ids | model)}
+    if 'raw_sources' in agent:
+        diagnoses = {s['trace_id'] for s in agent['samples'] if s['source'] != 'raw'}
+        stats.update(raw_count=len(after_raw), raw_pending=len(incoming), diagnosis_count=len(diagnoses),
+                     supplement_count=len(diagnoses & after_raw), supplement_pending=len(diagnoses & incoming))
     return stats, catalog, prior, actions
 
 

@@ -4,6 +4,8 @@ import ScopeTable from './ScopeTable'
 
 export default function Range({preview}:{preview:Preview}) {
   const [view,setView]=useState<'agents'|'all'|'pending'|'excluded'>(preview.included?'agents':'excluded')
+  const raw=preview.records.filter(r=>r.source==='raw').length
+  const both=preview.records.filter(r=>r.supplement).length
   const pending=preview.records.filter(pendingInScope).length
   const allCases=fullScope(preview.version)
   const release=preview.version==='diagnosis-issues-v1'
@@ -18,11 +20,11 @@ export default function Range({preview}:{preview:Preview}) {
         onClick={()=>setView('pending')}>待复核 {pending}</button>:null}
       <button type="button" className={view==='excluded'?'active':''} aria-pressed={view==='excluded'} onClick={()=>setView('excluded')}>未纳入 {preview.total-preview.included}</button>
     </div>
-    {!preview.included?<p role="status" className="improvement-warning">暂无可用证据。请先核对业务失败轨迹的诊断与关键步骤原文。</p>:null}
+    {!preview.included?<p role="status" className="improvement-warning">暂无可用证据。请核对轨迹是否包含执行步骤。</p>:null}
     {pending&&view!=='excluded'?<p className="ws-info">已纳入的轨迹中有 {pending} 条待人工复核。关键步骤有原文支持，可参与归组。
       {view!=='pending'?<button type="button" className="text-button" onClick={()=>setView('pending')}>查看复核原因</button>:null}</p>:null}
     {view==='agents'?<>
-      {release?<p className="muted">本版本纳入 {preview.included} 条诊断，人工结论 {preview.agents[0]?.human??0} 条，AI 结论 {preview.included-(preview.agents[0]?.human??0)} 条。可在「轨迹明细」筛选本次处理方式。</p>:
+      {release?<p className="muted">本版本纳入 {preview.included} 条轨迹。{both?'其中 '+both+' 条同时使用诊断和原文，':''}{raw} 条仅使用原文。复用的诊断中有 {preview.agents[0]?.human??0} 条人工结论。每个问题按不同轨迹计数。</p>:
       <div className="ws-table-frame ws-surface imp-agent-table">
         <div className="ws-table-scroll"><table><thead><tr><th>Agent</th><th>版本</th><th>纳入</th><th>人工结论</th><th>AI 结论</th>{!allCases&&<th>抽样</th>}</tr></thead>
           <tbody>{preview.agents.map(g=><tr key={g.key}><td>{g.name}</td><td>{g.versions?.length?'请选择版本':g.agent_version||'未标注'}</td><td>{g.count}</td><td>{g.human}</td><td>{g.count-g.human}</td>{!allCases&&<td>{g.sampled}</td>}</tr>)}</tbody>

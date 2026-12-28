@@ -32,8 +32,10 @@ function Comparison({items}:{items:{row:RecordRow;label:string}[]}){
       {r.summary!==r.actual&&r.summary!==r.finding?<p>{r.summary}</p>:null}</>:null],
     ['归因核验',r=>r.notes.length?<>{r.layer?'观察位置为'+r.layer:null}
       {r.notes.map(n=><p className="quality-warning" key={n.code}>{n.message}</p>)}</>:null],
-    ['诊断问题',r=>r.issues.length?r.issues.map(i=><p key={i.key}><b>{i.label}</b>
-      {i.step!=null?' · #'+i.step:''} · {i.source}
+    ['关联问题',r=>r.issues.length?r.issues.map(i=><p key={i.key}><b>{i.label}</b>
+      {i.step!=null&&(i.raw||(!r.eligible&&r.raw_observations!=null))?<button className="text-button" onClick={()=>
+        showSource(libraryResultPath(r.id,new URLSearchParams({step:String(i.step),original:'1'})))}>步骤 #{i.step}</button>:
+        i.step!=null?' · #'+i.step:''} · {i.source}
       {i.detail&&![r.finding,r.summary,r.actual,r.missing,...r.notes.map(n=>n.message)].includes(i.detail)?' · '+i.detail:null}
     </p>):null],
     ['执行记录',r=>(Object.keys(measureNames) as MetricKey[]).filter(key=>r.metrics[key]!=null)

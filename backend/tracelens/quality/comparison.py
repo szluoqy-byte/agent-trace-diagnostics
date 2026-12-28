@@ -89,11 +89,11 @@ def issue_groups(current, baseline, followed):
     for rows in scopes:
         counts, observed = Counter(), Counter()
         for row in rows:
-            for item in row['issues']:
-                counts[item['key']] += 1
-                # A retained member was never compared with problems first
-                # discovered in a later batch. Publishing it again is not a test.
-                observed.update({item['key'], *row.get('tested', [])})
+            keys = {item['key'] for item in row['issues']}
+            if keys:
+                # A trace can expose multiple behaviors but is only one execution per issue.
+                counts.update(keys)
+                observed.update(keys.union(row.get('tested', [])))
         hits.append(counts)
         coverage.append(observed)
     keys = sorted(meta, key=lambda k: (k not in followed, -hits[0][k], -hits[1][k], meta[k]['label']))

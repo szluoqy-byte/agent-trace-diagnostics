@@ -49,7 +49,8 @@ def test_updates_promote_and_demote_without_reprocessing_other_issues(work):
         plan = current['snapshot']['plan']
         assert (plan['added'], plan['model_count'], plan['retained']) == (1, 1, 2)
         assert [r['handling'] for r in current['snapshot']['records']] == ['retained', 'retained', 'added']
-        payload = payloads(calls)[-1]
+        payload, check = payloads(calls)[-2:]
+        assert len(check['checks'][0]['members']) == 2
         assert [s['summary'] for s in payload['cases']] == ['未授权 #3']
         assert all(g['example']['quote'] for g in payload['existing_groups'])
         assert first not in json.dumps(payload) and keys['未授权'] not in json.dumps(payload)
@@ -63,7 +64,7 @@ def test_updates_promote_and_demote_without_reprocessing_other_issues(work):
         assert all(i['count'] == 1 for i in report(client)['issues'])
         sync = finished(client, create(client, DISCOVER, release(), model_connection_id=None))
         assert sync['publication']['diff']['counts'] == {'demoted': 1}
-        assert sync['snapshot']['plan']['removed'] == 1 and len(calls) == 3
+        assert sync['snapshot']['plan']['removed'] == 1 and len(calls) == 4
         assert not any(i['needs_refresh'] for i in report(client)['issues'])
         assert client.get(path).json()['results'] == current['results']
         assert client.post(path + '/publish', json={'current_id': sync['id']}).status_code == 409
@@ -101,7 +102,7 @@ def test_regroup_and_rebuild_are_previewed_and_rollback_checks_current_head(work
         assert apply(rebuild, candidate).status_code == 409
         assert apply(original, candidate).is_success
         assert report(client)['issues'] == [issue, unrelated]
-        assert len(calls) == 3
+        assert len(calls) == 4
 
 
 def test_rebinding_review_and_removing_last_member_are_local(work):
@@ -228,5 +229,5 @@ def test_unassigned_is_reconsidered_when_relevant_new_evidence_arrives(work):
     with TestClient(app) as client:
         result = finished(client, create(client, DISCOVER, release()))
         assert result['snapshot']['plan']['rechecked'] == 1
-        assert [c['id'] for c in payloads(calls)[-1]['cases']] == ['E1', 'E3']
+        assert [c['id'] for c in payloads(calls)[-2]['cases']] == ['E1', 'E3']
         assert report(client)['issues'][0]['count'] == 2

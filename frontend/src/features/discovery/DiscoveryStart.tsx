@@ -1,4 +1,4 @@
-import {ArrowRight,CheckCircle2,Layers3,SearchCheck} from 'lucide-react'
+import {ArrowRight,Lightbulb,Layers3,ChartNoAxesCombined} from 'lucide-react'
 import {inspectionPath,openInspection} from '../inspections/inspections'
 import {releaseLink} from '../traces/versions'
 import type {TrackingReport} from '../quality/quality'
@@ -11,43 +11,45 @@ export default function DiscoveryStart({report,preview}:{report:TrackingReport;p
   const choice=<a href={releaseLink('library',report.agent,agent_version)}>在轨迹库选择（最多 {libraryLimit} 条）</a>
   const tracking=releaseLink('quality',report.agent,agent_version)
   const failed=rows.filter(r=>r.outcome==='failed')
-  const ready=failed.filter(r=>r.eligible)
-  const assessed=ready.length>0&&ready.every(r=>r.discovery_id)
+  const plan=preview?.plan
+  const done=!!plan?.base_id&&!plan.affected
   const missing=failed.filter(r=>!r.job_id&&!r.linear_error&&!isAnalyzing(r.diagnosis))
   const check=rows.find(r=>r.inspection_id&&!r.adopted&&r.inspection_decision!=='deferred'&&
     (r.outcome==='unknown'||!r.analysis))
   const inspectable=rows.filter(r=>!r.analysis&&!r.inspection_id&&!r.job_id&&!r.linear_error&&!isAnalyzing(r.diagnosis))
   return <section className="ws-surface discovery-start">
-      <h2>{assessed?'已有诊断尚未确定失败机制':ready.length?'有 '+ready.length+' 条失败诊断可以归组':
-        !stats.total?'先导入业务轨迹':stats.succeeded===stats.total?'当前版本全部业务成功，无需归组':'还没有可归组的失败诊断'}</h2>
-      <p>同一 Agent 版本的多次失败，可能发生在同一环节。根据诊断结论和步骤原文找出共同原因，再生成改进建议、验证后续表现。</p>
+      <h2>{!stats.total?'先导入业务轨迹':done?'已完成挖掘，暂未发现可归组的问题':'直接从轨迹发现共性问题'}</h2>
+      <p>{!stats.total?'导入时选择 Agent 版本，之后可以按版本比较。':
+        '同一版本的不同轨迹中，如果触发条件、问题行为和干预位置一致，就可以一起改进。单次出现的问题会单独列出。'}</p>
       <div className="discovery-steps">
         <div>
-          <CheckCircle2 size={22}/><h3>结果质检</h3>
-          <strong>{stats.total-stats.unknown} / {stats.total} 条已判定</strong>
-          <p>已确认失败 {stats.failed} 条，成功 {stats.succeeded} 条，另有 {stats.unknown} 条未知。已有业务分析优先。</p>
-          {!stats.total?<a href="#/library">导入轨迹</a>:check?<a href={'#'+inspectionPath(check.inspection_id!,new URLSearchParams({trace:check.id}))}>核对质检建议</a>:
-            inspectable.length>libraryLimit?choice:inspectable.length?<button className="text-button" onClick={()=>openInspection(inspectable.map(r=>r.id))}>发起结果质检（{inspectable.length}）</button>:
-            <a href={tracking}>查看业务结果</a>}
-        </div>
-        <ArrowRight size={19}/>
-        <div>
-          <SearchCheck size={22}/><h3>轨迹诊断</h3>
-          <strong>{failed.filter(r=>r.job_id).length} / {failed.length} 条已有诊断</strong>
-          <p>定位失败的关键步骤，核对偏差与执行证据。成功轨迹的过程评估单独查看。</p>
-          {missing.length>libraryLimit?choice:missing.length?<button className={ready.length?'text-button':'primary'}
-            onClick={()=>openLibraryTask(new URLSearchParams(),missing,location.hash.slice(1))}>新建轨迹诊断（{missing.length}）</button>:
-            <a href="#/tasks">查看分析任务</a>}
-        </div>
-        <ArrowRight size={19}/>
-        <div>
           <Layers3 size={22}/><h3>共性挖掘</h3>
-          <strong>{ready.length} 条可用于归组</strong>
-          <p>按触发条件、出错行为和改动位置归组。至少两条诊断支持的问题列为共性问题，单例单独展示。</p>
-          {ready.length?<DiscoveryAction report={report} preview={preview} inline/>:
-            <a href={tracking}>查看诊断进度</a>}
+          <strong>{preview?.included??stats.total} 条轨迹</strong>
+          <p>启动后检查原始轨迹，复用 {plan?.diagnosis_count??rows.filter(r=>r.eligible).length} 条有效诊断，并查找诊断之外的独立问题。业务结果保持不变。</p>
+          {stats.total?<DiscoveryAction report={report} preview={preview} inline/>:<a href="#/library">导入轨迹</a>}
+        </div>
+        <ArrowRight size={19}/>
+        <div>
+          <Lightbulb size={22}/><h3>改进建议</h3>
+          <strong>从问题回到具体步骤</strong>
+          <p>在问题详情核对行为与原文，为选中的问题生成改进建议、验收条件和对照用例。</p>
+        </div>
+        <ArrowRight size={19}/>
+        <div>
+          <ChartNoAxesCombined size={22}/><h3>质量看板</h3>
+          <strong>对比版本中的复现情况</strong>
+          <p>关注要改善的问题。外部完成优化后，导入新版本轨迹，再次挖掘并对照同一用例。</p>
+          {stats.total?<a href={tracking}>查看质量看板</a>:null}
         </div>
       </div>
+      {stats.total?<div className="ws-actions">
+        <span>按需补充证据</span>
+        {check?<a href={'#'+inspectionPath(check.inspection_id!,new URLSearchParams({trace:check.id}))}>核对质检建议</a>:
+          inspectable.length>libraryLimit?choice:inspectable.length?<button className="text-button"
+            onClick={()=>openInspection(inspectable.map(r=>r.id))}>发起结果质检（{inspectable.length}）</button>:null}
+        {missing.length>libraryLimit?(inspectable.length>libraryLimit?null:choice):missing.length?<button className="text-button"
+          onClick={()=>openLibraryTask(new URLSearchParams(),missing,location.hash.slice(1))}>新建轨迹诊断（{missing.length}）</button>:null}
+      </div>:null}
       <p className="muted">{!stats.total?'可在导入时为全部轨迹一次设置版本。':agent_version?
         '仅分析所选 Agent 版本。外部完成优化后，导入新版本轨迹，在质量看板中验证变化。':
         '仅展示尚未标注版本的轨迹。若来自不同版本，请先在轨迹库分开标注，避免混合归组。'}</p>

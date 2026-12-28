@@ -1,12 +1,15 @@
+import {libraryResultPath} from '../traces/libraryState'
+import {showSource} from '../quality/navigation'
+import type {MouseEvent} from 'react'
 import type {Publication,Plan} from '../discovery/release'
 import type {AdviceRef} from '../discovery/navigation'
 import type {ReviewReason} from '../../types'
 
 export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
-export const sources = {confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 待核对'}
-export const pendingInScope = (row:ScopeRecord) => !row.reason && !!row.review_reasons?.length
+export const sources = {raw:'原始轨迹', confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 待核对'}
+export const pendingInScope = (row:ScopeRecord) => !row.reason && row.source!=='raw' && !!row.review_reasons?.length
 export const exclusions: Record<string,string> = {
-  succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
+  empty_trace:'缺少可读取的执行步骤', succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
   rejected:'归因已驳回', pending_review:'待人工复核', missing_step:'缺少关键步骤',
   missing_evidence:'缺少关键步骤原文证据', unknown_agent:'未识别 Agent',
   business_outdated:'业务结果或偏差说明已更新，待重新分析',
@@ -19,6 +22,8 @@ export const active = (status:ImprovementStatus) => status==='queued' || status=
 export type ScopeRequest = {discovery_id?:string; issue_keys?:string[]; trace_ids?:string[]; source_task_id?:string; source_run_id?:string}
 export const handlingLabels={added:'新增',changed:'证据变化',recheck:'重新判断',rebound:'更新引用',retained:'沿用结果'}
 export type ScopeRecord = {
+  outcome?:'succeeded'|'failed'|'unknown';observations?:number;excerpted?:boolean;raw_reason?:string
+  supplement?:boolean;fusion?:{step:number;quote:string;relation:'same'|'repeat'|'uncertain';reason:string}[]
   handling?:keyof typeof handlingLabels
   trace_id:string; title:string; job_id?:string|null; task_id?:string|null; task_name?:string|null
   agent_version?:string; agent_name?:string|null; agent_key?:string; reason?:string; step?:number; summary?:string
@@ -26,14 +31,17 @@ export type ScopeRecord = {
   review_reasons?:ReviewReason[]
 }
 export type Sample = ScopeRecord & {
+  support_step?:number;support_quote?:string;supplement_check?:{reason:string}
+  turn_context?:{step:number;text:string}[]
   id:string; step:number; quote:string; summary:string; quote_kind?:string; task_description?:string; outcome_deviation?:string; diagnosis_path?:string
 }
 export type AgentGroup = {tracking_agent?:string; agent_version?:string; key:string; agent:{name:string; agent_id?:string}; count:number; discovery_count?:number; human?:number; samples:Sample[]}
 type Priority = 'high'|'medium'|'low'
-export type ProblemGroup = {issue_key?:string; id:string; label:string; basis?:string; priority:Priority; member_ids:string[]; representative_ids:string[]}
+export type ProblemGroup = {issue_key?:string; id:string; label:string; basis?:string; individual_check?:{reason:string}; verification?:{kind?:'behavior';control_count?:number;checked:number;trigger:string;behavior:string;intervention:string;reason:string}; priority:Priority; member_ids:string[]; representative_ids:string[]}
 type Suggestion = {group_id?:string; priority:Priority; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
 type GroupResult = {
   status:'completed'|'partial'|'failed'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean
+  objections?:{ids:string[];kind?:'individual';reason:string;conflict:boolean}[]
   groups?:ProblemGroup[]; unassigned_ids?:string[]; failed_ids?:string[]
   failed_group_ids?:string[]; insufficient_group_ids?:string[]
   usage?:{requests:number; prompt_tokens:number; completion_tokens:number}
@@ -65,7 +73,19 @@ export function evidenceSets(result?:GroupResult) {
   const representatives=result?.groups?new Set(result.groups.flatMap(issue=>issue.representative_ids)):cited
   return {cited, representatives}
 }
+export function openRawEvidence(event:MouseEvent<HTMLAnchorElement>,row:ScopeRecord){
+  if(row.source!=='raw'||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+  event.preventDefault()
+  showSource(event.currentTarget.hash.slice(1))
+}
+
 export function evidencePath(report:Improvement, row:ScopeRecord, params:URLSearchParams) {
+  if(row.source==='raw'&&!row.reason){
+    const position=new URLSearchParams()
+    if(row.step!=null)position.set('step',String(row.step))
+    position.set('original','1')
+    return '#'+libraryResultPath(row.trace_id,position)
+  }
   if (!row.job_id || row.reason || !report.available_jobs.includes(row.job_id)) return null
   return '#'+(report.kind==='discovery'?'/issues/'+report.id:improvementPath(report.id))+'/traces/'+encodeURIComponent(row.trace_id)+'?'+params
 }

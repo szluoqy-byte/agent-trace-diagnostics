@@ -1,4 +1,4 @@
-"""Resolve quality tracking exclusively against published diagnosis evidence."""
+"""Resolve quality tracking against current diagnoses and checked raw execution evidence."""
 
 import json
 
@@ -6,8 +6,33 @@ from tracelens.quality.comparison import issue_groups
 from tracelens.storage.discovery import advice_links
 
 
-def attach_issue(db, row, review_id):
+def _attach_raw(db, row, data):
+    from tracelens.workflows.discovery.raw import digest
+    entries = list(db.execute("""SELECT m.*,g.label,g.priority,g.member_count FROM discovery_observations m
+        JOIN discovery_editions d ON d.task_id=m.task_id AND d.agent=? AND d.agent_version=? AND d.state='current'
+        LEFT JOIN discovery_groups g ON g.task_id=m.task_id AND g.issue_key=m.issue_key
+        WHERE m.trace_id=? ORDER BY m.ref""", (row['agent'], row['agent_version'], row['id'])))
+    if not entries or entries[0]['source_digest'] != digest(data, row.get('evidence_digest')):
+        return
+    row.update(discovery_id=entries[0]['task_id'], raw_observations=sum(bool(e['ref']) for e in entries))
+    tested = set(row.get('tested', []))
+    assigned = {issue['key'] for issue in row['issues']}
+    for e in entries:
+        if e['issue_key']:
+            tested.update(json.loads(e['tested']))
+            if e['issue_key'] in assigned:
+                continue
+            assigned.add(e['issue_key'])
+            row['issues'].append({'key': e['issue_key'], 'label': e['label'], 'priority': e['priority'],
+                                  'member_count': e['member_count'], 'discovery_id': e['task_id'],
+                                  'source': '原文补充' if row['eligible'] else '原始轨迹',
+                                  'raw': True, 'detail': e['summary'], 'step': e['step']})
+    row['tested'] = sorted(tested)
+
+
+def attach_issue(db, row, review_id, data):
     if not row['eligible']:
+        _attach_raw(db, row, data)
         return
     # A user may have reset a review, changed the business assessment or
     # re-diagnosed this trace. Never bind another job by title or category.
@@ -28,6 +53,7 @@ def attach_issue(db, row, review_id):
         row['issues'] = [{'key': found['issue_key'], 'label': found['label'], 'priority': found['priority'],
                           'member_count': found['member_count'], 'discovery_id': found['task_id'],
                           'source': row['conclusion_source'], 'detail': row['summary'], 'step': row['step']}]
+    _attach_raw(db, row, data)
 
 
 def tracking_issues(db, current, previous, agent):

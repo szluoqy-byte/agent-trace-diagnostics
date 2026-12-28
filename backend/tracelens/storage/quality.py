@@ -1,8 +1,10 @@
 """Read one Agent release at a time. Recommendations, discovery and tracking share evidence."""
 
 import json
+import re
 from hashlib import sha256
 
+from tracelens.quality.observations import candidates, recurrences
 from tracelens.quality.comparison import compare, overview
 from tracelens.storage.quality_issues import attach_issue, follow_issue, tracking_issues
 from tracelens.quality.projection import project
@@ -79,7 +81,7 @@ def _live(db, trace_id):
     criteria = snap.get('acceptance_standard', '') if inspected else ''
     row['standard_key'] = (sha256(criteria.encode()).hexdigest() if criteria else '') if inspected else None
     row['adopted'] = adopted
-    attach_issue(db, row, r['review_id'])
+    attach_issue(db, row, r['review_id'], data)
     return row
 
 
@@ -100,10 +102,65 @@ def _scope(db, agent, version):
 
 def _public_scope(scope):
     # Matching and criterion digests are server-only. The browser only needs the pair basis.
-    private = {'case_key', 'task_key', 'goal_key', 'standard_key', 'observed', 'tested', 'evidence_digest'}
+    private = {'case_key', 'task_key', 'goal_key', 'standard_key', 'observed', 'tested', 'evidence_digest', '_profile'}
     public = {k: v for k, v in scope.items() if k != 'standards'}
     public['rows'] = [{k: v for k, v in row.items() if k not in private} for row in scope['rows']]
     return public
+
+
+def _signals(db, agent, current, previous, issues):
+    if agent == 'unknown':
+        return []
+    followed = {key: json.loads(meta) for key, meta in db.execute(
+        "SELECT signal,label FROM quality_follows WHERE agent=? AND signal LIKE 'event-%'", (agent,))}
+    signals = recurrences(current['rows'], previous['rows'] if previous else None, followed)
+    if signals or any(i['count'] > 1 for i in issues):
+        from tracelens.storage.discovery_releases import current_id, read_report, stale_verifications
+        head = current_id(db, agent, current['agent_version'])
+        frozen, report = read_report(db, head, agent)
+        if frozen and any(g.get('verification') for g in report.get('groups', [])):
+            active = {r['id'] for r in current['rows'] if r.get('discovery_id') == head and 'raw_observations' in r}
+            live = {**frozen, 'raw_sources': [s for s in frozen.get('raw_sources', []) if s['trace_id'] in active]}
+            changed = stale_verifications(live, report['groups'], candidates(current['rows'], frozen))
+            for issue in issues:
+                if issue['key'] in changed and issue['count']:
+                    issue.update(needs_refresh=True, advice=None)
+        reviews = report.get('signal_reviews', {})
+        for item in signals:
+            review = reviews.get(item['key'])
+            if not review:
+                continue
+            # Only describe the published check if its member evidence and controls are still current.
+            members = {m['id'] for m in item['current']['members']}
+            live = {r['id'] for r in current['rows'] if r['id'] in members and r['eligible']}
+            indexed = {r['id'] for r in current['rows'] if r.get('discovery_id') == head}
+            original = {s['trace_id'] for s in frozen.get('samples', []) if s['id'] in review['ids']}
+            if original == live and live <= indexed and all(item['current'][k] == v for k, v in review['counts'].items()):
+                numbers = {m['id']: str(i) for i, m in enumerate(item['current']['members'], 1)}
+                refs = {s['id']: numbers[s['trace_id']] for s in frozen['samples'] if s['id'] in review['ids']}
+                reason = re.sub(r'(?<![a-zA-Z0-9])E\d+(?![a-zA-Z0-9])',
+                                lambda m: '执行 ' + refs[m[0]] if m[0] in refs else m[0], review['reason'])
+                item['review'] = {'reason': reason, 'issue_key': review.get('issue_key')}
+                item['review']['roles'] = {s['trace_id']: review['roles'][s['id']] for s in frozen['samples']
+                                           if s['id'] in review['roles']}
+    return signals
+
+
+def _follow_event(db, agent, key, follow):
+    if not follow:
+        db.execute('DELETE FROM quality_follows WHERE agent=? AND signal=?', (agent, key))
+        return {'followed': False}
+    for item in catalog(db):
+        if item['key'] == agent and agent != 'unknown':
+            for version in item['versions']:
+                rows = _scope(db, agent, version['name'])['rows']
+                for event in recurrences(rows):
+                    if event['key'] == key:
+                        meta = {k: event[k] for k in ('key', 'op', 'label', 'family')}
+                        db.execute('INSERT OR IGNORE INTO quality_follows VALUES (?,?,?)',
+                                   (agent, key, json.dumps(meta, ensure_ascii=False)))
+                        return {'followed': True}
+    raise ValueError('请选择当前 Agent 版本中重复出现的现象。')
 
 
 class QualityStore:
@@ -137,15 +194,19 @@ class QualityStore:
                 raise ValueError('所选 Agent 版本已无轨迹，请重新选择。')
             current = _scope(db, agent, agent_version)
             previous = _scope(db, agent, baseline) if baseline is not None else None
+            issues = tracking_issues(db, current, previous, agent)
+            signals = _signals(db, agent, current, previous, issues)
             return {'agents': agents, 'current': _public_scope(current), 'origin': origin,
                     'baseline': _public_scope(previous) if previous else None, 'agent': agent,
                     'comparison': compare(current, previous) if previous else None,
-                    'issues': tracking_issues(db, current, previous, agent),
+                    'issues': issues, 'signals': signals,
                     'standard': standard_for(db, agent) if agent != 'unknown' else None}
 
     def follow_quality_signal(self, agent, signal, label, follow):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if signal.startswith('event-'):
+                return _follow_event(db, agent, signal, follow)
             return follow_issue(db, agent, signal, follow)
 
     def quality_standard(self, agent):
