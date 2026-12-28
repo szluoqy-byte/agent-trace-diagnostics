@@ -8,7 +8,7 @@
 .discovery-page .ws-surface {border-radius:8px;border-color:var(--line)}
 .discovery-page .ws-tabs {margin:0}
 .discovery-page h1,.discovery-page h2,.discovery-page h3,.discovery-page h4 {margin:0}
-.discovery-context,.discovery-context label,.discovery-meta,.discovery-filter,.discovery-choice,
+.discovery-context,.discovery-context label,.discovery-meta,.discovery-choice,
 .discovery-case header,.discovery-evidence-title {display:flex;align-items:center;gap:14px}
 .discovery-context {padding:14px 22px;gap:20px;color:var(--subtle);font-size:15px}
 .discovery-context label {min-width:0;max-width:45%;font-weight:550;white-space:nowrap;color:var(--ink)}
@@ -22,40 +22,39 @@
 .discovery-stats button {border:0;background:none;padding:0;color:var(--accent);font-size:14px}
 .discovery-stats button:disabled {opacity:1;color:var(--subtle);cursor:default}
 .discovery-stats button:enabled:hover {text-decoration:underline}
-.discovery-no-common {display:flex;flex-direction:column;align-items:center;padding:clamp(64px,10vh,140px) 30px;gap:36px}
-.discovery-finding {text-align:center}
+.discovery-panels {--list-width:max(470px,34%);display:grid;gap:18px;grid-template-columns:var(--list-width) minmax(0,1fr);flex:1;min-height:0}
+.discovery-list,.discovery-detail,.discovery-results {display:flex;flex-direction:column;min-height:0;min-width:0}
+.discovery-results {flex:1;border-top:1px solid var(--line)}
+.discovery-list:only-child {grid-column:1/-1}
+.discovery-list:only-child :is(.discovery-type-tabs,.discovery-search) {width:var(--list-width)}
+.discovery-type-tabs.ws-tabs {gap:0;border-bottom:0;flex-shrink:0}
+.discovery-type-tabs.ws-tabs button {flex:1;padding:16px 6px 14px;font-size:16px;font-weight:550;color:var(--subtle)}
+.discovery-type-tabs.ws-tabs button:hover {color:var(--accent);background:#f8faff}
+.discovery-type-tabs.ws-tabs button[aria-selected=true] {background:#f5f8ff;color:var(--accent);border-color:var(--accent)}
+.discovery-finding {text-align:center;margin:auto;padding:42px 24px}
 .discovery-symbol {display:grid;place-items:center;width:68px;height:68px;margin:0 auto 22px;background:#eef2ff;color:#5265d9;border-radius:20px}
 .discovery-finding h2 {font-size:22px;margin-bottom:14px}
 .discovery-finding p {font-size:15px;color:var(--subtle);line-height:1.9}
-.discovery-single-entry {display:flex;gap:11px;align-items:center;padding:20px 22px;border:0;border-top:1px solid var(--line);
-  color:var(--subtle);font-size:14px;background:#f8fafd;flex-shrink:0}
-.discovery-single-entry strong {font-size:15px;color:#394961;font-weight:550}
-.discovery-single-entry>span:last-child {margin-left:auto;display:inline-flex;align-items:center;gap:3px;color:var(--accent)}
-.discovery-single-entry:hover {background:#f0f4fd}
-.discovery-single-entry:focus-visible {outline-offset:-3px}
-.discovery-no-common .discovery-single-entry {width:580px;border:1px solid var(--line);border-radius:8px}
-.discovery-panels {display:grid;gap:18px;grid-template-columns:minmax(470px,34%) minmax(0,1fr);flex:1;min-height:0}
-.discovery-list,.discovery-detail {display:flex;flex-direction:column;min-height:0;min-width:0}
-.discovery-filter {padding:17px 20px;border-bottom:1px solid var(--line);justify-content:space-between}
-.discovery-filter h2,.discovery-filter button,.discovery-search,.discovery-search label {display:flex;align-items:center;gap:8px}
-.discovery-filter h2 {font-size:17px}
-.discovery-filter h2 svg {color:var(--accent)}
-.discovery-filter>span {font-size:14px;color:var(--subtle)}
+.discovery-search,.discovery-search label,.discovery-list-footer,.discovery-list-footer nav {display:flex;align-items:center;gap:10px}
 .discovery-search {padding:16px 18px 6px;gap:12px}
 .discovery-search label {border:1px solid #c6d0e0;border-radius:6px;flex:1;min-width:0;padding:0 12px;color:var(--subtle)}
-.discovery-search input {flex:1;color:var(--ink);border:0;background:none;height:36px;font-size:15px;outline:none}
+.discovery-search input {flex:1;min-width:0;color:var(--ink);border:0;background:none;height:36px;font-size:15px;outline:none}
 .discovery-search label:focus-within {outline:2px solid #a7b4ff}
+.discovery-list-footer {flex-shrink:0;justify-content:space-between;padding:12px 20px;border-top:1px solid var(--line);
+  color:var(--subtle);font-size:14px;font-variant-numeric:tabular-nums}
+.discovery-list-footer button {font-size:14px}
 .discovery-scroll,.discovery-evidence {overflow:auto;flex:1;overscroll-behavior:contain;scrollbar-width:thin}
 .discovery-scroll {padding:8px}
+/* Give each of ten rows a share of the list height, while letting long titles wrap. */
 .discovery-choice {border:0;background:none;width:100%;text-align:left;position:relative;gap:12px;
-  line-height:1.6;color:var(--ink);font:inherit;align-items:center;padding:18px 16px;border-radius:6px}
+  color:var(--ink);font:inherit;align-items:center;min-height:clamp(50px,10%,90px);padding:4px 16px;border-radius:6px}
 .discovery-choice+.discovery-choice:before {content:"";position:absolute;inset:0 12px auto;border-top:1px solid #e9edf5}
 .discovery-choice:hover {background:#f7f9fc}
 .discovery-choice[aria-pressed=true] {background:#edf3ff;box-shadow:inset 3px 0 var(--accent)}
 .discovery-choice[aria-pressed=true] strong,.discovery-choice[aria-pressed=true] svg {color:#244fc1}
 .discovery-choice>span {min-width:0;flex:1;overflow-wrap:anywhere}
-.discovery-choice strong {font-weight:600;line-height:1.6}
-.discovery-choice small {display:block;color:var(--subtle);margin-top:8px;line-height:1.5;font-size:14px}
+.discovery-choice strong {display:block;font-weight:600;line-height:1.35}
+.discovery-choice small {display:block;color:var(--subtle);margin-top:3px;line-height:1.35;font-size:14px}
 .discovery-choice small i {display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 7px 2px 0;background:#8697ae}
 .discovery-choice i.high {background:#dc7045}
 .discovery-choice i.medium {background:#d7a13e}
@@ -103,7 +102,7 @@
 .discovery-page select {background:white;border:1px solid #c6d0e0;border-radius:6px;color:#233550;
   font-weight:400;font-size:15px;padding:7px 11px;min-height:38px}
 .discovery-context select {width:430px}
-.discovery-page .ws-tabs button,.discovery-filter button {font-size:15px}
+.discovery-page .ws-tabs button {font-size:15px}
 .discovery-page .ws-actions a {white-space:nowrap}
 .discovery-page .discovery-steps {gap:30px}
 .discovery-start .discovery-steps p {text-wrap:pretty}

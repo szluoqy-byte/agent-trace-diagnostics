@@ -68,7 +68,7 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
     <VersionScope report={report}/>
     {params.has('issue')&&!issues.some(i=>i.key===params.get('issue'))?
       <div className="release-origin" role="status">所选问题在当前版本没有有效证据。</div>:null}
-    {issues.length?<IssueExplorer issues={issues} params={params} update={update}
+    {issues.length?<IssueExplorer key={agent+current.agent_version} issues={issues} params={params} update={update}
       detail={issue=><Evidence issue={issue} report={report} total={assigned}/>}/>:
       <DiscoveryStart report={report} preview={preview}/>}
   </div>

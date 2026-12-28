@@ -1,85 +1,99 @@
 import {useLayoutEffect,useRef,type ReactNode} from 'react'
-import {ArrowLeft,ChevronRight,Files,Layers3,Search} from 'lucide-react'
+import {ChevronRight,Files,Layers3,Search} from 'lucide-react'
+import Tabs from '../../components/Tabs'
 
 const rank={high:0,medium:1,low:2}
+const pageSize=10
 export const priority={high:'高优先级',medium:'中优先级',low:'低优先级'}
 
 type Row={key:string;label:string;count:number;priority:keyof typeof priority;meta?:string}
+type Selection={issue:string;q:string;priority:string}
 
-function SingleEntry({rows,open}:{rows:Row[];open:()=>void}){
-  if(!rows.length)return null
-  const high=rows.filter(i=>i.priority==='high').length
-  return <button type="button" className="discovery-single-entry" onClick={open}>
-    <Files size={17} aria-hidden="true"/>
-    <strong>{rows.length} 个单例</strong>
-    {high?<span>其中 {high} 个高优先级</span>:null}
-    <span>查看单例 <ChevronRight size={16} aria-hidden="true"/></span>
-  </button>
+function EmptyList({single,filtered,clear}:{single:boolean;filtered:boolean;clear:()=>void}){
+  const Icon=filtered?Search:single?Files:Layers3
+  return <div className="discovery-finding">
+    <div className="discovery-symbol"><Icon size={32} strokeWidth={1.6} aria-hidden="true"/></div>
+    {filtered?<><h2>没有符合筛选条件的{single?'单例问题':'共性问题'}</h2>
+      <button type="button" className="text-button" onClick={clear}>清除筛选</button></>:
+      single?<><h2>暂无单例问题</h2><p>当前已归组的问题均有至少 2 条失败轨迹支持。</p></>:
+        <><h2>暂未发现共性问题</h2><p>同一 Agent 版本中，至少 2 条失败轨迹指向同一原因时，才会归为共性问题。</p></>}
+  </div>
 }
 
 // Both a live version and a saved discovery use the counts in their own scope.
-// A link to a specific issue takes precedence over the default common-issue view.
 export default function IssueExplorer<T extends Row>({issues,params,update,detail}:{
   issues:T[];params:URLSearchParams;update:(changes:Record<string,string>)=>void;detail:(row:T)=>ReactNode
 }){
-  const common=issues.filter(i=>i.count>1).sort((a,b)=>b.count-a.count||rank[a.priority]-rank[b.priority])
-  const single=issues.filter(i=>i.count===1).sort((a,b)=>rank[a.priority]-rank[b.priority])
+  const common=issues.filter(i=>i.count>1)
+  const single=issues.filter(i=>i.count===1)
+  const tabs=[{id:'common',label:'共性问题（'+common.length+'个）'},{id:'single',label:'单例问题（'+single.length+'个）'}]
   const target=issues.find(i=>i.key===params.get('issue'))
-  const singles=target?target.count===1:!!single.length&&params.get('view')==='single'
+  const singles=target?target.count===1:params.get('view')==='single'
+  const view=singles?'single':'common'
+  const rows=singles?single:common
   const search=params.get('q')??''
   const query=search.trim().toLowerCase()
   const level=params.get('priority')??''
-  const shown=singles?single.filter(i=>(!level||i.priority===level)&&i.label.toLowerCase().includes(query)):common
-  const active=target&&shown.includes(target)?target:shown[0]
+  const shown=rows.filter(i=>(!level||i.priority===level)&&i.label.toLowerCase().includes(query))
+    .sort((a,b)=>rank[a.priority]-rank[b.priority]||b.count-a.count)
+
+  // The selected issue anchors the page, including links from a report or a recommendation.
+  const index=target?Math.max(0,shown.indexOf(target)):0
+  const active=shown[index]
+  const page=Math.floor(index/pageSize)
+  const pages=Math.ceil(shown.length/pageSize)
   const selected=useRef<HTMLButtonElement>(null)
-  useLayoutEffect(()=>{selected.current?.scrollIntoView?.({block:'nearest'})},[active?.key])
-  const previous=common.find(i=>i.key===params.get('common'))
-  const filter=(changes:Record<string,string>)=>update({view:'single',issue:'',...changes})
-  const entry=<SingleEntry rows={single} open={()=>filter({common:target?.key??'',q:'',priority:''})}/>
-  const back=()=>update({view:'',issue:previous?.key??'',common:'',q:'',priority:''})
-
-  if(!singles&&!common.length)return <section className="ws-surface discovery-no-common" aria-label="共性挖掘结果">
-    <div className="discovery-finding">
-      <div className="discovery-symbol"><Layers3 size={34} strokeWidth={1.6} aria-hidden="true"/></div>
-      <h2>暂未发现共性问题</h2>
-      <p>已归组的 {single.length} 条失败轨迹中，每个问题只出现了 1 次。</p>
-      <p>同一 Agent 版本中，至少 2 条失败轨迹指向同一原因时，才会归为共性问题。</p>
-    </div>
-    {entry}
-  </section>
-
+  useLayoutEffect(()=>{selected.current?.scrollIntoView?.({block:'nearest'})},[active?.key,page])
+  const saved=useRef<Record<string,Selection>>({})
+  function switchTab(next:string){
+    if(next===view)return
+    saved.current[view]={issue:target?.key??'',q:search,priority:level}
+    const previous=saved.current[next]
+    const key=previous?.issue??(next==='common'?params.get('common')??'':'')
+    const available=next==='common'?common:single
+    update({view:next==='single'?'single':'',common:'',issue:available.some(i=>i.key===key)?key:'',
+      q:previous?.q??'',priority:previous?.priority??''})
+  }
+  const filter=(changes:Record<string,string>)=>update({view:singles?'single':'',issue:'',...changes})
+  const select=(row:T)=>update({issue:row.key,view:singles?'single':''})
   return <div className="discovery-panels">
     <section className="ws-surface discovery-list" aria-label="问题列表">
-      <div className="discovery-filter">
-        {singles?<><h2><Files size={18}/>单例 {query||level?shown.length+' / ':''}{single.length}</h2>
-          <button className="text-button" onClick={back}><ArrowLeft size={15}/>返回共性问题</button></>:
-          <><h2><Layers3 size={19}/>{common.length} 个共性问题</h2>
-            <span>覆盖 {common.reduce((n,i)=>n+i.count,0)} 条失败轨迹</span></>}
+      <Tabs id="issue-type" label="问题分类" className="ws-tabs discovery-type-tabs" items={tabs}
+        active={view} onChange={switchTab}/>
+      <div className="discovery-results" role="tabpanel" id={'issue-type-panel-'+view} aria-labelledby={'issue-type-tab-'+view}>
+        {rows.length?<div className="discovery-search">
+          <label><Search size={16} aria-hidden="true"/>
+            <input type="search" aria-label="搜索问题标题" placeholder="搜索问题标题" value={search}
+              onChange={e=>filter({q:e.target.value})}/></label>
+          <select aria-label="问题优先级" value={level} onChange={e=>filter({priority:e.target.value})}>
+            <option value="">全部优先级</option>
+            {Object.entries(priority).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          </select>
+        </div>:null}
+        {active?<><div className="discovery-scroll" key={view+page}>
+          {shown.slice(page*pageSize,(page+1)*pageSize).map(i=><button type="button" key={i.key}
+            ref={i===active?selected:undefined} className="discovery-choice" aria-pressed={active===i}
+            onClick={()=>select(i)}>
+            <span><strong>{i.label}</strong>
+              <small><i className={i.priority}/>{priority[i.priority]}{i.meta?' · '+i.meta:''}</small>
+            </span>
+            {!singles?<b>{i.count} 条</b>:null}<ChevronRight size={16} aria-hidden="true"/>
+          </button>)}
+        </div>
+        <footer className="discovery-list-footer">
+          <span aria-live="polite">{query||level?'匹配 '+shown.length+' 个问题':singles?
+            '高优先级 '+shown.filter(i=>i.priority==='high').length+' 个':
+            '覆盖 '+shown.reduce((n,i)=>n+i.count,0)+' 条失败轨迹'}</span>
+          {pages>1?<nav aria-label="问题分页">
+            <button type="button" className="secondary small" disabled={!page}
+              onClick={()=>select(shown[(page-1)*pageSize])}>上一页</button>
+            <span aria-live="polite">{page+1} / {pages}</span>
+            <button type="button" className="secondary small" disabled={page+1===pages}
+              onClick={()=>select(shown[(page+1)*pageSize])}>下一页</button>
+          </nav>:null}
+        </footer></>:<EmptyList single={singles} filtered={!!rows.length} clear={()=>filter({q:'',priority:''})}/>}
       </div>
-      {singles?<div className="discovery-search">
-        <label><Search size={16} aria-hidden="true"/>
-          <input type="search" aria-label="搜索单例" placeholder="搜索单例标题" value={search}
-            onChange={e=>filter({q:e.target.value})}/></label>
-        <select aria-label="单例优先级" value={level} onChange={e=>filter({priority:e.target.value})}>
-          <option value="">全部优先级</option>
-          {Object.entries(priority).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-        </select>
-      </div>:null}
-      <div className="discovery-scroll" key={singles?'single':'common'}>
-        {shown.map(i=><button type="button" key={i.key} ref={i===active?selected:undefined}
-          className="discovery-choice" aria-pressed={active===i}
-          onClick={()=>update({issue:i.key,view:singles?'single':''})}>
-          <span><strong>{i.label}</strong>
-            <small><i className={i.priority}/>{priority[i.priority]}{i.meta?' · '+i.meta:''}</small>
-          </span>
-          {!singles?<b>{i.count} 条</b>:null}<ChevronRight size={16} aria-hidden="true"/>
-        </button>)}
-      </div>
-      {!singles?entry:null}
     </section>
-    {active?detail(active):<div className="ws-surface empty">
-      <h3>没有符合筛选条件的单例</h3>
-      <button className="text-button" onClick={()=>filter({q:'',priority:''})}>清除筛选</button>
-    </div>}
+    {active?detail(active):null}
   </div>
 }

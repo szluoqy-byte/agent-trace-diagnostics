@@ -91,6 +91,6 @@ export default function IssueBoard({report,issues,params,update}:{
     <button className="secondary" onClick={()=>update({tab:'traces'})}>查看轨迹明细</button></section>
   const rows=filtered.map(i=>({...i,key:i.issue_key,count:i.cases.length,
     meta:agents.length>1&&!agent?i.agent.agent.name+' · '+(i.agent.agent_version||'未标注'):''}))
-  return <IssueExplorer issues={rows} params={params} update={update}
+  return <IssueExplorer key={agent?.key} issues={rows} params={params} update={update}
     detail={issue=><IssueDetail key={issue.key} issue={issue} report={report}/>}/>
 }
