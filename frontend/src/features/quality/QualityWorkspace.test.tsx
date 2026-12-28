@@ -59,6 +59,7 @@ it('keeps recommendations separate and resumes the correct inspection without ex
 
 it('follows the Agent issue and switches between releases without extra inputs',async()=>{
   await show()
+  expect(screen.getByRole('link',{name:'管理版本轨迹'}).getAttribute('href')).toBe('#/library?agent=agent-a&agent_version=v2&period=all')
   vi.mocked(put).mockResolvedValue({followed:true})
   fireEvent.click(button('关注未核对回执'))
   expect(put).toHaveBeenCalledWith('/quality/follow',{agent:'agent-a',signal:'issue-a',label:'未核对回执',follow:true})

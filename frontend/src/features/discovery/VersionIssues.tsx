@@ -9,7 +9,7 @@ import ReleaseActions from './ReleaseActions'
 import {IssueDetail,published} from './IssueBoard'
 import IssueExplorer from './IssueExplorer'
 import DiscoveryStart from './DiscoveryStart'
-import Ungrouped from './Ungrouped'
+import {useDiscoveryPreview} from './release'
 import {adviceTitle,discoveryLink} from './navigation'
 
 function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport;total:number}){
@@ -43,16 +43,15 @@ function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport
 export default function VersionIssues({params,tasks}:{params:URLSearchParams;tasks:AnalysisTask[]}){
   const {refresh,busy,go}=useWorkspace()
   const {report,error}=useVersionReport(params)
+  const {preview,error:previewError}=useDiscoveryPreview(report&&report.agent!=='unknown'&&report.current.stats.total?
+    {agent:report.agent,agent_version:report.current.agent_version}:undefined)
   if(error)return <div className="empty"><p role="alert">{error}</p><button className="secondary" onClick={refresh}>重试</button>
     <a href="#/issues">重新选择版本</a></div>
   if(!report)return <p role="status">正在核对可用诊断…</p>
   const {current,agent}=report
-  const ready=current.rows.filter(r=>r.eligible).length
-  const analyzed=current.rows.filter(r=>r.discovery_id).length
   const issues=report.issues.filter(i=>i.count>0).map(i=>({...i,
     meta:[i.needs_refresh?'需更新归组':i.advice?adviceTitle(i.advice):'',i.followed?'已关注':''].filter(Boolean).join(' · ')}))
   const assigned=current.rows.filter(r=>r.issues.length).length
-  const tracking=releaseLink('quality',agent,current.agent_version)
   function update(changes:Record<string,string>){
     const query=new URLSearchParams(params)
     query.set('agent',agent)
@@ -64,18 +63,13 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
     <div className="ws-heading">
       <div className="quality-title"><h1>共性问题</h1><button className="icon-button" aria-label="刷新共性问题"
         disabled={busy} onClick={refresh}><RefreshCw size={16}/></button></div>
-      <ReleaseActions key={agent+current.agent_version} report={report} tasks={tasks}/>
+      <ReleaseActions key={agent+current.agent_version} report={report} tasks={tasks} preview={preview} error={previewError}/>
     </div>
-    <VersionScope report={report}>
-      <div className="discovery-stats" role="group" aria-label="当前版本问题概览">
-        <a href={tracking+'&business=failed'}>{current.stats.failed} 条业务失败</a>
-        <span>{ready} 条有效诊断</span><span>{analyzed} 条已挖掘</span>
-        {assigned<current.stats.failed?<Ungrouped report={report}/>:null}
-      </div>
-    </VersionScope>
+    <VersionScope report={report}/>
     {params.has('issue')&&!issues.some(i=>i.key===params.get('issue'))?
       <div className="release-origin" role="status">所选问题在当前版本没有有效证据。</div>:null}
     {issues.length?<IssueExplorer issues={issues} params={params} update={update}
-      detail={issue=><Evidence issue={issue} report={report} total={assigned}/>}/>:<DiscoveryStart report={report}/>}
+      detail={issue=><Evidence issue={issue} report={report} total={assigned}/>}/>:
+      <DiscoveryStart report={report} preview={preview}/>}
   </div>
 }

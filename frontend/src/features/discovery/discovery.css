@@ -107,15 +107,6 @@
 .discovery-page .ws-actions a {white-space:nowrap}
 .discovery-page .discovery-steps {gap:30px}
 .discovery-start .discovery-steps p {text-wrap:pretty}
-.ws-dialog.discovery-unassigned {width:1100px;white-space:normal}
-.discovery-unassigned .modal-body>p {font-size:15px;line-height:1.5;margin:0 0 14px;overflow-wrap:anywhere}
-.discovery-unassigned .modal-body>p:last-child {margin:14px 0 0;color:var(--subtle)}
-.discovery-unassigned .ws-table-scroll {max-height:51vh}
-.discovery-unassigned .quality-grid :is(td,th) {vertical-align:top;overflow-wrap:anywhere;line-height:1.65}
-.discovery-unassigned .quality-grid :is(td,th):first-child {width:26%}
-.discovery-unassigned .quality-grid :is(td,th):nth-child(2) {width:36%}
-.discovery-unassigned .quality-grid :is(td,th):last-child {width:110px;white-space:nowrap}
-.discovery-unassigned .quality-grid td:first-child {display:table-cell;color:var(--ink)}
 .discovery-plan,.discovery-current,.discovery-publication {display:flex;align-items:center;gap:10px;font-size:14px}
 .discovery-plan,.discovery-publication {padding:12px 18px;background:#f2f5fb;border:1px solid #dce4f3;border-radius:8px;color:#53637b}
 .discovery-plan strong,.discovery-publication strong {color:#29497b;font-weight:600}

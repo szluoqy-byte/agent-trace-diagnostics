@@ -1,4 +1,3 @@
-import type {ReactNode} from 'react'
 import {useWorkspace} from '../../workspace'
 import {agentName,releaseLink,unversioned} from '../traces/versions'
 import type {TrackingReport} from './quality'
@@ -17,9 +16,7 @@ export function useVersionReport(params:URLSearchParams,ids?:string[]){
   return useReport(body,version)
 }
 
-export function VersionScope({report,compare=false,children}:{
-  report:TrackingReport;compare?:boolean;children?:ReactNode
-}){
+export function VersionScope({report,compare=false}:{report:TrackingReport;compare?:boolean}){
   const {go}=useWorkspace()
   const {agents,current,baseline,agent}=report
   const selected=agents.find(a=>a.key===agent)
@@ -53,7 +50,6 @@ export function VersionScope({report,compare=false,children}:{
       <option value="">{ready?'不对比':agent==='unknown'?'需要可识别的 Agent':!current.agent_version?'请先标注版本':'暂无其他版本'}</option>
       {choices.map(v=><option key={v.name} value={v.name}>{label(v)}</option>)}
     </select></label>:null}
-    {children}
-    <a href={releaseLink('library',agent,current.agent_version)}>{current.agent_version?'管理版本轨迹':'去标注版本'}</a>
+    {compare?<a href={releaseLink('library',agent,current.agent_version)}>{current.agent_version?'管理版本轨迹':'去标注版本'}</a>:null}
   </section>
 }

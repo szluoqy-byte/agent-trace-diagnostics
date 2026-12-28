@@ -17,9 +17,7 @@
 .release-scope {display:flex;align-items:center;gap:32px;padding:16px 24px;font-size:15px;min-width:0}
 .release-scope label {display:flex;gap:14px;align-items:center;min-width:0;flex:1;white-space:nowrap;font-weight:550}
 .release-scope a {white-space:nowrap}
-.release-scope small,.release-origin {font-size:14px;color:#5c6c84}
-.release-scope small {margin-left:auto}
-.release-origin {margin-block:-5px;overflow-wrap:anywhere}
+.release-origin {font-size:14px;color:#5c6c84;margin-block:-5px;overflow-wrap:anywhere}
 .discovery-page .release-scope label {max-width:440px}
 .quality-workspace label,.quality-dialog .quality-contrast {
   display:flex;align-items:center;gap:14px;min-width:0;white-space:nowrap;font-weight:500;font-size:15px;

@@ -7,7 +7,7 @@ import {useWorkspace,type AnalysisTask} from '../../workspace'
 import {releaseLink} from '../traces/versions'
 import type {TrackingReport} from '../quality/quality'
 import {discoveryLink} from './navigation'
-import {changes,createLink,planLabel,useDiscoveryPreview} from './release'
+import {changes,createLink,planLabel,type ReleasePreview} from './release'
 
 function Regroup({report,close}:{report:TrackingReport;close:()=>void}){
   const {agent,current}=report
@@ -35,12 +35,30 @@ function Regroup({report,close}:{report:TrackingReport;close:()=>void}){
   </Dialog>
 }
 
-export default function ReleaseActions({report,tasks}:{report:TrackingReport;tasks:AnalysisTask[]}){
+type DiscoveryProps={report:TrackingReport;preview?:ReleasePreview}
+
+export function DiscoveryAction({report,preview,inline=false}:DiscoveryProps&{inline?:boolean}){
+  const {plan,activity}=preview??{}
+  const className=inline?undefined:'primary'
+  if(activity?.active_id)return <a className={className} href={discoveryLink(activity.active_id)}>正在挖掘，查看进度</a>
+  if(activity?.retry_id)return <a className={className} href={discoveryLink(activity.retry_id)}>查看失败并重试</a>
+  if(plan?.affected){
+    const href=createLink({agent:report.agent,agent_version:report.current.agent_version})
+    return <>
+      {!inline&&plan.base_id?<span className="release-origin">{changes(plan)}</span>:null}
+      <a className={className} href={href}>{planLabel(plan)}{inline?'':'（'+plan.affected+'）'}</a>
+    </>
+  }
+  if(plan?.base_id)return inline?<a href={discoveryLink(plan.base_id)}>查看挖掘记录</a>:
+    <span className="discovery-current"><CheckCircle2 size={16}/>已是最新</span>
+  return null
+}
+
+export default function ReleaseActions({report,tasks,preview,error}:DiscoveryProps&{tasks:AnalysisTask[];error?:string}){
   const {go,refresh}=useWorkspace()
   const [choosing,setChoosing]=useState(false)
   const {agent,current}=report
   const release={agent,agent_version:current.agent_version}
-  const {preview,error}=useDiscoveryPreview(agent==='unknown'||!current.stats.total?undefined:release)
   const plan=preview?.plan,activity=preview?.activity
   const history=tasks.filter(t=>t.agent_versions?.some(a=>a.key===agent&&a.agent_version===current.agent_version))
   useEffect(()=>{
@@ -57,11 +75,7 @@ export default function ReleaseActions({report,tasks}:{report:TrackingReport;tas
     {current.stats.total?<a href={releaseLink('quality',agent,current.agent_version)} className="secondary">质量跟踪</a>:null}
     {error?<span role="alert" className="error-inline">{error}</span>:null}
     {activity?.candidate_id?<a className="secondary" href={discoveryLink(activity.candidate_id)}>查看候选清单</a>:null}
-    {activity?.active_id?<a className="primary" href={discoveryLink(activity.active_id)}>正在挖掘，查看进度</a>:
-      activity?.retry_id?<a className="primary" href={discoveryLink(activity.retry_id)}>查看失败并重试</a>:
-      plan?.affected?<><span className="release-origin">{plan.base_id?changes(plan):''}</span>
-        <a className="primary" href={createLink(release)}>{planLabel(plan)}（{plan.affected}）</a></>:
-      plan?.base_id?<span className="discovery-current"><CheckCircle2 size={16}/>已是最新</span>:null}
+    <DiscoveryAction report={report} preview={preview}/>
     {plan?.base_id&&!activity?.active_id&&preview?.included?<ActionMenu label="更多挖掘操作" caption="更多">
       {!plan.affected?<button onClick={()=>setChoosing(true)}>局部重新归组</button>:null}
       <a href={createLink(release,'rebuild')}>全量重建</a>

@@ -61,11 +61,41 @@ it('starts with the business and diagnosis handoff and never makes up problems f
   expect(await screen.findByText('还没有可归组的失败诊断')).toBeTruthy()
   expect(screen.getByRole('link',{name:'核对质检建议'}).getAttribute('href')).toContain('/inspections/inspection?trace=check')
   expect(screen.getByRole('button',{name:'新建轨迹诊断（1）'})).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'1 条失败未归组'}))
-  expect(screen.getByText('还没有可用的失败诊断。')).toBeTruthy()
-  expect(screen.getByText('待分析的订单')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'返回问题列表'}))
+  expect(screen.getByRole('link',{name:'查看诊断进度'}).getAttribute('href')).toBe('#/quality?agent=agenthash&agent_version=')
+  expect(screen.queryByRole('link',{name:/开始共性挖掘/})).toBeNull()
+  expect(screen.queryByText('去标注版本')).toBeNull()
   expect(screen.queryByText('生成改进建议')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
+const createPath='#/issues/new?agent=agenthash&agent_version=v1.0&mode=update'
+it.each([
+  {label:'开始共性挖掘',href:createPath,base_id:null,affected:1,activity:{}},
+  {label:'更新共性问题',href:createPath,base_id:'d',affected:1,activity:{}},
+  {label:'正在挖掘，查看进度',href:'#/issues/running',base_id:null,affected:1,activity:{active_id:'running'}},
+  {label:'查看失败并重试',href:'#/issues/retry',base_id:null,affected:1,activity:{retry_id:'retry'}},
+  {label:'查看挖掘记录',href:'#/issues/d',base_id:'d',affected:0,activity:{}},
+])('offers $label inside the discovery step using the same release preview as the header',async({label,href,base_id,affected,activity})=>{
+  history.replaceState(null,'','#/issues')
+  const version={name:'v1.0',count:1}
+  vi.mocked(api).mockImplementation(async path=>{
+    if(path==='/tasks?kind=discovery')return []
+    if(path==='/quality/report')return {
+      agents:[{key:'agenthash',name:'客服',count:1,versions:[version]}],agent:'agenthash',issues:[],
+      current:{name:version.name,agent_version:version.name,stats:{total:1,unknown:0,failed:1,succeeded:0},
+        rows:[{id:'t1',job_id:'j1',eligible:true,analysis:'未查证金额',outcome:'failed',issues:[],discovery_id:affected?null:base_id}]}}
+    if(path==='/discovery-tasks/preview')return {plan:{base_id,mode:'update',affected,added:affected},activity,included:1}
+    return {}
+  })
+  render(<App/>)
+  const step=within((await screen.findByRole('heading',{name:'共性挖掘'})).parentElement!)
+  expect((await step.findByRole('link',{name:label})).getAttribute('href')).toBe(href)
+  const scope=within(screen.getByRole('region',{name:'问题范围'}))
+  expect(scope.getAllByRole('combobox')).toHaveLength(2)
+  expect(scope.queryByRole('link')).toBeNull()
+  expect(scope.queryByText(/条业务失败|条有效诊断|条已挖掘|条失败未归组/)).toBeNull()
+  if(label==='开始共性挖掘')expect(screen.getByRole('link',{name:'开始共性挖掘（1）'}).getAttribute('href')).toBe(href)
+  expect(vi.mocked(api).mock.calls.filter(([path])=>path==='/discovery-tasks/preview')).toHaveLength(1)
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -94,8 +124,10 @@ it.each(['#/issues','#/issues/d'])('does not open any singleton by default in %s
   expect(await screen.findByRole('heading',{name:'暂未发现共性问题'})).toBeTruthy()
   expect(screen.queryByRole('region',{name:'问题详情'})).toBeNull()
   expect(screen.queryByText(single.label)).toBeNull()
-  expect(screen.getByRole('button',{name:/1 条.*未归组/})).toBeTruthy()
-  if(hash==='#/issues')expect(vi.mocked(api).mock.calls.some(([path])=>path==='/discovery-tasks/d')).toBe(false)
+  if(hash==='#/issues'){
+    expect(screen.queryByRole('button',{name:/未归组/})).toBeNull()
+    expect(vi.mocked(api).mock.calls.some(([path])=>path==='/discovery-tasks/d')).toBe(false)
+  }else expect(screen.getByRole('button',{name:'1 条未归组'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:/2 个单例.*1 个高优先级.*查看单例/}))
   expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
   expect(screen.getByText('核对业务偏差与步骤原文').closest('details')?.open).toBe(false)

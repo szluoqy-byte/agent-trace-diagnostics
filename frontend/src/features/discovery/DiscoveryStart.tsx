@@ -3,8 +3,10 @@ import {inspectionPath,openInspection} from '../inspections/inspections'
 import {releaseLink} from '../traces/versions'
 import type {TrackingReport} from '../quality/quality'
 import {isAnalyzing,libraryLimit,openLibraryTask} from '../traces/libraryState'
+import {DiscoveryAction} from './ReleaseActions'
+import type {ReleasePreview} from './release'
 
-export default function DiscoveryStart({report}:{report:TrackingReport}){
+export default function DiscoveryStart({report,preview}:{report:TrackingReport;preview?:ReleasePreview}){
   const {rows,stats,agent_version}=report.current
   const choice=<a href={releaseLink('library',report.agent,agent_version)}>在轨迹库选择（最多 {libraryLimit} 条）</a>
   const tracking=releaseLink('quality',report.agent,agent_version)
@@ -42,7 +44,7 @@ export default function DiscoveryStart({report}:{report:TrackingReport}){
           <Layers3 size={22}/><h3>共性挖掘</h3>
           <strong>{ready.length} 条可用于归组</strong>
           <p>按触发条件、出错行为和改动位置归组。至少两条诊断支持的问题列为共性问题，单例单独展示。</p>
-          {ready.length?<span className="muted">{assessed?'已完成挖掘':'从页面上方开始挖掘'}</span>:
+          {ready.length?<DiscoveryAction report={report} preview={preview} inline/>:
             <a href={tracking}>查看诊断进度</a>}
         </div>
       </div>

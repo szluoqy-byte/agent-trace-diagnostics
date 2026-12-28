@@ -20,7 +20,7 @@ export type Publication={
   applicable?:boolean;missing_base?:boolean
   diff?:{issues:IssueChange[];unassigned_before:number;unassigned_after:number}
 }
-type ReleasePreview=Preview & {plan:Plan;activity:{active_id?:string;retry_id?:string;candidate_id?:string}}
+export type ReleasePreview=Preview & {plan:Plan;activity:{active_id?:string;retry_id?:string;candidate_id?:string}}
 
 export function useDiscoveryPreview(request?:Request):{preview?:ReleasePreview;error?:string}{
   const {version}=useWorkspace()
