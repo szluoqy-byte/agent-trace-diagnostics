@@ -203,7 +203,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
               onClick={()=>setOutcomeEdit({targets:currentSelection,batch:true})}><SquarePen size={15}/>批量补充业务结果</button>:null}
             <button type="button" disabled={selectionBusy} onClick={()=>setEditing(currentSelection)}><Layers size={15}/>批量设置版本</button>
             <button type="button" disabled={selectionBusy||overLimit} onClick={()=>openQuality(currentSelection.map(row=>row.id))}>
-              <ChartNoAxesCombined size={15}/>质量跟踪</button>
+              <ChartNoAxesCombined size={15}/>质量看板</button>
             <DeleteRecords records={currentSelection.map(row=>({id:row.id,name:row.title}))} kind="trace" disabled={selectionBusy} onDeleted={removeSelection}/>
           </ActionMenu>
           <NewTask disabled={selectionBusy||overLimit} diagnosisBlock={diagnosisBlock} fromSelection={{

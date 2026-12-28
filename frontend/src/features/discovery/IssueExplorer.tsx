@@ -1,10 +1,8 @@
 import {useLayoutEffect,useRef,type ReactNode} from 'react'
 import {ChevronRight,Files,Layers3,Search} from 'lucide-react'
 import Tabs from '../../components/Tabs'
-
-const rank={high:0,medium:1,low:2}
-const pageSize=10
-export const priority={high:'高优先级',medium:'中优先级',low:'低优先级'}
+import {filterIssues,pageSize,priority} from './issueList'
+export {priority} from './issueList'
 
 type Row={key:string;label:string;count:number;priority:keyof typeof priority;meta?:string}
 type Selection={issue:string;q:string;priority:string}
@@ -32,10 +30,8 @@ export default function IssueExplorer<T extends Row>({issues,params,update,detai
   const view=singles?'single':'common'
   const rows=singles?single:common
   const search=params.get('q')??''
-  const query=search.trim().toLowerCase()
   const level=params.get('priority')??''
-  const shown=rows.filter(i=>(!level||i.priority===level)&&i.label.toLowerCase().includes(query))
-    .sort((a,b)=>rank[a.priority]-rank[b.priority]||b.count-a.count)
+  const shown=filterIssues(rows,search,level)
 
   // The selected issue anchors the page, including links from a report or a recommendation.
   const index=target?Math.max(0,shown.indexOf(target)):0
@@ -81,7 +77,7 @@ export default function IssueExplorer<T extends Row>({issues,params,update,detai
           </button>)}
         </div>
         <footer className="discovery-list-footer">
-          <span aria-live="polite">{query||level?'匹配 '+shown.length+' 个问题':singles?
+          <span aria-live="polite">{search.trim()||level?'匹配 '+shown.length+' 个问题':singles?
             '高优先级 '+shown.filter(i=>i.priority==='high').length+' 个':
             '覆盖 '+shown.reduce((n,i)=>n+i.count,0)+' 条失败轨迹'}</span>
           {pages>1?<nav aria-label="问题分页">

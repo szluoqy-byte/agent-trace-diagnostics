@@ -1,6 +1,6 @@
 # 天罗智能轨迹诊断系统架构
 
-天罗帮助业务与研发团队从真实执行记录中定位可验证的问题。轨迹库按入口 Agent 和 Agent 版本组织执行记录，保留业务方的验收结论，缺少分析时可先做结果质检。轨迹诊断对失败定位原因，对成功评估过程。共性挖掘独立处理有效的失败诊断，固定每组的成员和关键步骤证据。改进建议与质量跟踪引用同一组问题。团队在外部完成改动，导入新的执行记录验证效果。
+天罗帮助业务与研发团队从真实执行记录中定位可验证的问题。轨迹库按入口 Agent 和 Agent 版本组织执行记录，保留业务方的验收结论，缺少分析时可先做结果质检。轨迹诊断对失败定位原因，对成功评估过程。共性挖掘独立处理有效的失败诊断，固定每组的成员和关键步骤证据。改进建议与质量看板引用同一组问题。团队在外部完成改动，导入新的执行记录验证效果。
 
 ## 系统全景
 
@@ -10,9 +10,9 @@ flowchart LR
     Model["OpenAI 兼容模型服务"]
 
     subgraph Tianluo["天罗智能轨迹诊断"]
-        Workbench["工作台与 API<br/>轨迹库 · 分析任务 · 共性问题 · 质量跟踪"]
+        Workbench["工作台与 API<br/>轨迹库 · 分析任务 · 共性问题 · 质量看板"]
         Northbound["北向批量导入 API"]
-        Quality["质量跟踪<br/>业务结果、问题复现与版本对比"]
+        Quality["质量看板<br/>业务结果、问题复现与版本对比"]
         Adapter["适配器注册与来源证据读取"]
         Inspection["结果质检任务<br/>业务分析优先 · 业务判定建议与验收分析"]
         Analysis["轨迹诊断任务<br/>失败根因诊断 · 综合分析 · 成功过程评估"]
@@ -175,17 +175,17 @@ GDEClaw 步骤通过原始事件单独读取性能指标供工作台展示。诊
 
 建议以生效清单中选定的问题为输入，创建、启动和重试时核对来源、Agent 版本、原诊断、复核及业务记录。按成员、证据、优先级及归组依据关联仍适用的已生成建议，变更后提示更新。原诊断删除后，已保存的报告仍保留节选并关闭无效跳转。删除挖掘任务会清除其索引和发布状态，历史报告不会被自动提升为当前结果。历史合并式改进建议任务沿用旧协议，不能写入问题索引。
 
-### 版本归属与质量跟踪
+### 版本归属与质量看板
 
 [入口身份识别](../backend/tracelens/trajectories/agent_identity.py)沿用原来的稳定 Agent 标识，另读明确上报的版本名。导入预览按轨迹指纹登记用户填写的版本，[版本存储](../backend/tracelens/storage/versions.py)在轨迹上维护可更正的 `agent_version`。导入时间、文件、任务、模型和验收标准均不定义 Agent 版本。版本元数据不参与轨迹去重、业务修订号与诊断输入计算。原始归档保持不变。版本列表由现有轨迹汇总，避免维护另一份可能失真的发布清单。
 
-[共性问题](../frontend/src/features/discovery/VersionIssues.tsx)与[质量跟踪](../frontend/src/features/quality/QualityWorkspace.tsx)共用[质量接口](../backend/tracelens/api/quality.py)。选择任务或一组轨迹只能定位所属版本。页面读取此 Agent 该版本的完整集合，避免用一组失败样本代替业务成功率的分母。未标注单独展示。读取、关注和比较不调用模型，用户启动分析时才入队。
+[共性问题](../frontend/src/features/discovery/VersionIssues.tsx)与[质量看板](../frontend/src/features/quality/QualityWorkspace.tsx)共用[质量接口](../backend/tracelens/api/quality.py)。选择任务或一组轨迹只能定位所属版本。页面读取此 Agent 该版本的完整集合，避免用一组失败样本代替业务成功率的分母。未标注单独展示。读取、关注和比较不调用模型，用户启动分析时才入队。
 
 版本总览和[单次挖掘报告](../frontend/src/features/discovery/IssueBoard.tsx)共用[问题列表](../frontend/src/features/discovery/IssueExplorer.tsx)，分别按当前有效成员和任务快照中的成员数区分共性问题与单例。单例按需展开，避免单次异常被当作重复故障。跨页面引用仍按原问题标识定位。
 
 [质量投影](../backend/tracelens/quality/projection.py)分开业务判定、质检建议、诊断和过程质量证据。[问题关联](../backend/tracelens/storage/quality_issues.py)只查当前生效的成员，逐条匹配轨迹、Agent、版本、诊断、复核记录与证据指纹。业务更正、驳回或移出版本后立即从实时计数中排除，成员不完整时提醒更新。历史报告仍保留当时的证据和引用。
 
-[版本对比](../backend/tracelens/quality/comparison.py)限制在同一个已识别 Agent 的两个不同具名版本，检查样本重叠和验收标准，只按唯一匹配的用例计算前后变化。未参与历史问题比对的轨迹不计为未命中。[本地存储](../backend/tracelens/storage/quality.py)保留 Agent 验收标准与问题关注。升级时保留已有历史摘要的离线副本，解除旧引用，不根据历史标题推断版本。操作和指标见[质量跟踪与版本验证](quality-tracking.md)。
+[版本对比](../backend/tracelens/quality/comparison.py)限制在同一个已识别 Agent 的两个不同具名版本，检查样本重叠和验收标准，只按唯一匹配的用例计算前后变化。未参与历史问题比对的轨迹不计为未命中。[本地存储](../backend/tracelens/storage/quality.py)保留 Agent 验收标准与问题关注。升级时保留已有历史摘要的离线副本，解除旧引用，不根据历史标题推断版本。操作和指标见[质量看板与版本验证](quality-tracking.md)。
 
 ## 部署与数据边界
 
@@ -238,7 +238,7 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 | `backend/tracelens/observability.py`、`log_query.py` | 统一运行日志的字段、关联标识、跨进程轮转和本机查询。 |
 | `backend/tracelens/workflows/`、`storage/` | 工作流管理队列、共性挖掘和建议生成。存储层管理 SQLite、任务、问题索引、报告及删除规则。 |
 | `backend/tracelens/_vendor/` | 保存固定的上游实现、许可证与完整性清单。工作台接入代码放在各引擎目录。 |
-| `frontend/src/features/` | 按轨迹、诊断、任务、结果质检、共性问题、质量跟踪、改进建议、模式分析、Playground 和设置组织页面、局部组件与测试。轨迹库与分析任务共用[新建任务菜单](../frontend/src/features/tasks/TaskControls.tsx)。轨迹库负责传递所选范围和诊断限制，分析任务页提供独立创建入口。 |
+| `frontend/src/features/` | 按轨迹、诊断、任务、结果质检、共性问题、质量看板、改进建议、模式分析、Playground 和设置组织页面、局部组件与测试。轨迹库与分析任务共用[新建任务菜单](../frontend/src/features/tasks/TaskControls.tsx)。轨迹库负责传递所选范围和诊断限制，分析任务页提供独立创建入口。 |
 | `frontend/src/components/` | [操作菜单](../frontend/src/components/ActionMenu.tsx)统一处理定位与键盘焦点。[表格选择](../frontend/src/components/TableSelection.tsx)区分本页和跨页范围，管理跨页请求与取消，供列表和轨迹选择器复用。全局样式放在 `frontend/src/styles/`。 |
 | `backend/tests/`、`backend/tracelens/evaluation/`、`scripts/` | 后端回归测试独立于业务代码。离线评估模块负责样例及评分，脚本保留启动和评估命令入口。 |
 
@@ -258,7 +258,7 @@ GDEClaw 优先读取该调用的原生请求，分字段采集时按该调用的
 
 ## 维护入口
 
-- [质量跟踪与版本验证](quality-tracking.md)
+- [质量看板与版本验证](quality-tracking.md)
 
 架构文档随组件职责、轨迹契约、引用关系或部署边界的变化更新。RSI 在在线队列之外运行，通过固定数据分区和独立标注评估 TrajDebug。
 

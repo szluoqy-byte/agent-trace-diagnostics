@@ -157,9 +157,9 @@ flowchart LR
 
 置信度取自综合分析对各候选的评估，顺序不限。Fast 单路仍待复核，历史参考引擎不计入支持数。仅有纯文本结论的旧一致报告保留原有免复核判断。[复核策略回归](../../backend/tests/test_review_policy.py)和[补充证据回归](../../backend/tests/test_review_evidence.py)覆盖同分选步、引用位置、委托歧义、快照、筛选统计、导出、人工覆盖与恢复。
 
-- [共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)独立核对最终关键步骤。综合分析或任一已完成引擎的引文标记为原文匹配且能在该步诊断输入中找到时，AI 归因可纳入。仅有压缩文本、其他步骤的引文或无法回查的文本均不够。人工确认或修改的结论优先，允许从所选步骤提取原文节选，驳回仍排除。免复核的分歧结论标记为 `ai`，一致结论为 `ai_agreed`，仍待核对的多路结论为 `ai_unsettled`。复核原因只供界面和报告展示。预览、核验和解释均不增加模型调用。历史失败模式分析沿用原复核要求。[共性挖掘回归](../../backend/tests/test_discovery.py) · [质量跟踪回归](../../backend/tests/test_quality.py)
-- [质量跟踪投影](../../backend/tracelens/quality/projection.py)分开统计质检、有效归因、核验疑点与过程质量。实时视图会过滤过期判断和已驳回的归因。两侧分别按 Agent 和版本读取有效证据。已保存的挖掘报告保留原成员和步骤。
-- [共性挖掘](../feedback.md)位于诊断和可选复核之后。TrajDebug-S、AgentDebugX-S、CHIEF-S 产生的有效失败诊断可作为同一 Agent 的同一版本内的分组证据。[版本清单](../../backend/tracelens/storage/discovery_releases.py)核对全部有效诊断。用户启动后，默认只对新增、内容变化和相关的未归组证据调用模型。仅更新引用或移除失效成员时本地同步。局部重新归组、全量重建结果须核对后发布。[版本更新回归](../../backend/tests/test_discovery_releases.py)覆盖单例升级、撤销、重试保护和发布恢复。[共性挖掘输入](../../backend/tracelens/workflows/discovery/scope.py)只对采用综合结论且关键步骤一致的 AI 诊断附加事件链摘要，按步骤回查每个事件的匹配引文。人工结论不带入原综合事件链。验收偏差不进入分组请求。改进建议任务只针对选定的问题调用模型。质量跟踪按成员引用问题，不触发模型。TRACE-S 过程评分和质检风险不作为失败根因。
+- [共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)独立核对最终关键步骤。综合分析或任一已完成引擎的引文标记为原文匹配且能在该步诊断输入中找到时，AI 归因可纳入。仅有压缩文本、其他步骤的引文或无法回查的文本均不够。人工确认或修改的结论优先，允许从所选步骤提取原文节选，驳回仍排除。免复核的分歧结论标记为 `ai`，一致结论为 `ai_agreed`，仍待核对的多路结论为 `ai_unsettled`。复核原因只供界面和报告展示。预览、核验和解释均不增加模型调用。历史失败模式分析沿用原复核要求。[共性挖掘回归](../../backend/tests/test_discovery.py) · [质量看板回归](../../backend/tests/test_quality.py)
+- [质量看板投影](../../backend/tracelens/quality/projection.py)分开统计质检、有效归因、核验疑点与过程质量。实时视图会过滤过期判断和已驳回的归因。两侧分别按 Agent 和版本读取有效证据。已保存的挖掘报告保留原成员和步骤。
+- [共性挖掘](../feedback.md)位于诊断和可选复核之后。TrajDebug-S、AgentDebugX-S、CHIEF-S 产生的有效失败诊断可作为同一 Agent 的同一版本内的分组证据。[版本清单](../../backend/tracelens/storage/discovery_releases.py)核对全部有效诊断。用户启动后，默认只对新增、内容变化和相关的未归组证据调用模型。仅更新引用或移除失效成员时本地同步。局部重新归组、全量重建结果须核对后发布。[版本更新回归](../../backend/tests/test_discovery_releases.py)覆盖单例升级、撤销、重试保护和发布恢复。[共性挖掘输入](../../backend/tracelens/workflows/discovery/scope.py)只对采用综合结论且关键步骤一致的 AI 诊断附加事件链摘要，按步骤回查每个事件的匹配引文。人工结论不带入原综合事件链。验收偏差不进入分组请求。改进建议任务只针对选定的问题调用模型。质量看板按成员引用问题，不触发模型。TRACE-S 过程评分和质检风险不作为失败根因。
 
 [专项测试](../../backend/tests/test_quality.py)覆盖引用缺口、后续异常、可能恢复、输入中的错误示例、人工覆盖、观察覆盖数、历史兼容以及诊断准入。[跨任务测试](../../backend/tests/test_discovery.py)覆盖同组引用、过期与驳回、跨批次匹配和未完成分组重试。[前端回归](../../frontend/src/features/quality/QualityWorkspace.test.tsx)验证证据跳转、进入任务范围、标准和版本对比。
 

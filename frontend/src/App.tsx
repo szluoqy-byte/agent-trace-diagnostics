@@ -92,7 +92,7 @@ export default function App(){
       <a href={menuLink('library')} aria-current={!settingsPage&&libraryActive?'page':undefined}>轨迹库</a>
       <a href="#/tasks" aria-current={!settingsPage&&parts[0]==='tasks'?'page':undefined}>分析任务</a>
       <a href={menuLink('issues')} aria-current={!settingsPage&&issues?'page':undefined}>共性问题</a>
-      <a href={menuLink('quality')} aria-current={!settingsPage&&quality?'page':undefined}>质量跟踪</a>
+      <a href={menuLink('quality')} aria-current={!settingsPage&&quality?'page':undefined}>质量看板</a>
       <a href="#/playground" aria-current={!settingsPage&&url.pathname==='/playground'?'page':undefined}>Playground</a>
       <div className="ws-sidebar-bottom">
         <a href="#/settings" aria-label="系统设置" aria-current={settingsPage?'page':undefined} onClick={event=>{
@@ -105,7 +105,7 @@ export default function App(){
   {settingsPage?<SystemSettings onBack={settingsBack?closeSettings:undefined} initialPurpose={page==='playground'?'playground':'diagnosis'}/>:null}
   {!settingsPage||settingsBack?<div hidden={settingsPage} className={!settingsPage&&fitPage?'ws-fit-route':undefined}>
   {workspaceState?.qualityBack?.startsWith('#/quality')?<div className="ws-breadcrumb"><a href={workspaceState.qualityBack}
-    onClick={event=>{event.preventDefault();history.back()}}>← 返回质量跟踪</a></div>:null}
+    onClick={event=>{event.preventDefault();history.back()}}>← 返回质量看板</a></div>:null}
   {workspaceState?.discoveryBack?.startsWith('#/issues')?<div className="ws-breadcrumb"><a href={workspaceState.discoveryBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回共性问题</a></div>:null}
   {issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>
@@ -113,7 +113,7 @@ export default function App(){
     issues&&id&&parts[2]==='traces'&&parts[3]?<ImprovementEvidence discover id={id} traceId={parts[3]} params={url.searchParams}/>:
     issues?<Suspense fallback={<p role="status">正在读取共性问题…</p>}>
       <DiscoveryWorkspace id={id} params={url.searchParams}/>
-    </Suspense>:quality?<Suspense fallback={<p role="status">正在加载质量跟踪…</p>}>
+    </Suspense>:quality?<Suspense fallback={<p role="status">正在加载质量看板…</p>}>
     <QualityWorkspace params={url.searchParams} ids={workspaceState?.qualitySelection??[]}/>
   </Suspense>:inspections&&patternId?<Suspense fallback={<p role="status">正在加载结果质检…</p>}>
     {patternId==='new'?<InspectionCreate key={url.search} source={url.searchParams.get('source')} selection={workspaceState?.inspection} onCreated={clearLibrarySelection}/>:

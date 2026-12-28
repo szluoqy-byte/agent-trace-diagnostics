@@ -93,7 +93,7 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
   const successOnly=task.input_count>0&&task.counts.business_succeeded===task.input_count
   const mode=(run?.config.diagnosis_mode as DiagnosisMode|undefined)??'trajdebug'
   return <><div className="ws-breadcrumb"><a href="#/tasks">分析任务</a><span>/</span><span>{taskKindNames.diagnosis}</span>
-    <a href={trackTask(id)} title="查看所属 Agent 版本的业务结果与最新诊断">质量跟踪</a></div>
+    <a href={trackTask(id)} title="查看所属 Agent 版本的业务结果与最新诊断">质量看板</a></div>
     <div className="ws-heading">
       <div className="ws-heading-title ws-task-title"><h1 title={task.name}>{displayTaskName(task.name)}</h1><Badge value={run?.status??task.status}/></div>
       <div className="ws-actions">

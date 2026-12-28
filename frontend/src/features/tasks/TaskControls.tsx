@@ -72,7 +72,7 @@ export function PromptLanguage({value,onChange}:{value:Language;onChange:(langua
 
 function backLabel(back?:string) {
   if(!back)return '返回分析任务'
-  if(back.startsWith('#/quality'))return '返回质量跟踪'
+  if(back.startsWith('#/quality'))return '返回质量看板'
   if(back.startsWith('#/tasks/inspections/'))return '返回'+taskKindNames.inspection
   if(back.startsWith('#/tasks/'))return '返回'+taskKindNames.diagnosis
   if(back.startsWith('#/issues/'))return '返回'+taskKindNames.discovery

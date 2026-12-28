@@ -33,12 +33,12 @@ function sample():TrackingReport{
     issues:[{key:issue.key,label:issue.label,agent:'agent-a',agent_name:'客服',discovery_id:'d',priority:'high',member_count:2,count:1,previous:0,observed:3,previous_observed:0,followed:false}],comparison:null}
 }
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
-async function show(report=sample()){
-  history.replaceState({qualitySelection:['a','b','c']},'','#/quality?source=selection')
+async function show(report=sample(),query=''){
+  history.replaceState({qualitySelection:['a','b','c']},'','#/quality?source=selection'+query)
   vi.mocked(api).mockImplementation(async path=>path==='/quality/report'?report:path.startsWith('/quality/standard')?
     {standard:'原要求',revision:2}:{})
   render(<App/>)
-  await screen.findByRole('heading',{name:'质量跟踪'})
+  await screen.findByRole('heading',{name:'质量看板'})
 }
 
 it('keeps recommendations separate and resumes the correct inspection without exposing selected ids in the URL',async()=>{
@@ -59,7 +59,12 @@ it('keeps recommendations separate and resumes the correct inspection without ex
 
 it('follows the Agent issue and switches between releases without extra inputs',async()=>{
   await show()
+  expect(screen.getByText('暂未发现共性问题')).toBeTruthy()
+  expect(screen.queryByRole('link',{name:'管理版本轨迹'})).toBeNull()
+  fireEvent.click(button('更多质量看板操作'))
   expect(screen.getByRole('link',{name:'管理版本轨迹'}).getAttribute('href')).toBe('#/library?agent=agent-a&agent_version=v2&period=all')
+  fireEvent.click(button('更多质量看板操作'))
+  fireEvent.click(screen.getByRole('tab',{name:'单例问题（1个）'}))
   vi.mocked(put).mockResolvedValue({followed:true})
   fireEvent.click(button('关注未核对回执'))
   expect(put).toHaveBeenCalledWith('/quality/follow',{agent:'agent-a',signal:'issue-a',label:'未核对回执',follow:true})
@@ -80,6 +85,7 @@ it('shows a regression directly and distinguishes missing coverage from zero occ
   r.baseline=version('v1',[row('prev','succeeded')])
   r.comparison={comparable:true,overlap:0,reasons:[],pairs:[{current:'a',baseline:'prev',basis:'goal_key'}]}
   await show(r)
+  fireEvent.click(screen.getByRole('tab',{name:'单例问题（1个）'}))
   expect(screen.getByText('未分析')).toBeTruthy()
   fireEvent.click(button('查看回退'))
   expect(button('成功转失败 1')).toBeTruthy()
@@ -89,6 +95,7 @@ it('shows a regression directly and distinguishes missing coverage from zero occ
   expect(dialog.getByText('业务失败')).toBeTruthy()
   expect(dialog.queryByText('编辑业务结果')).toBeNull()
   expect(dialog.getByText(/配对依据为任务要求一致/)).toBeTruthy()
+  expect(reportMarkdown(r)).toContain('# 质量看板 · 客服')
   expect(reportMarkdown(r)).toContain('## 优先核对的回退用例')
   expect(reportMarkdown(r)).toContain('成功转失败')
   r.comparison.comparable=false
@@ -108,7 +115,7 @@ it('opens the selected trace evidence from the task requirement',async()=>{
 
 it('edits an agent standard with revision checks without creating an inspection',async()=>{
   await show()
-  fireEvent.click(button('更多质量跟踪操作'))
+  fireEvent.click(button('更多质量看板操作'))
   fireEvent.click(button('验收标准'))
   const field=await screen.findByDisplayValue('原要求')
   fireEvent.change(field,{target:{value:'以最终到账回执为准。'}})
@@ -148,6 +155,106 @@ it('compares issue membership only on matched executions and separates missing e
   expect(reportMarkdown(r)).toContain('1 组复现')
   r.comparison.comparable=false
   expect(verification(r,issue)).toBe('')
+})
+
+function manyIssues(){
+  const r=sample(),single=r.issues[0]
+  const groups=Array.from({length:12},(_,n)=>({...single,key:'k'+n,label:'退款核对 '+n,
+    count:n===0?9:2,priority:n===0?'low' as const:'high' as const,followed:n===1}))
+  r.issues=[...groups,single]
+  r.current=version('v2',groups.flatMap(i=>Array.from({length:i.count},(_,n)=>row(i.key+'-'+n,'failed',{
+    issues:[{...r.current.rows[0].issues[0],key:i.key,label:i.label}],
+  }))).concat(r.current.rows))
+  return r
+}
+
+it('groups by current hits, prioritizes high risk, remembers filters and releases selection when switching tabs',async()=>{
+  await show(manyIssues())
+  const list=within(screen.getByRole('region',{name:'诊断问题'}))
+  const common=list.getByRole('tab',{name:'共性问题（12个）'})
+  expect(common.getAttribute('aria-selected')).toBe('true')
+  expect(list.getAllByRole('button',{name:/^关注退款|^取消关注退款/})).toHaveLength(10)
+  expect(list.queryByText('退款核对 0')).toBeNull()
+  const pager=within(list.getByRole('navigation',{name:'问题分页'}))
+  fireEvent.click(pager.getByRole('button',{name:'下一页'}))
+  fireEvent.click(button(/^退款核对 0 /))
+  expect(screen.getByText('当前版本 9 / 34 条')).toBeTruthy()
+  fireEvent.click(list.getByRole('tab',{name:'单例问题（1个）'}))
+  expect(screen.getByText('当前版本 34 / 34 条')).toBeTruthy()
+  expect(list.getByText('未核对回执')).toBeTruthy()
+  fireEvent.keyDown(list.getByRole('tab',{name:'单例问题（1个）'}),{key:'ArrowLeft'})
+  expect(document.activeElement).toBe(common)
+  expect(list.getByText('2 / 2')).toBeTruthy()
+  fireEvent.change(list.getByLabelText('搜索问题标题'),{target:{value:' 核对 0 '}})
+  expect(list.getByText('匹配 1 个问题')).toBeTruthy()
+  fireEvent.change(list.getByLabelText('问题优先级'),{target:{value:'high'}})
+  expect(list.getByText('没有符合筛选条件的共性问题')).toBeTruthy()
+  fireEvent.click(button('清除问题筛选'))
+  fireEvent.click(list.getByLabelText('仅看已关注'))
+  expect(list.getByText('匹配 1 个问题')).toBeTruthy()
+  expect(list.getByText('退款核对 1')).toBeTruthy()
+  expect(vi.mocked(api).mock.calls.filter(([path])=>path==='/quality/report')).toHaveLength(1)
+})
+
+it('locates a linked issue on its actual page even when the URL points at another category',async()=>{
+  await show(manyIssues(),'&view=single&issue=k0')
+  expect(screen.getByRole('tab',{name:'共性问题（12个）'}).getAttribute('aria-selected')).toBe('true')
+  expect(button(/^退款核对 0 /).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('当前版本 9 / 34 条')).toBeTruthy()
+})
+
+it('separates baseline-only and previously followed issues from the current groups',async()=>{
+  const r=sample(),single=r.issues[0]
+  const old={...single,key:'old',label:'缺少签收单',count:0,previous:1,previous_observed:1}
+  r.issues.push(old,{...old,key:'past',label:'历史漏查',followed:true,previous:0,observed:0,previous_observed:0})
+  r.baseline=version('v1',[row('before','failed',{issues:[{...r.current.rows[0].issues[0],key:'old'}]})])
+  await show(r,'&focus=old')
+  expect(screen.getByRole('tab',{name:'历史问题（2个）'}).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab',{name:'单例问题（1个）'})).toBeTruthy()
+  expect(button(/^缺少签收单 .*仅基准命中.*0% 0 \/ 3/)).toBeTruthy()
+  expect(button(/^历史漏查 .*历史关注.*未分析/)).toBeTruthy()
+  fireEvent.click(button(/^缺少签收单 /))
+  expect(button('查看证据 核对退款金额 before')).toBeTruthy()
+  expect(screen.getByText('基准 1 / 1 条')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab',{name:'单例问题（1个）'}))
+  expect(screen.getByText('当前版本 3 / 3 条')).toBeTruthy()
+})
+
+it('paginates filtered evidence and pairs without limiting totals, task scope or export to a page',async()=>{
+  const r=sample()
+  const rows=Array.from({length:13},(_,n)=>row('new'+n,'failed',{summary:n===1?'仅有受理号':'未返回凭证'}))
+  r.current=version('v2',rows)
+  r.baseline=version('v1',rows.map((_,n)=>row('old'+n,'succeeded')))
+  r.comparison={comparable:true,overlap:0,reasons:[],pairs:rows.map((row,n)=>({current:row.id,baseline:'old'+n,basis:'case_key'}))}
+  await show(r)
+  expect(button('新建轨迹诊断（13）')).toBeTruthy()
+  fireEvent.click(button('下一页'))
+  expect(screen.getByRole('cell',{name:'11'})).toBeTruthy()
+  const search=screen.getByLabelText('搜索任务要求或证据摘要')
+  fireEvent.change(search,{target:{value:'受理号'}})
+  expect(screen.getByText('当前版本 1 / 13 条')).toBeTruthy()
+  expect(button('新建轨迹诊断（1）')).toBeTruthy()
+  expect(button('查看证据 核对退款金额 new1')).toBeTruthy()
+  expect(decodeURIComponent(location.hash)).not.toContain('受理号')
+  expect(reportMarkdown(r)).toContain('核对退款金额 new12')
+  fireEvent.click(button('查看回退'))
+  expect(button('成功转失败 13')).toBeTruthy()
+  fireEvent.click(button('下一页'))
+  expect(button('并排查看 核对退款金额 new12')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('搜索两版任务要求'),{target:{value:'OLD2'}})
+  expect(button('并排查看 核对退款金额 new2')).toBeTruthy()
+  expect(screen.queryByRole('navigation',{name:'用例分页'})).toBeNull()
+  expect(button(/轨迹总数 13/)).toBeTruthy()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('starts mining the whole version from the issues panel without a preliminary task',async()=>{
+  const r=sample()
+  r.issues=[]
+  r.current=version('v2',[row('a','failed',{eligible:true,job_id:'done'})])
+  await show(r)
+  expect(screen.getByRole('link',{name:'开始共性挖掘'}).getAttribute('href')).toBe('#/issues/new?agent=agent-a&agent_version=v2&mode=update')
+  expect(post).not.toHaveBeenCalled()
 })
 
 it('lets the user visit the proposed step and the later execution error',()=>{

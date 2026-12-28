@@ -1,5 +1,5 @@
 import {useWorkspace} from '../../workspace'
-import {agentName,releaseLink,unversioned} from '../traces/versions'
+import {agentName,unversioned} from '../traces/versions'
 import type {TrackingReport} from './quality'
 import {useReport} from './useReport'
 import './quality.css'
@@ -36,7 +36,7 @@ export function VersionScope({report,compare=false}:{report:TrackingReport;compa
     go('/'+page+'?'+next)
   }
   if(!selected)return null
-  return <section className="ws-surface release-scope" aria-label={compare?'跟踪范围':'问题范围'}>
+  return <section className="ws-surface release-scope" aria-label={compare?'看板范围':'问题范围'}>
     <label>Agent<select aria-label="Agent" value={agent} title={selected.name}
       onChange={e=>{const item=agents.find(a=>a.key===e.target.value)!;navigate(item.key,item.versions[0].name)}}>
       {agents.map(a=><option value={a.key} key={a.key}>{agentName(agents,a.key)} · {a.count} 条</option>)}
@@ -50,6 +50,5 @@ export function VersionScope({report,compare=false}:{report:TrackingReport;compa
       <option value="">{ready?'不对比':agent==='unknown'?'需要可识别的 Agent':!current.agent_version?'请先标注版本':'暂无其他版本'}</option>
       {choices.map(v=><option key={v.name} value={v.name}>{label(v)}</option>)}
     </select></label>:null}
-    {compare?<a href={releaseLink('library',agent,current.agent_version)}>{current.agent_version?'管理版本轨迹':'去标注版本'}</a>:null}
   </section>
 }

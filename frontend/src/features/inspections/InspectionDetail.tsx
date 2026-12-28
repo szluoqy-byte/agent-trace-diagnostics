@@ -142,7 +142,7 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
             {task.config?.engine?<> · <span>质检版本 {task.config.engine}</span></>:null}</p>
         </div>
         <div className="ws-actions">
-          <a className="secondary" href={trackTask(id)}>质量跟踪</a>
+          <a className="secondary" href={trackTask(id)}>质量看板</a>
           {sharedDiagnosis?<a className="primary" href={'#/tasks/'+diagnosis}>查看轨迹诊断</a>:null}
           {accepted.length>0&&adopted.length>1?<button className="secondary" disabled={busy}
             title="仅带入本任务已采纳、业务记录未变更且没有关联诊断的可分析轨迹，不受筛选影响"

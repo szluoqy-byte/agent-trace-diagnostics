@@ -123,18 +123,25 @@ export function verification(report:TrackingReport,issue:TrackedIssue){
   return facts.length?facts.join('，')+'。':'没有命中该问题的配对用例，无法验证是否复现。'
 }
 
+export function pairSummary(report:TrackingReport){
+  if(!report.baseline||!report.comparison?.comparable)return null
+  const pairs=pairedRows(report)
+  const counts={resolved:0,regressed:0,succeeded:0,failed:0,unknown:0}
+  for(const pair of pairs)counts[pair.key]++
+  const matched=pairs.length-counts.unknown
+  const success=(extra:number)=>rate(matched?Number(((counts.succeeded+extra)*100/matched).toFixed(1)):null)
+  return {...counts,total:pairs.length,matched,before:success(counts.regressed),after:success(counts.resolved)}
+}
+
 export function summaryText(report:TrackingReport){
   const {current,baseline,comparison}=report
   const s=current.stats
   if(baseline&&comparison){
     if(!comparison.comparable)return comparison.reasons[0]+'。仅并列展示样本。'
-    const pairs=pairedRows(report)
-    const count=(key:string)=>pairs.filter(p=>p.key===key).length
-    const matched=pairs.length-count('unknown')
-    const success=(key:string)=>rate(Number(((count('succeeded')+count(key))*100/matched).toFixed(1)))
-    const summary=matched?'同例成功率 '+success('regressed')+' → '+success('resolved')+'。'+
-      count('resolved')+' 组失败转成功，'+count('regressed')+' 组成功转失败，'+count('failed')+' 组持续失败，'+count('succeeded')+' 组持续成功。':''
-    return '唯一配对 '+pairs.length+' 组，双方已判定 '+matched+' 组。'+summary+(count('unknown')?count('unknown')+' 组结果未齐。':'')
+    const p=pairSummary(report)!
+    const summary=p.matched?'同例成功率 '+p.before+' → '+p.after+'。'+
+      p.resolved+' 组失败转成功，'+p.regressed+' 组成功转失败，'+p.failed+' 组持续失败，'+p.succeeded+' 组持续成功。':''
+    return '唯一配对 '+p.total+' 组，双方已判定 '+p.matched+' 组。'+summary+(p.unknown?p.unknown+' 组结果未齐。':'')
   }
   if(!s.total)return '还没有轨迹。导入轨迹后即可查看该 Agent 版本的业务表现。'
   const proposed=Object.entries(s.suggestions).map(([k,n])=>suggestionLabels[k as Outcome]+' '+n+' 条')
@@ -147,7 +154,10 @@ export function summaryText(report:TrackingReport){
   const checks=current.rows.filter(r=>r.notes.length).length
   if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'待复核的诊断只要有关键步骤原文支持，也可纳入。':'完成共性挖掘后，可生成改进建议或与历史问题对照。')
   if(checks)return '有 '+checks+' 条归因待复核，可查看具体原因并核对步骤原文。'
-  return current.agent_version?'选择同一 Agent 的另一个版本，逐例验证改善与回退。':'在轨迹库勾选轨迹并设置版本，即可对比不同版本的表现。'
+  if(!current.agent_version)return '在轨迹库标注版本后，即可对比不同版本的表现。'
+  const versions=report.agents.find(a=>a.key===report.agent)?.versions??[]
+  return report.agent!=='unknown'&&versions.some(v=>v.name&&v.name!==current.agent_version)?
+    '选择对比版本，逐例核对改善与回退。':'导入同一 Agent 的其他版本轨迹后，可逐例对比改善与回退。'
 }
 
 export function reportMarkdown(report:TrackingReport){
@@ -156,7 +166,7 @@ export function reportMarkdown(report:TrackingReport){
   const title=report.agents.find(a=>a.key===report.agent)?.name??'当前 Agent'
   const pairs=pairedRows(report)
   const regressed=pairs.filter(item=>item.key==='regressed')
-  const lines=['# 质量跟踪 · '+clean(title),'',clean(scopeTitle(current))+
+  const lines=['# 质量看板 · '+clean(title),'',clean(scopeTitle(current))+
     (baseline?'，对比基准为 '+clean(scopeTitle(baseline)):'')+'。', '',clean(summaryText(report)),
     ...(comparison?.reasons.slice(1).map(r=>'- '+r)??[]), '',
     '成功率按已判定业务结果计算。每条有效失败诊断最多归到一个主要问题。未分析不代表已解决。']
@@ -204,7 +214,7 @@ export function exportReport(report:TrackingReport){
   const url=URL.createObjectURL(new Blob([reportMarkdown(report)],{type:'text/markdown;charset=utf-8'}))
   const link=document.createElement('a')
   link.href=url
-  link.download='质量跟踪-'+current.name.replace(/[\\/:*?"<>|]/g,'-')+'.md'
+  link.download='质量看板-'+current.name.replace(/[\\/:*?"<>|]/g,'-')+'.md'
   link.click()
   window.setTimeout(()=>URL.revokeObjectURL(url),1000)
 }

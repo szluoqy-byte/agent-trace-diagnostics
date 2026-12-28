@@ -72,7 +72,7 @@ export default function ReleaseActions({report,tasks,preview,error}:DiscoveryPro
       {history.map(t=><option key={t.id} value={t.id}>{t.publication==='current'?'生效中 · ':t.publication==='candidate'?'候选 · ':''}
         {dateLabel(t.created_at)} · {t.name}</option>)}
     </select>:null}
-    {current.stats.total?<a href={releaseLink('quality',agent,current.agent_version)} className="secondary">质量跟踪</a>:null}
+    {current.stats.total?<a href={releaseLink('quality',agent,current.agent_version)} className="secondary">质量看板</a>:null}
     {error?<span role="alert" className="error-inline">{error}</span>:null}
     {activity?.candidate_id?<a className="secondary" href={discoveryLink(activity.candidate_id)}>查看候选清单</a>:null}
     <DiscoveryAction report={report} preview={preview}/>

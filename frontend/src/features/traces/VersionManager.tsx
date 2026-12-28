@@ -52,7 +52,7 @@ export default function VersionManager({agents,agent,onClose,onSaved}:{
             <button className="text-button" disabled={loading} onClick={()=>open(v.name)}>查看轨迹</button>
             <button className="text-button" disabled={loading} onClick={()=>void change(v.name)}>{v.name?'统一修改':'统一标注'}</button>
             <a href={releaseLink('issues',selected.key,v.name)}>共性问题</a>
-            <a href={releaseLink('quality',selected.key,v.name)}>质量跟踪</a>
+            <a href={releaseLink('quality',selected.key,v.name)}>质量看板</a>
           </div></td>
         </tr>)}</tbody>
       </table></div>

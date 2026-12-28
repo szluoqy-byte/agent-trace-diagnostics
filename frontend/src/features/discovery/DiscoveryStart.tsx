@@ -49,7 +49,7 @@ export default function DiscoveryStart({report,preview}:{report:TrackingReport;p
         </div>
       </div>
       <p className="muted">{!stats.total?'可在导入时为全部轨迹一次设置版本。':agent_version?
-        '仅分析所选 Agent 版本。外部完成优化后，导入新版本轨迹，在质量跟踪中验证变化。':
+        '仅分析所选 Agent 版本。外部完成优化后，导入新版本轨迹，在质量看板中验证变化。':
         '仅展示尚未标注版本的轨迹。若来自不同版本，请先在轨迹库分开标注，避免混合归组。'}</p>
     </section>
 
