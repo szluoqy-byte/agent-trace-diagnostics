@@ -4,6 +4,7 @@ import {businessOutcomes} from '../traces/libraryState'
 import {evidencePath,openRawEvidence,improvementPath,sources,type AgentGroup,type Improvement,type ProblemGroup,type Sample} from '../improvements/improvements'
 import {adviceLink,adviceTitle,trackIssue} from './navigation'
 import IssueExplorer,{priority} from './IssueExplorer'
+import IssueEmpty from './IssueEmpty'
 
 type Issue=ProblemGroup & {issue_key:string;agent:AgentGroup;cases:Sample[]}
 
@@ -123,10 +124,14 @@ export default function IssueBoard({report,issues,params,update}:{
   const agents=report.snapshot.agents
   const agent=agents.find(a=>a.key===params.get('agent'))
   const filtered=agent?issues.filter(i=>i.agent===agent):issues
-  if(!filtered.length)return <section className="ws-surface empty">
-    <h3>{agent?'此 Agent 暂无已归组的问题':'本轮没有可展示的问题'}</h3>
-    <p>可在轨迹明细核对执行证据。导入新轨迹或补充诊断后，可以继续更新。</p>
-    <button className="secondary" onClick={()=>update({tab:'traces'})}>查看轨迹明细</button></section>
+  if(!filtered.length)return <section className="ws-surface">
+    <IssueEmpty title={agent?'此 Agent 暂无已归组的问题':'本轮没有可展示的问题'}
+      description="可在轨迹明细核对执行证据。导入新轨迹或补充诊断后，可以继续更新。">
+      <button type="button" className="secondary" onClick={()=>update({tab:'traces',filter:'',page:'',problem:'',search:''})}>
+        查看轨迹明细
+      </button>
+    </IssueEmpty>
+  </section>
   const rows=filtered.map(i=>({...i,key:i.issue_key,count:i.cases.length,
     meta:agents.length>1&&!agent?i.agent.agent.name+' · '+(i.agent.agent_version||'未标注'):''}))
   return <IssueExplorer key={agent?.key} issues={rows} params={params} update={update}

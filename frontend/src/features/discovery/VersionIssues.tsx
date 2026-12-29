@@ -43,8 +43,9 @@ function Evidence({issue,report,total}:{issue:TrackedIssue;report:TrackingReport
 export default function VersionIssues({params,tasks}:{params:URLSearchParams;tasks:AnalysisTask[]}){
   const {refresh,busy,go}=useWorkspace()
   const {report,error}=useVersionReport(params)
-  const {preview,error:previewError}=useDiscoveryPreview(report&&report.agent!=='unknown'&&report.current.stats.total?
-    {agent:report.agent,agent_version:report.current.agent_version}:undefined)
+  const scope=report&&report.agent!=='unknown'&&report.current.stats.total?
+    {agent:report.agent,agent_version:report.current.agent_version}:undefined
+  const {preview,error:previewError}=useDiscoveryPreview(scope)
   if(error)return <div className="empty"><p role="alert">{error}</p><button className="secondary" onClick={refresh}>重试</button>
     <a href="#/issues">重新选择版本</a></div>
   if(!report)return <p role="status">正在核对版本轨迹…</p>
@@ -79,6 +80,7 @@ export default function VersionIssues({params,tasks}:{params:URLSearchParams;tas
       <div className="release-origin" role="status">所选问题在当前版本没有有效证据。</div>:null}
     {issues.length?<IssueExplorer key={agent+current.agent_version} issues={issues} params={params} update={update}
       detail={issue=><Evidence issue={issue} report={report} total={analyzed}/>}/>:
+      scope&&!preview&&!previewError?<p role="status">正在核对挖掘记录…</p>:
       <DiscoveryStart report={report} preview={preview}/>}
   </div>
 }

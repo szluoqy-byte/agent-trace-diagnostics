@@ -76,7 +76,6 @@ it.each([
   {label:'更新共性问题',href:createPath,base_id:'d',affected:1,activity:{}},
   {label:'正在挖掘，查看进度',href:'#/issues/running',base_id:null,affected:1,activity:{active_id:'running'}},
   {label:'查看失败并重试',href:'#/issues/retry',base_id:null,affected:1,activity:{retry_id:'retry'}},
-  {label:'查看挖掘记录',href:'#/issues/d',base_id:'d',affected:0,activity:{}},
 ])('offers $label inside the discovery step using the same release preview as the header',async({label,href,base_id,affected,activity})=>{
   history.replaceState(null,'','#/issues')
   const version={name:'v1.0',count:1}
@@ -99,6 +98,28 @@ it.each([
   if(label==='开始共性挖掘')expect(screen.getByRole('link',{name:'开始共性挖掘（1）'}).getAttribute('href')).toBe(href)
   expect(vi.mocked(api).mock.calls.filter(([path])=>path==='/discovery-tasks/preview')).toHaveLength(1)
   expect(post).not.toHaveBeenCalled()
+})
+
+const noIssues={...report,results:{entry:{...report.results.entry,groups:[]}}}
+
+it('shows a completed empty release with a link to the discovery instead of the start guide',async()=>{
+  go('#/issues',true,noIssues)
+  expect(await screen.findByRole('heading',{name:'已完成挖掘，暂未发现可归组的问题'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'查看挖掘记录'}).getAttribute('href')).toBe('#/issues/d')
+  expect(screen.queryByRole('heading',{name:'共性挖掘'})).toBeNull()
+  expect(screen.queryByText('按需补充证据')).toBeNull()
+  expect(screen.queryByRole('tablist',{name:'问题分类'})).toBeNull()
+  expect(vi.mocked(api).mock.calls.filter(([path])=>path==='/discovery-tasks/preview')).toHaveLength(1)
+})
+
+it('opens all traces from an empty saved discovery even with stale trace filters',async()=>{
+  go('#/issues/d?filter=assigned&search=missing&page=2',true,noIssues)
+  expect(await screen.findByRole('heading',{name:'本轮没有可展示的问题'})).toBeTruthy()
+  expect(screen.queryByRole('tablist',{name:'问题分类'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'查看轨迹明细'}))
+  expect(await screen.findByRole('tab',{name:'轨迹明细',selected:true})).toBeTruthy()
+  expect(screen.getByText('样本 1')).toBeTruthy()
+  expect(location.hash).toBe('#/issues/d?tab=traces')
 })
 
 it('keeps singleton evidence separate and uses the same durable key for both handoffs',async()=>{
@@ -131,16 +152,19 @@ it.each(['#/issues','#/issues/d'])('does not open any singleton by default in %s
     expect(vi.mocked(api).mock.calls.some(([path])=>path==='/discovery-tasks/d')).toBe(false)
   }else expect(screen.getByRole('button',{name:'1 条未归组'})).toBeTruthy()
   expect(screen.getByRole('tab',{name:'共性问题（0个）',selected:true})).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab',{name:'单例问题（2个）'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看 2 个单例问题'}))
   expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
+  expect(screen.getByRole('tab',{name:'单例问题（2个）',selected:true})).toBe(document.activeElement)
   expect(screen.getByText('核对业务偏差与步骤原文').closest('details')?.open).toBe(false)
   fireEvent.change(screen.getByRole('combobox',{name:'问题优先级'}),{target:{value:'medium'}})
   expect(await screen.findByRole('heading',{name:first.label})).toBeTruthy()
   fireEvent.change(screen.getByRole('searchbox',{name:'搜索问题标题'}),{target:{value:'金额'}})
   expect(screen.getByText('没有符合筛选条件的单例问题')).toBeTruthy()
   expect(screen.queryByRole('region',{name:'问题详情'})).toBeNull()
+  expect(screen.queryByRole('button',{name:/查看 .*个共性问题/})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'清除筛选'}))
   expect(await screen.findByRole('heading',{name:single.label})).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByRole('searchbox',{name:'搜索问题标题'}))
   fireEvent.click(screen.getByRole('tab',{name:/^共性问题/}))
   expect(screen.getByText('暂未发现共性问题')).toBeTruthy()
   expect(location.hash).not.toMatch(/view=|issue=|priority=|q=/)
@@ -245,7 +269,8 @@ it('ranks common issues by priority before reach, restores selection and isolate
   expect(screen.getByRole('heading',{name:first.label})).toBeTruthy()
   fireEvent.click(screen.getByRole('tab',{name:'单例问题（0个）'}))
   expect(screen.getByRole('heading',{name:'暂无单例问题'})).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab',{name:'共性问题（2个）'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看 2 个共性问题'}))
+  expect(screen.getByRole('tab',{name:'共性问题（2个）',selected:true})).toBeTruthy()
   expect(location.hash).not.toMatch(/view=|issue=|priority=|q=|common=/)
 })
 
