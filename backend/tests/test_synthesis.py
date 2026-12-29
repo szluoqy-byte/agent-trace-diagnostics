@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from test_trajdebug import pipeline_trace, provider
 from tracelens.config import Settings
 from tracelens.diagnosis.reporting import markdown_report
-from tracelens.diagnosis.synthesis import SynthesisAnswer, collect_candidates, ground_answer, synthesize
+from tracelens.diagnosis.synthesis import (
+    SynthesisAnswer, collect_candidates, ground_answer, project_synthesis, resolve_synthesis, synthesize,
+)
 from tracelens.main import create_app
 
 
@@ -81,6 +83,10 @@ async def test_synthesis_requests_concrete_failure_once(tmp_path, provider, lang
     assert ("recommendation" in example) is not aligned
     assert ("不写诊断引擎" if language == "zh" else "out of these user-facing fields") in system
     payload = json.loads(user)
+    assert ("candidate_steps" in payload) is not aligned
+    assert ("consequence_ids" in system) is not aligned
+    assert ("chronology" in result) is not aligned
+    assert ("exceptions" in system) is not aligned
     refs = [payload["evidence"][key] for key in example["evidence_ids"]]
     assert {ref["engine"] for ref in refs if ref["role"] == "candidate"} == set(reports)
     assert payload["outcome_deviation"]["observation"] == trace.outcome_deviation
@@ -90,6 +96,83 @@ async def test_synthesis_requests_concrete_failure_once(tmp_path, provider, lang
     assert result["diagnosis"]["symptom"] == SYMPTOM
     assert result["diagnosis"]["module"] == "issue_refund"
     assert "causes" not in result and "回复遗漏审批状态" not in str(result)
+
+
+def test_disputed_long_action_adds_one_bounded_tail_per_step():
+    trace = pipeline_trace()
+    trace.messages[1].content = "context " * 300 + "issue_refund()"
+    reports = engine_reports(1)
+    _, aligned = collect_candidates(trace, reports, dict.fromkeys(reports, []))
+    assert all("issue_refund" not in item["quote"] for item in aligned.values())
+    reports["trajdebug"] = {"attribution": {"critical_step": 3}}
+    _, disputed = collect_candidates(trace, reports, dict.fromkeys(reports, []))
+    tail, = [item for item in disputed.values() if "issue_refund" in item["quote"]]
+    assert tail["role"] == "context" and tail["engine"] == "trajectory"
+    assert tail["step"] == 1 and len(tail["quote"]) <= 400
+    assert trace.messages[1].content[tail["start"]:tail["end"]] == tail["quote"]
+
+
+def propagation_report(links, *, origin_support="high", consequence_support="high", explain=True):
+    reports = engine_reports()
+    reports["trajdebug"] = {"attribution": {"critical_step": 3}}
+    comparison = {**COMPARISON, "engines": list(reports)}
+    candidates, evidence = collect_candidates(pipeline_trace(), reports, dict.fromkeys(reports, []))
+    data = answer_data()
+    data["assessments"]["agentdebugx"]["support"] = origin_support
+    for name in ("chief", "trajdebug"):
+        data["assessments"][name] = {"support": consequence_support, "reason": "回复沿用已执行的操作"}
+    data["evidence_ids"] = [key for key, value in evidence.items() if value["role"] == "candidate"]
+    data["recommendation"] = {"step": 1, "reason": "后续回复只报告执行结果。", "evidence_ids": ["E1"],
+                              "consequence_ids": links}
+    if not explain:
+        data["causes"]["1"] = None
+    result = ground_answer(SynthesisAnswer.model_validate(data), candidates, evidence, comparison)
+    return {**reports["agentdebugx"], "comparison": comparison, "synthesis": {"status": "completed", **result},
+            "engine_runs": {name: {"status": "completed", "report": r} for name, r in reports.items()}}
+
+
+def test_grounded_links_are_retained_for_audit_and_survive_projection():
+    report = propagation_report(["E4", "E4"], consequence_support="medium")
+    result = report["synthesis"]
+    assert result["model_recommendation"]["consequence_steps"] == [3]
+    assert result["critical_step"] == 1 and result["preferred_engine"] == "agentdebugx"
+    assert result["diagnosis"]["root_cause"] == ROOT
+    assert project_synthesis(report, step_count=4)["synthesis"] == result
+    assert {ref["step"] for ref in result["evidence"]} == {1, 3}
+
+
+def test_model_link_does_not_suppress_other_engines_at_a_disputed_step():
+    result = propagation_report(["E4"])["synthesis"]
+    assert result["model_recommendation"]["consequence_steps"] == [3]
+    assert result["critical_step"] == 3 and result["preferred_engine"] == "chief"
+    assert result["diagnosis"]["root_cause"] == "回复遗漏审批状态。"
+
+
+@pytest.mark.parametrize("links", [[], None, "E4", [3], ["E1"], ["E3"], ["E4", "unknown"]])
+def test_invalid_or_absent_links_preserve_legacy_vote(links):
+    result = propagation_report(links)["synthesis"]
+    assert result["critical_step"] == 3
+    assert "consequence_steps" not in result["model_recommendation"]
+
+
+@pytest.mark.parametrize("options", [
+    {"origin_support": "medium"}, {"origin_support": "low", "consequence_support": "low"}, {"explain": False},
+])
+def test_propagation_cannot_override_stronger_support_or_missing_cause(options):
+    assert propagation_report(["E4"], **options)["synthesis"]["critical_step"] == 3
+
+
+def test_unrelated_later_failure_remains_eligible_and_backwards_link_is_rejected():
+    report = propagation_report(["E4"], origin_support="medium", consequence_support="medium")
+    synthesis = report["synthesis"]
+    synthesis["assessments"]["trajdebug"]["support"] = "high"
+    candidates = {"agentdebugx": {"critical_step": 1}, "chief": {"critical_step": 3},
+                  "trajdebug": {"critical_step": 5}}
+    projected = resolve_synthesis(report["comparison"], candidates, synthesis, step_count=6)
+    assert projected["critical_step"] == 5
+    data = answer_data()
+    data["recommendation"]["consequence_ids"] = ["E1"]
+    assert "consequence_steps" not in resolve(data)["model_recommendation"]
 
 
 def test_chain_uses_original_quotes_in_step_order_and_keeps_candidate_ranking_independent():

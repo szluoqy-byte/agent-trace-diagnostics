@@ -178,6 +178,26 @@ it('shows the grounded cause and clickable chain apart from the engine compariso
   expect(summary.getByRole('button',{name:'#7 提交退款'})).toBeTruthy()
 })
 
+it('explains earlier candidates in the engine comparison and links to the recorded repair', () => {
+  const jump = vi.fn()
+  const combined:Report = {...report,comparison:{state:'different',primary:'trajdebug'},
+    engine_runs:{trajdebug:{status:'completed'},chief:{status:'completed'}},
+    synthesis:{status:'completed',summary:'退款前未核对授权',preferred_engine:'trajdebug',critical_step:7,
+      evidence:[],model:'fixture',calls:1,chronology:{first_step:2,exceptions:[
+        {step:2,kind:'repaired',reason:'收款账号已更正。',repair_step:4},
+      ]}}}
+  const props = {onJump:jump,onReview:vi.fn()}
+  const {rerender} = render(<Inspector job={{...job,result:combined}} report={combined} {...props}/>)
+  const engines = within(screen.getByRole('region',{name:'引擎结论'}))
+  expect(engines.getByText(/排除 #2。收款账号已更正/)).toBeTruthy()
+  fireEvent.click(engines.getByRole('button',{name:'查看修复步骤 #4'}))
+  expect(jump).toHaveBeenCalledWith({step:4,quote:''})
+  const earliest:Report = {...combined,synthesis:{...combined.synthesis!,chronology:{first_step:7,exceptions:[]}}}
+  rerender(<Inspector job={{...job,result:earliest}} report={earliest} {...props}/>)
+  expect(engines.getByText(/保留最早候选 #7/)).toBeTruthy()
+  expect(engines.queryByText(/收款账号已更正/)).toBeNull()
+})
+
 it('shows the waiver and keeps manual review available for aligned results', () => {
   const dual: Report = {...report, comparison:{state:'aligned',primary:'trajdebug'},
     engine_runs:{trajdebug:{status:'completed'},agentdebugx:{status:'completed'}}}

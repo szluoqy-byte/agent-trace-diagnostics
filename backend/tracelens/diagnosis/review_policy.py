@@ -17,6 +17,7 @@ REVIEW_REASONS = {
     "missing_step": "未定位关键步骤",
     "incomplete_evidence": "部分引擎缺少原文引用",
     "no_high_support": "没有高置信度候选",
+    "weak_selected_step": "当前关键步骤缺少高置信度支持",
     "conflicting_support": "高置信度候选仍有冲突",
     "missing_root": "缺少可核验的根因",
     "missing_engine_evidence": "选中的高置信度候选缺少原文引用",
@@ -85,6 +86,8 @@ def _support_issue(state, steps, synthesis, citing):
     high = {name for name, level in levels.items() if level == "high"}
     if not high:
         return "no_high_support"
+    if synthesis.get("chronology") and not any(steps[name] == synthesis["critical_step"] for name in high):
+        return "weak_selected_step"
     # In a high/high/low split, accept the synthesis tie-break even across steps.
     if len({steps[name] for name in high}) > 1 and sorted(levels.values()) != ["high", "high", "low"]:
         return "conflicting_support"

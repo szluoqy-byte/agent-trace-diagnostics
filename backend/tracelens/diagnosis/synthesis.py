@@ -12,6 +12,7 @@ from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .acceptance import acceptance_guidance
+from .chronology import EarlierStep, check_exceptions, chronological_step
 from .evidence import evidence_field
 
 AGREEMENT_STATES = {"aligned", "same_step"}
@@ -78,14 +79,57 @@ ASSESSMENT_RULES = {
     "zh": (
         "assessments 的键必须与 conclusions 中的引擎 ID 完全一致。每项 support 只能填 high、medium、low 中的一个，"
         "reason 为一句话。未定位或证据不足时仍保留该项，support 填 low，在 reason 说明原因。"
-        "recommendation 用于候选同分时的决胜。可从已有候选中推荐一个步骤，给出简短的因果依据和该步骤的原文证据 ID。"
+        "{}可从已有候选中推荐一个步骤，给出简短的因果依据和该步骤的原文证据 ID。"
         "step 使用从 0 开始的整数，evidence_ids 最多 4 项。无法给出有原文支持的推荐时填 null。"
     ),
     "en": (
         "The assessment keys must exactly match the engine IDs in conclusions. Each support must be high, medium or low, "
         "with a one-sentence reason. Keep the entry and use low if a step or evidence is unavailable. Explain this in reason. "
-        "Use recommendation to break ties. Choose one existing candidate with a zero-based integer step, give a short causal "
+        "{}Choose one existing candidate with a zero-based integer step, give a short causal "
         "reason, and cite up to four original evidence IDs from that step. Use null when no recommendation can be grounded."
+    ),
+}
+TIE_INSTRUCTIONS = {"zh": "recommendation 用于候选同分时的决胜。", "en": "Use recommendation to break ties. "}
+CAUSAL_RULES = {
+    "zh": (
+        "目标是定位首次引入本次失败且影响未被消除的关键决策。先按 candidate_steps 的时间顺序核对原文，"
+        "再比较各路解释。同一步只是一项事实，引擎数量、解释长度、报错的醒目程度不代表因果强度。\n"
+        "从最早的候选向后逐项判断：当时的约束和已知信息是什么？哪一步首次做错判断、漏掉必要操作或引入错误数据？"
+        "如果当时改正这一步，后面的错误是否仍会独立发生？同一错误被转述、执行、验证通过、报错或呈现在最终答复中，"
+        "优先选引入错误的动作，不能因为后果更易观察就把位置推迟。\n"
+        "若早期只是探索、已修复、与目标偏差无关，或后一步有独立的新错误，按实际因果贡献选择，不能机械选最早。"
+        "support 衡量该步作为失败起因的证据强度。reason 简述该步是起因、传播、已修复还是独立错误及其依据。"
+        "纯传播或已修复的步骤不应评 high。只为有依据的起因填写 causes。\n"
+        "默认保留时间最早的有效候选。仅有后续报错、执行错误计划、没有及时补救、缺少早期信息，都不足以改选。"
+        "有依据时填写 recommendation，示例步骤仅表示格式。其 evidence_ids 只填所选步骤的 candidate ID。"
+        "若选更晚步骤，该步骤必须有原文、high 支持和根因链，且每个不同的更早步骤都必须能单独排除，不能仍有高支持。"
+        "在 recommendation.exceptions 中为每个被跳过的步骤填一项，字段为 candidate_id（该步原文 ID）、kind、reason。"
+        "kind 只能用 repaired（影响已实际消除，另填 repair_id 引用后续修复原文）、unrelated（早期动作符合约束或与偏差无关）、"
+        "independent（即使纠正早期行为，后续新错误仍独立导致本次偏差）。reason 写出具体依据。选最早或证据不足时填 []。"
+        "consequence_ids 仅填其他候选中可核实只沿用该错误、未引入独立错误的后续 candidate ID。"
+        "reason 说明两步因果关系。无法证实传播时填 []，不能仅凭时间相邻推断。"
+    ),
+    "en": (
+        "Find the first consequential error whose effect survives to the observed failure. Read original excerpts in "
+        "candidate_steps order before comparing conclusions. Repeated votes, detailed rationales and conspicuous "
+        "errors are not stronger causal evidence.\n"
+        "At each candidate identify the applicable constraint and available information. Where did the mistaken "
+        "decision, omission or bad data first enter? If corrected there, would the later failure still arise "
+        "independently? Prefer the source over a later repetition, execution, confirmation, error receipt or final "
+        "report of the same mistake. Do not automatically choose the earliest step. Discard exploratory, repaired "
+        "or irrelevant detours and check for independent later errors.\n"
+        "Rate support for being the cause, explaining the causal role of each candidate in reason. A mere consequence "
+        "or repaired mistake should not be high. Fill causes only for grounded causes. Default to the earliest valid "
+        "candidate. A conspicuous failure, executing a bad plan, missing a chance to recover or gaps in earlier "
+        "evidence do not warrant moving later. Recommend a later step only with high support, original evidence, "
+        "a grounded cause and a separate exception for every distinct earlier candidate, none with high support. "
+        "In recommendation.exceptions give one entry per skipped step with candidate_id (its original candidate "
+        "ID), kind and a concrete reason. Use kind repaired (effect actually resolved, include repair_id citing "
+        "a later correction), unrelated (compliant or irrelevant to this deviation) or independent (a new error "
+        "would still cause this failure if the earlier step were corrected). Use [] for the first step or if unsure. "
+        "The example step only illustrates the format. Cite only candidate IDs at the chosen step in its evidence_ids. In "
+        "consequence_ids list only later candidate IDs that demonstrably propagate that error without an independent "
+        "mistake. Explain the link in reason. Use [] if uncertain. Proximity is insufficient."
     ),
 }
 RETRY_RULES = {
@@ -112,6 +156,24 @@ class Recommendation(BaseModel):
     step: StrictInt = Field(ge=0)
     reason: str = Field(min_length=1, max_length=1000)
     evidence_ids: list[str] = Field(min_length=1, max_length=4)
+    consequence_ids: list[str] = Field(default_factory=list)
+    exceptions: list[EarlierStep] = Field(default_factory=list)
+
+    @field_validator("exceptions", mode="before")
+    @classmethod
+    def optional_exceptions(cls, value):
+        if not isinstance(value, list):
+            return []
+        try:
+            return [EarlierStep.model_validate(item) for item in value]
+        except ValidationError:
+            return []
+
+    @field_validator("consequence_ids", mode="before")
+    @classmethod
+    def optional_links(cls, value):
+        # Bad optional links must not invalidate an otherwise usable tie-break.
+        return value if isinstance(value, list) and len(value) <= 4 and all(isinstance(k, str) for k in value) else []
 
 
 class CausalEvent(BaseModel):
@@ -220,6 +282,10 @@ def process_evidence(engine, report, step):
     }
 
 
+def candidate_steps(candidates):
+    return sorted({row["critical_step"] for row in candidates.values() if row["critical_step"] is not None})
+
+
 def collect_candidates(trace, reports, evidence_by_engine):
     evidence, candidates = {}, {}
 
@@ -280,10 +346,22 @@ def collect_candidates(trace, reports, evidence_by_engine):
             covered.add(request.step)
     last = trace.messages[-1]
     add("trajectory", last.step, last.content[-500:], "outcome_context")
+    # A long message can start with observations and end with the actual decision.
+    # Bound added text by distinct disputed steps, not trace length or vote count.
+    steps = candidate_steps(candidates)
+    if len(steps) > 1:
+        for step in steps:
+            content = trace.messages[step].content
+            if len(content) <= 500:
+                continue
+            tail = content[-400:].strip()
+            if not tail or any(ref["step"] == step and tail in ref["quote"] for ref in evidence.values()):
+                continue
+            add("trajectory", step, tail, "context")
     return candidates, evidence
 
 
-def select_candidate(comparison, steps, assessments, *, step_count=None, model_step=None):
+def select_candidate(comparison, steps, assessments, *, step_count=None, model_step=None, chronology=None):
     support_by_step = {}
     for engine, step in steps.items():
         if type(step) is int and step >= 0 and (step_count is None or step < step_count):
@@ -293,12 +371,17 @@ def select_candidate(comparison, steps, assessments, *, step_count=None, model_s
     if not support_by_step:
         return None, None, None
 
-    # Compare the strongest support first. Further support for the same step can break a tie.
+    primary = comparison.get("primary")
+    if chronology:
+        step = chronological_step(chronology, model_step, support_by_step)
+        engine = preferred_supporter(support_by_step[step], primary)
+        return engine, step, None
+
+    # Historical reports without a chronology keep their original voting rule.
     profiles = {step: tuple(sorted((rank for _, rank in supporters), reverse=True))
                 for step, supporters in support_by_step.items()}
     highest = max(profiles.values())
     leaders = [step for step, profile in profiles.items() if profile == highest]
-    primary = comparison.get("primary")
     primary_step = steps.get(primary)
     if type(primary_step) is not int:
         primary_step = None
@@ -309,8 +392,11 @@ def select_candidate(comparison, steps, assessments, *, step_count=None, model_s
             step, tie_break = model_step, "model"
         else:
             tie_break = "primary" if step == primary_step else "earliest"
-    engine, _ = min(support_by_step[step], key=lambda supporter: (-supporter[1], supporter[0] != primary, supporter[0]))
-    return engine, step, tie_break
+    return preferred_supporter(support_by_step[step], primary), step, tie_break
+
+
+def preferred_supporter(supporters, primary):
+    return min(supporters, key=lambda supporter: (-supporter[1], supporter[0] != primary, supporter[0]))[0]
 
 
 def participating_attributions(comparison, primary_attribution, completed):
@@ -333,6 +419,7 @@ def resolve_synthesis(comparison, attributions, synthesis, *, step_count=None):
     recommendation = (synthesis.get("model_recommendation") or {}) if synthesis.get("status") == "completed" else {}
     preferred, step, tie_break = select_candidate(
         comparison, steps, assessments, step_count=step_count, model_step=recommendation.get("step"),
+        chronology=clean.get("chronology") if assessments else None,
     )
     if assessments:
         clean["assessments"] = assessments
@@ -367,7 +454,7 @@ def grounded_diagnosis(answer, step, evidence):
     return diagnosis
 
 
-def ground_answer(answer, candidates, evidence, comparison, *, language="zh"):
+def ground_answer(answer, candidates, evidence, comparison, *, language="zh", chronological=False):
     result = answer.model_dump(include={"summary", "assessments"}, exclude_none=True)
     references = [evidence[key] for key in dict.fromkeys(answer.evidence_ids) if key in evidence][:8]
     assessments = result.get("assessments") or {}
@@ -375,6 +462,8 @@ def ground_answer(answer, candidates, evidence, comparison, *, language="zh"):
         if not any(ref["engine"] == engine and ref["step"] == candidates.get(engine, {}).get("critical_step")
                    for ref in references):
             assessment["support"] = "low"
+    if chronological:
+        result["chronology"] = {"first_step": min(candidate_steps(candidates)), "exceptions": []}
     cited = []
     if (recommendation := answer.recommendation) and comparison["state"] not in AGREEMENT_STATES:
         cited = [evidence.get(key) for key in dict.fromkeys(recommendation.evidence_ids)]
@@ -383,7 +472,29 @@ def ground_answer(answer, candidates, evidence, comparison, *, language="zh"):
             and ref["step"] == candidates.get(ref["engine"], {}).get("critical_step")
             for ref in cited
         ):
-            result["model_recommendation"] = recommendation.model_dump(exclude={"evidence_ids"})
+            result["model_recommendation"] = recommendation.model_dump(include={"step", "reason"})
+            has_cause = bool(grounded_diagnosis(answer, recommendation.step, evidence).get("root_cause"))
+            if chronological and recommendation.exceptions and has_cause:
+                exceptions, sources = check_exceptions(recommendation, candidates, evidence, assessments, cited)
+                result["chronology"]["exceptions"] = exceptions
+                cited += sources
+            # The model may attribute a later independent mistake to propagation.
+            # Retain grounded links for audit without excluding another candidate.
+            links = [evidence.get(key) for key in dict.fromkeys(recommendation.consequence_ids)]
+            if links and all(
+                ref and ref.get("original_matched") and ref.get("role") == "candidate"
+                and ref["step"] > recommendation.step
+                and ref["step"] == candidates.get(ref["engine"], {}).get("critical_step")
+                for ref in links
+            ) and has_cause:
+                result["model_recommendation"]["consequence_steps"] = sorted({ref["step"] for ref in links})
+                cited += links
+            if chronological or result["model_recommendation"].get("consequence_steps"):
+                ordered = []
+                for ref in cited + references:
+                    if ref not in ordered:
+                        ordered.append(ref)
+                references = ordered[:8]
         else:
             cited = []
     resolved = resolve_synthesis(comparison, candidates, {**result, "status": "completed", "evidence": references})
@@ -453,10 +564,13 @@ def output_example(candidates, evidence, aligned):
     example = {"symptom": "...", "causes": causes, "evidence_ids": list(engine_refs.values())}
     if not aligned:
         example["assessments"] = {engine: {"support": "low", "reason": "..."} for engine in candidates}
-        step = next(iter(anchors), None)
+        step = min(anchors, default=None)
         example["recommendation"] = (
             {"step": step, "reason": "...", "evidence_ids": [anchors[step]]} if step is not None else None
         )
+        if len(anchors) > 1:
+            example["recommendation"]["consequence_ids"] = []
+            example["recommendation"]["exceptions"] = []
     return json.dumps(example)
 
 
@@ -468,8 +582,11 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
     output_format = output_example(candidates, evidence, aligned)
     language = normalize_prompt_language(settings.prompt_language)
     rules = [PROMPTS[language], FORMAT_RULES[language]]
+    steps = candidate_steps(candidates)
     if not aligned:
-        rules.append(ASSESSMENT_RULES[language])
+        rules.append(ASSESSMENT_RULES[language].format("" if len(steps) > 1 else TIE_INSTRUCTIONS[language]))
+        if len(steps) > 1:
+            rules.append(CAUSAL_RULES[language])
     system_prompt = "\n".join([*rules, output_format])
     payload = {
         "goal": trace.task_description[:1500], "outcome": trace.outcome, "comparison": comparison["state"], "conclusions": candidates,
@@ -478,6 +595,12 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                            "name": trace.messages[ref["step"]].name[:120]}
                      for key, ref in evidence.items()},
     }
+    if not aligned and len(steps) > 1:
+        payload["candidate_steps"] = [
+            {"step": step, "candidate_ids": [key for key, ref in evidence.items()
+                                            if ref["step"] == step and ref["role"] == "candidate"]}
+            for step in steps
+        ]
     if trace.outcome_deviation:
         payload["outcome_deviation"] = {"context": acceptance_guidance(language), "observation": trace.outcome_deviation}
     requests = 0
@@ -520,7 +643,10 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                         except ValueError:
                             reason = "format"
                         else:
-                            return {"status": "completed", **ground_answer(answer, candidates, evidence, comparison, language=language),
+                            chronological = not aligned and len(steps) > 1 and bool(answer.symptom) and answer.causes is not None
+                            grounded = ground_answer(answer, candidates, evidence, comparison, language=language,
+                                                     chronological=chronological)
+                            return {"status": "completed", **grounded,
                                     "model": settings.model, "calls": calls, "requests": requests, **tokens}
                     if choice.finish_reason in LENGTH_REASONS:
                         reason = "length"

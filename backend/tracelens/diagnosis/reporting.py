@@ -74,6 +74,7 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += [f"根因 Agent：{agent}", ""]
     synthesis = result.get("synthesis") or {}
     step_summary = legacy_step_summary(result, synthesis)
+    preferred_step = synthesis.get("critical_step")
     if reasons:
         lines += ["## 原诊断的归因核验提示", ""]
         for note in reasons:
@@ -85,7 +86,6 @@ def markdown_report(trace, job, reviews, feedback=None):
                   f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", final.get("notes", ""), ""]
     if "critical_step" in synthesis:
         lines += ["## 综合分析（复核前）" if reviews else "## 综合分析", "", *synthesis_lines(synthesis, step_summary)]
-        preferred_step = synthesis.get("critical_step")
         if preferred_step is not None:
             label = ("一致关键步骤" if comparison.get("state") in AGREEMENT_STATES
                      else "模型候选步骤" if reviews else "综合关键步骤" if status == "waived" else "暂定关键步骤")
@@ -107,6 +107,13 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += ["原综合摘要　" + synthesis["summary"], ""]
         if synthesis.get("tie_break") == "model":
             lines += ["候选同分，采用有原文依据的模型推荐。" + synthesis["model_recommendation"]["reason"], ""]
+        if (chronology := synthesis.get("chronology")) and preferred_step is not None:
+            if preferred_step == chronology["first_step"]:
+                lines += [f"综合分析保留最早候选 #{preferred_step}。现有证据不足以排除这一步。", ""]
+            else:
+                for skip in chronology["exceptions"]:
+                    repair = f"（修复步骤 #{skip['repair_step']}）" if "repair_step" in skip else ""
+                    lines += [f"综合分析选择 #{preferred_step}，排除 #{skip['step']}。{skip['reason']}{repair}", ""]
         participants = comparison.get("engines", LEGACY_COMPARISON_ENGINES)
         for name, run in runs.items():
             label = ENGINE_LABELS.get(name, name)
