@@ -108,6 +108,10 @@ def _continue(store, db, state, *, adopt=True, issue_keys=None):
     if step['status'] != 'skipped':
         if state['stage'] == 0:
             stages.write_results(store, db, state, step, adopt)
+        elif state['stage'] == 1:
+            # Pin the attempts in this report before a child task can be reanalysed.
+            step['jobs'] = stages.diagnosis_jobs(db, state['id'], step)
+            step.pop('reused_jobs', None)
         elif state['stage'] == 2:
             keys = [issue['issue_key'] for issue in state['issues']]
             if issue_keys is None:
@@ -245,6 +249,14 @@ class FullAnalysisStore:
         with self.connect() as db:
             db.execute('BEGIN')
             state, config = _read(db, task_id)
+            for key in ('jobs', 'reused_jobs'):
+                state['steps'][1].pop(key, None)
+            reused = {ref['id']: ref for step in state['steps'] if len(step['children']) > 1
+                      for ref in step['children'] if ref['reused']}
+            if reused:
+                for row in db.execute('SELECT id,name FROM analysis_tasks WHERE id IN (SELECT value FROM json_each(?))',
+                                      (json.dumps(list(reused)),)):
+                    reused[row['id']]['name'] = row['name']
             state.update(prompt_language=config['prompt_language'], model_connection_id=config.get('model_connection_id'))
             if state['status'] in ('running', 'waiting'):
                 step = state['steps'][state['stage']]
@@ -261,6 +273,19 @@ class FullAnalysisStore:
             state['adoptions'] = [{k: row[k] for k in ('trace_id', 'title', 'accepted', 'analysis', 'undone', 'current')}
                                   for row in stages.adoptions(db, task_id)]
             return state
+
+    def full_stage_rows(self, task_id, stage, page, page_size):
+        with self.connect() as db:
+            db.execute('BEGIN')
+            state, _ = _read(db, task_id)
+            step = state['steps'][stages.STAGES.index(stage)]
+            offset = (page - 1) * page_size
+            if stage == 'diagnosis':
+                return stages.diagnosis_page(self, db, state, step, page_size, offset)
+            children = [child['id'] for child in step['children']]
+            total = db.execute("""SELECT COUNT(*) FROM inspection_items WHERE status!='skipped'
+                AND task_id IN (SELECT value FROM json_each(?))""", (json.dumps(children),)).fetchone()[0]
+            return dict(items=list(stages.assessments(db, step, page=(page_size, offset))), total=total)
 
     def resume_full(self, task_id, stage, adopt, issue_keys):
         with self.write() as db:

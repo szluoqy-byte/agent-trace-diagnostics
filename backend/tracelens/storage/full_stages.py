@@ -6,9 +6,8 @@ import json
 import uuid
 
 from tracelens.diagnosis import inspection
-from tracelens.storage import discovery, discovery_releases as releases, inspections
+from tracelens.storage import discovery, discovery_releases as releases, inspections, tasks
 from tracelens.storage.business_results import outdated_business_sql
-from tracelens.storage.tasks import LATEST_TRACE_RESULT
 from tracelens.storage.versions import KEY, VERSION
 from tracelens.workflows.improvements.task import ADVICE_LIMIT
 
@@ -60,16 +59,25 @@ def inspect(store, db, state, step, name, config, ids):
         step.update(status='skipped', note='全部轨迹已有业务分析，沿用原记录。')
 
 
-def assessments(db, step):
+def assessments(db, step, *, page=None):
     """Explain the write decision using the same inputs as bulk adoption."""
     children = [r['id'] for r in step['children']]
-    rows = db.execute(f"""SELECT i.id,i.task_id,i.trace_id,t.title,i.snapshot,v.decision,{inspections.BUSINESS},
+    # Adoption always considers completed proposals only. The paged preview also shows work in progress.
+    condition = "i.status='completed'" if page is None else "i.status!='skipped'"
+    limit, offset = page or (-1, 0)
+    rows = db.execute(f"""SELECT i.id,i.task_id,i.trace_id,t.title,i.status,i.error,i.snapshot,
+        v.decision,a.outcome accepted,a.analysis,{inspections.BUSINESS},
         q.standard,q.revision,json_extract(i.result,'$.inspection.assessment') proposal
         FROM inspection_items i JOIN traces t ON i.trace_id=t.id {inspections.LATEST_REVIEW}
+        LEFT JOIN inspection_adoptions a ON a.review_id=v.id
         LEFT JOIN quality_standards q ON q.agent=json_extract(i.snapshot,'$.standard_agent')
-        WHERE i.task_id IN (SELECT value FROM json_each(?)) AND i.status='completed'
-        ORDER BY i.rowid""", (json.dumps(children),))
+        WHERE i.task_id IN (SELECT value FROM json_each(?)) AND {condition}
+        ORDER BY i.rowid LIMIT ? OFFSET ?""", (json.dumps(children), limit, offset))
     for row in rows:
+        identity = dict(id=row['id'], task_id=row['task_id'], trace_id=row['trace_id'], title=row['title'])
+        if row['status'] != 'completed':
+            yield dict(identity, status=row['status'], analysis=row['error'] or '', outcome='unknown')
+            continue
         proposal = json.loads(row['proposal'] or '{}')
         snapshot = json.loads(row['snapshot'])
         status = 'eligible'
@@ -85,8 +93,8 @@ def assessments(db, step):
             status = 'conflict'
         elif not proposal.get('adoptable'):
             status = 'uncertain'
-        yield dict(id=row['id'], task_id=row['task_id'], trace_id=row['trace_id'], title=row['title'],
-                   status=status, outcome=proposal.get('outcome', 'unknown'))
+        yield dict(identity, status=status, outcome=row['accepted'] or proposal.get('outcome', 'unknown'),
+                   analysis=row['analysis'] or proposal.get('analysis', ''))
 
 
 def write_results(store, db, state, step, adopt):
@@ -141,15 +149,18 @@ def diagnose(store, db, state, step, name, config, ids):
         json_extract(t.data,'$.linear_error') unsupported,j.id job_id,j.mode,r.task_id,r.id run_id,
         {outdated_business_sql('j.business_input', 't.data')} outdated
         FROM json_each(?) x JOIN traces t ON t.id=x.value
-        LEFT JOIN jobs j ON j.id=({LATEST_TRACE_RESULT})
+        LEFT JOIN jobs j ON j.id=({tasks.LATEST_TRACE_RESULT})
         LEFT JOIN run_attempts a ON a.job_id=j.id LEFT JOIN analysis_runs r ON r.id=a.run_id""", (json.dumps(ids),)))
     state['outcomes'] = dict(Counter(r['outcome'] for r in rows))
+    # A reused task can cover other versions, or the result may not belong to any task.
+    step['reused_jobs'] = []
     pending = []
     for row in rows:
         if row['outcome'] == 'unknown' or (row['unsupported'] and row['outcome'] == 'failed'):
             step['skipped'] += 1
         elif row['job_id'] and row['mode'] == 'live' and not row['outdated']:
             step['reused'] += 1
+            step['reused_jobs'].append(row['job_id'])
             if row['task_id']:
                 link(db, state, step, row['task_id'], owned=False, run_id=row['run_id'])
         else:
@@ -162,6 +173,53 @@ def diagnose(store, db, state, step, name, config, ids):
         link(db, state, step, child, run_id=run_id)
     if not pending and not step['reused']:
         step.update(status='skipped', note='没有可诊断的已知业务结果，继续用原始轨迹挖掘。')
+
+
+def diagnosis_jobs(db, parent, step):
+    if 'jobs' in step:
+        return step['jobs']
+    runs = [child['run_id'] for child in step['children'] if not child['reused']]
+    if step['status'] == 'completed':
+        # Completed legacy tasks do not identify which attempt was used.
+        rows = db.execute("""SELECT MIN(job_id) FROM run_attempts WHERE run_id IN (SELECT value FROM json_each(?))
+            GROUP BY trace_id HAVING COUNT(*)=1""", (json.dumps(runs),))
+    else:
+        rows = db.execute("""SELECT (SELECT job_id FROM run_attempts
+            WHERE run_id=i.run_id AND trace_id=i.trace_id ORDER BY attempt DESC LIMIT 1)
+            FROM json_each(?) r JOIN run_items i ON i.run_id=r.value""", (json.dumps(runs),))
+    jobs = [row[0] for row in rows if row[0]]
+    if 'reused_jobs' in step or not step.get('reused'):
+        return jobs + step.get('reused_jobs', [])
+
+    # Legacy reports linked runs, not individual reused jobs. Only accept a unique match
+    # for the full reused set within the original membership, excluding newly diagnosed rows.
+    sources = [child['run_id'] for child in step['children'] if child['reused'] and child.get('run_id')]
+    linked = list(db.execute("""SELECT a.trace_id,a.job_id FROM run_attempts a
+        JOIN task_traces x ON x.trace_id=a.trace_id AND x.task_id=?
+        JOIN jobs j ON j.id=a.job_id AND j.status='completed' AND j.mode='live'
+        WHERE a.run_id IN (SELECT value FROM json_each(?))
+          AND a.trace_id NOT IN (SELECT trace_id FROM run_items WHERE run_id IN (SELECT value FROM json_each(?)))""",
+                             (parent, json.dumps(sources), json.dumps(runs))))
+    if len(linked) == len({row['trace_id'] for row in linked}) == step['reused']:
+        jobs.extend(row['job_id'] for row in linked)
+    return jobs
+
+
+def diagnosis_page(store, db, state, step, limit, offset):
+    jobs = diagnosis_jobs(db, state['id'], step)
+    matches = list(db.execute("""SELECT j.id FROM json_each(?) ref JOIN jobs j ON j.id=ref.value
+        JOIN task_traces x ON x.trace_id=j.trace_id AND x.task_id=?
+        ORDER BY json_extract(j.business_input,'$.outcome')='failed' DESC,x.position""",
+                              (json.dumps(jobs), state['id'])))
+    page = [row[0] for row in matches[offset:offset + limit]]
+    rows = [dict(r) for r in db.execute(f"""SELECT t.id,t.title,j.id job_id,j.status diagnosis,j.error,
+        json_extract(j.business_input,'$.outcome') outcome,json_array_length(t.data,'$.messages') steps,
+        json_extract(j.result,'$.process_quality.efficiency.score') efficiency,
+        json_extract(j.result,'$.process_quality.recovery.score') recovery,
+        a.attempt attempts,{tasks.DIAGNOSIS_FIELDS}
+        FROM json_each(?) ref JOIN jobs j ON j.id=ref.value JOIN traces t ON t.id=j.trace_id
+        LEFT JOIN run_attempts a ON a.job_id=j.id {tasks.LATEST_REVIEW} ORDER BY ref.key""", (json.dumps(page),))]
+    return dict(items=store._review_rows(db, rows), total=len(matches))
 
 
 def mine(store, db, state, step, name, config):

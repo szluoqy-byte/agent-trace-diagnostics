@@ -199,3 +199,98 @@ def test_scope_over_500_and_new_criteria_are_checked(work):
     step = c.get(path).json()['steps'][0]
     assert step['adopted'] == 0 and step['assessments']['changed'] == 1
     assert step['failed'] == 500 and store.trace(job['trace_id'])['data']['outcome'] == 'unknown'
+
+
+def test_stage_pages_keep_inspection_decisions_and_hide_raw_inputs(work):
+    app, store, _, _ = work
+    c = TestClient(app)
+    one, two = sample(store, 'first'), sample(store, 'second')
+    sample(store, 'existing', outcome='failed', analysis='已有业务分析')
+    path, _ = create(c, pauses=['inspection'])
+    preview = path + '/stages/inspection'
+    assert c.get(preview + '?page=0').status_code == 422
+    assert c.get(preview + '?page_size=51').status_code == 422
+    assert c.get(path + '/stages/other').status_code == 422
+    assert c.get(ROOT + '/missing/stages/diagnosis').status_code == 404
+    assert c.get(path + '/stages/diagnosis').json() == {'items': [], 'total': 0}
+    assert c.get(preview).json()['items'][0]['status'] == 'queued'
+    finish_inspections(store, {one: 'failed', two: 'succeeded'})
+    store.advance_full_analyses()
+    second = c.get(preview + '?page_size=1&page=2').json()
+    assert second['total'] == 2
+    row, = second['items']
+    assert row['trace_id'] == two and row['analysis'] == '核对订单后确认未交付。'
+    store.adopt_inspection(row['task_id'], two, outcome='failed', analysis='复核发现订单已取消')
+    assert c.post(path + '/continue', json={'stage': 'inspection', 'adopt': True}).is_success
+    response = c.get(preview)
+    assert 'snapshot' not in response.text and 'GOLD_HIDDEN' not in response.text
+    first, second = response.json()['items']
+    assert first['trace_id'] == one and first['status'] == 'adopted'
+    assert (second['status'], second['analysis'], second['outcome']) == ('modified', '复核发现订单已取消', 'failed')
+
+
+def test_diagnosis_preview_pins_attempts_and_excludes_other_versions(work):
+    app, store, _, _ = work
+    c = TestClient(app)
+    ok = sample(store, 'success', outcome='succeeded', analysis='已交付')
+    active = sample(store, 'current', outcome='failed', analysis='缺一张票')
+    sample(store, 'unknown', analysis='无法确认')
+    other = sample(store, 'outside', outcome='failed', analysis='另一个版本')
+    set_version(c, [other])
+    source = dict(name='多个版本的诊断', agent='', version='', goal='', prompt_language='en')
+    _, run = store.create_task(source, trace_ids=[active, other], config={})
+    for job in store.jobs():
+        store.update(job['id'], status='completed', result={'schema_version': 2, 'attribution': {
+            'critical_step': 1, 'summary': '初始结论'}, 'official_output': {'private': 'secret'}})
+    pinned = store.run_rows(run)[0]['job_id']
+    store.add_review(pinned, {'decision': 'modified', 'critical_step': 2, 'summary': '忽略出票数量'})
+    path, _ = create(c, pauses=['diagnosis'])
+    store.advance_full_analyses()
+    store.advance_full_analyses()
+    target = path + '/stages/diagnosis'
+    stage = c.get(path).json()['steps'][1]
+    assert stage['reused'] == 1 and stage['children'][0]['name'] == source['name']
+    assert c.get(target).json()['items'][1]['diagnosis'] == 'queued'
+    while job := store.claim():
+        assert job['trace_id'] == ok
+        store.update(job['id'], status='completed', result={'schema_version': 2, 'analysis_kind': 'process_quality',
+                     'process_quality': {'efficiency': {'score': 0.9}, 'recovery': {'score': 1}}})
+    store.advance_full_analyses()
+    first = c.get(target + '?page_size=1')
+    assert 'GOLD_HIDDEN' not in first.text and 'secret' not in first.text
+    diagnosis, = first.json()['items']
+    assert first.json()['total'] == 2 and diagnosis['id'] == active and diagnosis['job_id'] == pinned
+    assert (diagnosis['critical_step'], diagnosis['summary'], diagnosis['review_status']) == (2, '忽略出票数量', 'modified')
+    quality, = c.get(target + '?page=2&page_size=1').json()['items']
+    assert quality['id'] == ok and quality['efficiency'] == .9 and quality['review_status'] == 'not_applicable'
+    assert c.post(path + '/continue', json={'stage': 'diagnosis'}).is_success
+    assert 'jobs' not in c.get(path).json()['steps'][1]
+    for job_id in (pinned, quality['job_id']):
+        store.regenerate_attempt(job_id)
+    assert c.get(target).json()['items'] == [diagnosis, quality]
+    with store.write() as db:
+        db.execute("UPDATE full_analyses SET state=json_remove(state,'$.steps[1].jobs') WHERE id=?",
+                   (path.split('/')[-1],))
+    # Without saved IDs the owned run has multiple attempts. Only the unambiguous reuse remains.
+    assert c.get(target).json()['items'] == [diagnosis]
+
+
+def test_legacy_reuse_only_shows_unambiguous_attempts(work):
+    app, store, _, _ = work
+    c = TestClient(app)
+    trace = sample(store, 'member', outcome='failed', analysis='少出票')
+    fields = dict(name='历史诊断', agent='', version='', goal='', prompt_language='zh')
+    _, run = store.create_task(fields, trace_ids=[trace], config={})
+    job = store.run_rows(run)[0]['job_id']
+    store.update(job, status='completed', result={'schema_version': 2})
+    path, _ = create(c)
+    for _ in range(3):
+        store.advance_full_analyses()
+    with store.write() as db:
+        db.execute("UPDATE full_analyses SET state=json_remove(state,'$.steps[1].jobs') WHERE id=?",
+                   (path.split('/')[-1],))
+    target = path + '/stages/diagnosis'
+    assert c.get(target).json()['items'][0]['job_id'] == job
+    newer = store.regenerate_attempt(job)
+    store.update(newer, status='completed', result={'schema_version': 2})
+    assert c.get(target).json() == {'total': 0, 'items': []}

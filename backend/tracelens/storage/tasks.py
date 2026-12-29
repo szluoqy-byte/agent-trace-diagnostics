@@ -44,6 +44,29 @@ _REVIEW_REPORT = f"""
 _SYNTHESIS_STEP = "json_extract(j.result,'$.synthesis.critical_step')"
 
 
+# Both the task list and full analysis preview use the same evidence and latest review.
+DIAGNOSIS_FIELDS = f"""
+    json_extract(j.result,'$.analysis_kind') analysis_kind,
+    json_extract(j.result,'$.attribution.critical_step') critical_step,
+    json_extract(j.result,'$.attribution.category') category,
+    json_extract(j.result,'$.attribution.summary') summary,
+    json_extract(v.data,'$.decision') review_status,
+    CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.comparison.state')='text'
+         THEN {_REVIEW_REPORT} END review_report,
+    CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.synthesis.critical_step')='integer'
+               AND {_SYNTHESIS_STEP}>=0 THEN
+       COALESCE(json_extract(j.result,'$.input_snapshot.messages[' || {_SYNTHESIS_STEP} || '].content'),
+                json_extract(t.data,'$.messages[' || {_SYNTHESIS_STEP} || '].content'), '')
+    END review_step_text,
+    json_extract(j.result,'$.attribution_check.notes[0].code') warning_code,
+    v.data review_data
+"""
+LATEST_REVIEW = """
+    LEFT JOIN reviews v ON v.rowid=(SELECT rowid FROM reviews WHERE job_id=j.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
+        AND json_extract(v.data,'$.decision') IS NOT 'reset'
+"""
+
+
 def review_input(db, job_id):
     # Only the evidence exceptions need the full sequence or native execution links.
     row = db.execute("""
@@ -789,25 +812,11 @@ class TaskStore:
              j.id job_id,COALESCE(j.status,'pending') diagnosis,j.stage,j.progress,j.error,j.updated_at,
              a.attempt attempts,j.mode,json_extract(j.result,'$.schema_version') schema_version,
              json_extract(j.result,'$.algorithm') algorithm,
-             json_extract(j.result,'$.analysis_kind') analysis_kind,
-             json_extract(j.result,'$.attribution.critical_step') critical_step,
-             json_extract(j.result,'$.attribution.category') category,
-             json_extract(j.result,'$.attribution.summary') summary,
-             json_extract(v.data,'$.decision') review_status,
-             CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.comparison.state')='text'
-                  THEN {_REVIEW_REPORT} END review_report,
-             CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.synthesis.critical_step')='integer'
-                        AND {_SYNTHESIS_STEP}>=0 THEN
-                COALESCE(json_extract(j.result,'$.input_snapshot.messages[' || {_SYNTHESIS_STEP} || '].content'),
-                         json_extract(t.data,'$.messages[' || {_SYNTHESIS_STEP} || '].content'), '')
-             END review_step_text,
-             json_extract(j.result,'$.attribution_check.notes[0].code') warning_code,
-             v.data review_data
+             {DIAGNOSIS_FIELDS}
             FROM run_items x JOIN traces t ON t.id=x.trace_id
             LEFT JOIN run_attempts a ON a.job_id=(SELECT job_id FROM run_attempts WHERE run_id=x.run_id AND trace_id=x.trace_id ORDER BY attempt DESC LIMIT 1)
             LEFT JOIN jobs j ON j.id=a.job_id
-            LEFT JOIN reviews v ON v.rowid=(SELECT rowid FROM reviews WHERE job_id=j.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
-                AND json_extract(v.data,'$.decision') IS NOT 'reset'
+            {LATEST_REVIEW}
             WHERE x.run_id=? ORDER BY x.position
             """, (run_id,))]
             return self._review_rows(db, rows)

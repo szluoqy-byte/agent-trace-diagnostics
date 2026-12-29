@@ -1,10 +1,10 @@
-import type {KeyboardEvent} from 'react'
+import type {KeyboardEvent,ReactNode} from 'react'
 
 interface Props {
   id:string
   label:string
   className:string
-  items:{id:string;label:string;count?:number}[]
+  items:{id:string;label:ReactNode;count?:number}[]
   active:string
   onChange:(id:string)=>void
 }

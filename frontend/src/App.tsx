@@ -118,7 +118,11 @@ export default function App(){
     onClick={event=>{event.preventDefault();history.back()}}>← 返回改进建议</a></div>:null}
   {workspaceState?.discoveryBack?.startsWith('#/issues')?<div className="ws-breadcrumb"><a href={workspaceState.discoveryBack}
     onClick={event=>{event.preventDefault();history.back()}}>← 返回共性问题</a></div>:null}
-  {workspaceState?.fullBack?.startsWith('#/tasks/full/')?<div className="ws-breadcrumb"><a href={workspaceState.fullBack}>← 返回完整分析</a></div>:null}
+  {workspaceState?.fullBack?.startsWith('#/tasks/full/')?<div className="ws-breadcrumb"><a href={workspaceState.fullBack}
+    onClick={event=>{
+      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
+      event.preventDefault();history.back()
+    }}>← 返回完整分析</a></div>:null}
   {parts[0]==='tasks'&&id==='full'&&patternId?<Suspense fallback={<p role="status">正在读取完整分析…</p>}>
     <FullAnalysis key={patternId+url.search} id={patternId} params={url.searchParams} onCreated={clearLibrarySelection}/>
   </Suspense>:issues&&id==='new'?<Suspense fallback={<p role="status">正在加载共性挖掘…</p>}>

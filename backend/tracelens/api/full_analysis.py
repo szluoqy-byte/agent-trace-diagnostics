@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 from pydantic import Field
 
 from tracelens.contracts import Contract
@@ -55,6 +55,11 @@ def register_full_analysis(router, store, settings, checked):
     @router.get('/full-analyses/{task_id}')
     def detail(task_id: str):
         return action(lambda: store.full_detail(task_id))
+
+    @router.get('/full-analyses/{task_id}/stages/{stage}')
+    def stage_rows(task_id: str, stage: Literal['inspection', 'diagnosis'],
+                   page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50)):
+        return action(lambda: store.full_stage_rows(task_id, stage, page, page_size))
 
     @router.post('/full-analyses/{task_id}/continue')
     def resume(task_id: str, body: Resume):

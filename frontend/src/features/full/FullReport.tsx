@@ -1,54 +1,96 @@
-import {useState,type MouseEvent} from 'react'
-import {ArrowLeft,Check,ChevronRight,Clock3,Pause,Play,RefreshCw} from 'lucide-react'
+import {ArrowLeft,ArrowUpRight,Check,ChevronDown,Pause,Play,RefreshCw} from 'lucide-react'
 import {post} from '../../api'
-import {Dialog} from '../../components/Dialog'
+import Tabs from '../../components/Tabs'
 import {Badge,useResource,useWorkspace} from '../../workspace'
 import {fullLink,releaseLink,unversioned} from '../traces/versions'
 import {diagnosisDepthLabel} from '../diagnosis/DiagnosisDepthField'
 import {taskKindNames} from '../tasks/taskNames'
-import type {FullTask,Stage,Step} from './types'
+import {openChild,paths,useReportView} from './stageLinks'
+import {DiagnosisResults,InspectionResults,IssueResults,Suggestions} from './StageResults'
+import type {FullTask,Step} from './types'
 
 const labels:Record<string,string>={pending:'未开始',running:'进行中',completed:'已完成',skipped:'已跳过',waiting:'等待确认',failed:'执行失败'}
-const paths:Record<Stage,string>={inspection:'#/tasks/inspections/',diagnosis:'#/tasks/',discovery:'#/issues/',improvement:'#/tasks/improvements/'}
 const poll=(data:FullTask)=>data.status==='running'?2000:data.status==='waiting'?5000:0
 
-function openChild(event:MouseEvent<HTMLAnchorElement>){
-  if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
-  event.preventDefault()
-  history.pushState({fullBack:location.hash},'',event.currentTarget.href)
-  window.dispatchEvent(new Event('hashchange'))
-}
-
 function summary(s:Step,data:FullTask){
-  if(s.note)return s.note
   if(s.status==='pending')return s.key!=='improvement'&&data.pauses.includes(s.key)?'结束后暂停确认':'自动执行'
-  const running=s.status==='running'
+  if(s.status==='skipped')return s.note
+  const ready=s.status==='completed'||s.status==='waiting'
   const parts:string[]=[]
   if(s.key==='inspection'||s.key==='diagnosis'){
-    if(s.total)parts.push(running?(s.completed+s.failed)+' / '+s.total+' 条':'完成 '+s.completed+' 条')
-    if(s.skipped)parts.push((s.key==='inspection'?'沿用业务分析 ':'跳过 ')+s.skipped+' 条')
-    if(s.reused)parts.push('复用 '+s.reused+' 条')
+    const verb=s.key==='inspection'?'质检':'诊断'
+    if(s.total)parts.push(s.status==='running'?(s.completed+s.failed)+' / '+s.total+' 条':verb+' '+s.completed+' 条')
     if(s.adopted)parts.push('写回 '+s.adopted+' 条')
-    if(s.assessments?.uncertain)parts.push('证据不足 '+s.assessments.uncertain+' 条')
-    if(s.assessments?.conflict)parts.push('冲突 '+s.assessments.conflict+' 条')
-    if(s.assessments?.changed)parts.push('记录已变更 '+s.assessments.changed+' 条')
+    if(s.eligible)parts.push('可写回 '+s.eligible+' 条')
+    if(s.reused)parts.push('复用 '+s.reused+' 条')
+    if(s.skipped)parts.push((s.key==='inspection'?'沿用 ':'跳过 ')+s.skipped+' 条')
   }else if(s.key==='discovery'){
-    if(s.raw!=null)parts.push(s.raw+' 条原始轨迹',s.roots+' 条诊断证据')
-    if(!running)parts.push(data.issues.length+' 个问题')
-    if(s.reused)parts.push('沿用清单')
+    if(ready){
+      const common=data.issues.filter(i=>i.member_count>1).length
+      parts.push('共性问题 '+common+' 个','单例 '+(data.issues.length-common)+' 个')
+    }else if(s.raw!=null)parts.push(s.raw+' 条原始轨迹',s.roots+' 条诊断证据')
   }else{
     parts.push('选中 '+data.selected.length+' 个问题')
-    if(!running)parts.push(data.suggestions.length+' 条建议')
-    if(s.reused)parts.push('复用 '+s.reused+' 条')
+    if(ready)parts.push(data.suggestions.length+' 条建议')
   }
-  if(s.failed)parts.push('失败 '+s.failed)
+  if(s.failed)parts.push('执行失败 '+s.failed+' 条')
   return parts.join(' · ')||labels[s.status]
+}
+
+function defaultStep(data:FullTask){
+  if(data.steps[data.stage])return data.steps[data.stage]
+  if(data.suggestions.length)return data.steps[3]
+  if(data.issues.length)return data.steps[2]
+  if(data.steps[1]?.status==='completed')return data.steps[1]
+  return [...data.steps].reverse().find(step=>step.status==='completed')??data.steps[0]
+}
+
+function DetailLink({step}:{step:Step}){
+  const [chosen,setChosen]=useReportView(step.key+'Child','')
+  const child=step.children.find(c=>c.id===chosen)??step.children.find(c=>!c.reused)??step.children[0]
+  if(!child)return null
+  return <div className="full-destination">
+    {step.children.length>1?<select aria-label="选择要跳转的子任务" value={child.id} onChange={e=>setChosen(e.target.value)}>
+      {step.children.map((item,i)=><option value={item.id} key={item.id}>{i+1} · {item.reused?('复用 '+(item.name||'已有任务')):'本次任务'}</option>)}
+    </select>:child.reused?<span>复用已有任务</span>:null}
+    <a onClick={openChild} href={paths[step.key]+child.id}>跳转至详情<ArrowUpRight size={16} aria-hidden="true"/></a>
+  </div>
+}
+
+function highlights(data:FullTask,step:Step){
+  if(step.status==='pending')return ''
+  switch(step.key){
+    case 'inspection':{
+      const details=step.assessments
+      const flags=[details?.uncertain&&'证据不足 '+details.uncertain,details?.conflict&&'冲突 '+details.conflict,
+        details?.changed&&'记录已变更 '+details.changed].filter(Boolean)
+      const results=(data.stage===0?'原业务结果':'业务结果')+'　失败 '+(data.outcomes?.failed??0)+' · 成功 '+(data.outcomes?.succeeded??0)+' · 未知 '+(data.outcomes?.unknown??0)
+      return [results,...flags].join(' · ')
+    }
+    case 'diagnosis':{
+      const {failed=0,succeeded=0,unknown=0}=data.outcomes
+      return ['业务失败 '+failed+' 条','业务成功 '+succeeded+' 条',unknown&&'结果未知 '+unknown+' 条，跳过诊断'].filter(Boolean).join(' · ')
+    }
+    case 'discovery':
+      return step.raw!=null?step.raw+' 条原始轨迹 · '+step.roots+' 条诊断证据':''
+    case 'improvement':
+      return step.reused?'复用 '+step.reused+' 条建议':''
+  }
 }
 
 export default function FullReport({id}:{id:string}){
   const {version,refresh}=useWorkspace()
   const {data,error}=useResource<FullTask>('/full-analyses/'+encodeURIComponent(id),version,poll)
+  const [stage,select]=useReportView<string|null>('stage',null)
+  const [selection,setSelection]=useReportView<string[]|null>('selection',null)
   if(!data)return error?<p role="alert">{error} <button className="secondary" onClick={refresh}>重试</button></p>:<p role="status">正在读取分析进度…</p>
+  const current=defaultStep(data)
+  const step=data.steps.find(s=>s.key===stage)??current
+  const key=step.key
+  const keys=selection??data.issues.slice(0,data.advice_limit).map(i=>i.issue_key)
+  const follow=()=>select(null)
+  const waiting=step.status==='waiting'
+  const here=step===current
   return <>
     <div className="ws-heading">
       <div><h1>{data.name}</h1><p>{data.agent_name} · {data.agent_version||unversioned}　/　{data.count} 条轨迹　/　{data.model}　/　{diagnosisDepthLabel(data.diagnosis_mode,true)}</p></div>
@@ -62,122 +104,73 @@ export default function FullReport({id}:{id:string}){
       {error&&<p className="error-inline" role="alert">{error} <button className="text-button" onClick={refresh}>重试</button></p>}
       <section className="ws-surface full-timeline">
         <header><h2>阶段进度</h2><Badge value={data.status}>{labels[data.status]}</Badge>
-          <span className="muted" role="status">{data.status==='running'?'可离开页面，稍后从分析任务查看结果。':
-            data.status==='waiting'?'确认后继续，关闭页面会保留进度。':data.status==='completed'?'本次分析已结束。':''}</span></header>
-        <ol>{data.steps.map((s,i)=><li className={s.status} key={s.key} aria-current={i===data.stage?'step':undefined}>
-          <div className="full-stage"><span>{s.status==='completed'?<Check size={16}/>:s.status==='waiting'?<Pause size={14}/>:i+1}</span>
-            <strong>{taskKindNames[s.key]}</strong><small>{labels[s.status]}</small></div>
-          <p>{summary(s,data)}</p>
-          {s.status==='running'&&<progress aria-label={taskKindNames[s.key]+'进度'} max={s.total||1}
-            value={i<2&&s.total?s.completed+s.failed:undefined}/>}
-          {s.children.length>0&&<div className="full-links">{s.children.map((child,index)=>
-            <a key={child.id} href={paths[s.key]+child.id} onClick={openChild}>
-              {child.reused?'查看复用结果':s.status==='waiting'&&i<2?'核对'+taskKindNames[s.key]:'查看详情'}
-              {s.children.length>1?' '+(index+1):''}<ChevronRight size={13}/></a>)}</div>}
-        </li>)}</ol>
+          <span className="muted" role="status">{data.status==='running'?'任务在后台运行，可稍后回来查看。':
+            data.status==='waiting'?taskKindNames[current.key]+'等待确认，关闭页面会保留进度。':''}</span>
+          {!here&&data.status!=='completed'&&<button className="text-button" onClick={follow}>
+            返回{taskKindNames[current.key]}{data.status==='waiting'?'确认':''}</button>}
+        </header>
+        <Tabs id="full" label="分析阶段" className="full-stages" active={key}
+          onChange={next=>select(next===current.key&&data.status!=='completed'?null:next)}
+          items={data.steps.map((s,i)=>({id:s.key,label:<>
+            <span className={'full-stage '+s.status}>
+              <span className="full-number" aria-hidden="true">{s.status==='completed'?<Check size={16}/>:s.status==='waiting'?<Pause size={14}/>:i+1}</span>
+              <strong>{taskKindNames[s.key]}</strong><small>{s===current&&s.status==='pending'?'准备中':labels[s.status]}</small>
+            </span>
+            <span className="full-summary">{summary(s,data)}</span>
+            <span className="full-switch">{s===step?'正在查看':s.status==='pending'||s.status==='skipped'?'查看说明':'查看详情'}<ChevronDown size={14}/></span>
+            {s.status==='running'&&<progress aria-label={taskKindNames[s.key]+'进度'} max={s.total||1}
+              value={i<2&&s.total?s.completed+s.failed:undefined}/>}
+          </>}))}/>
       </section>
-      {data.steps.map(s=>s.failed>0&&s.status!=='failed'?<p className="ws-warning" key={s.key}>{taskKindNames[s.key]}有 {s.failed} 条失败，其他结果已继续处理。{s.last_error}</p>:null)}
-      {data.status==='failed'&&<Retry data={data}/>}
-      {data.status==='waiting'&&<Confirm key={data.stage} data={data}/>}
-      {data.stage>0&&<section className="ws-surface full-outcomes">
-        <header><h2>业务结果</h2><span>共 {data.count} 条</span>
-          <b>失败 {data.outcomes.failed??0}</b><b>成功 {data.outcomes.succeeded??0}</b><b>未知 {data.outcomes.unknown??0}</b>
-          {!!data.outcomes.unknown&&<span className="muted">未知结果跳过诊断，仍参与原始轨迹分析。</span>}</header>
-        {data.adoptions.some(item=>!item.current)&&<p>部分采纳记录已修改或撤销，报告保留分析时的业务结果。<a href={fullLink(data.agent,data.agent_version)}>按最新记录重新分析</a></p>}
-        {!!data.steps[0].blocked&&<p className="ws-warning">{data.steps[0].blocked} 条质检判定未能写回，已保留库中记录。</p>}
-        {!!data.adoptions.length&&<Adoptions data={data}/>}
-      </section>}
-      {data.stage>2&&<Findings data={data}/>}
+      <section key={key} className="ws-surface full-panel" role="tabpanel" id={'full-panel-'+key} aria-labelledby={'full-tab-'+key}>
+        <header className="full-panel-heading">
+          <h2>{taskKindNames[key]}</h2><span>{highlights(data,step)}</span>
+          {key==='discovery'&&<a href={releaseLink('issues',data.agent,data.agent_version)}>查看版本共性问题</a>}
+          <DetailLink step={step}/>
+        </header>
+        {step.failed>0&&step.status!=='failed'&&<p className="ws-warning">{step.failed} 条执行失败，已保留其他结果。{step.last_error}</p>}
+        {step.status==='failed'&&<Retry data={data} follow={follow}/>}
+        {waiting&&<Confirm data={data} keys={keys} follow={follow}/>}
+        {step.status==='pending'?<p className="full-empty">{here?'正在准备'+taskKindNames[key]+'…':'等待前序阶段完成后启动'+taskKindNames[key]+'。'}</p>:
+          step.status==='skipped'?<p className="full-empty">{step.note||'此阶段已跳过。'}</p>:
+          key==='inspection'?<InspectionResults data={data} step={step}/>:
+          key==='diagnosis'?<DiagnosisResults data={data} step={step}/>:
+          key==='discovery'?<IssueResults data={data} step={step} keys={keys} setKeys={setSelection}/>:
+          <Suggestions data={data} step={step}/>}
+      </section>
     </div>
   </>
 }
 
-function Retry({data}:{data:FullTask}){
+function Retry({data,follow}:{data:FullTask;follow:()=>void}){
   const {action,busy}=useWorkspace()
   return <div className="ws-warning ws-actions" role="alert"><strong>{taskKindNames[data.steps[data.stage].key]}未完成</strong>{data.error}
-    {!data.restart_required&&<button disabled={busy} className="secondary" onClick={()=>void action(()=>post('/full-analyses/'+data.id+'/retry'))}><RefreshCw size={14}/>重试当前阶段</button>}
+    {!data.restart_required&&<button disabled={busy} className="secondary" onClick={async()=>{
+      if(await action(()=>post('/full-analyses/'+data.id+'/retry')))follow()
+    }}><RefreshCw size={14}/>重试当前阶段</button>}
     <a href={fullLink(data.agent,data.agent_version)}>按最新范围重新分析</a></div>
 }
 
-const treatment:Record<string,string>={eligible:'可写回',adopted:'已采纳',modified:'已修正',deferred:'已暂缓',changed:'记录或标准已变更',conflict:'与原标签冲突',uncertain:'证据不足'}
-
-function Confirm({data}:{data:FullTask}){
+function Confirm({data,keys,follow}:{data:FullTask;keys:string[];follow:()=>void}){
   const {action,busy}=useWorkspace()
   const step=data.steps[data.stage]
-  const [keys,setKeys]=useState(()=>data.issues.slice(0,data.advice_limit).map(i=>i.issue_key))
   const eligible=step.eligible??0
-  function resume(adopt=false){
-    void action(()=>post('/full-analyses/'+data.id+'/continue',{
+  async function resume(adopt=false){
+    if(await action(()=>post('/full-analyses/'+data.id+'/continue',{
       stage:step.key,adopt,issue_keys:step.key==='discovery'?keys:undefined,
-    }))
+    })))follow()
   }
-  return <section className="ws-surface full-confirm">
-    <header><Clock3 size={18}/><h2>{taskKindNames[step.key]}已完成，等待你确认</h2></header>
+  return <div className="full-confirm">
     {step.key==='inspection'?<>
-      <p>可写回 {eligible} 条。可先打开质检详情逐条采纳、修改或暂不采纳。按现有记录继续会保留已做的修改，其余建议不写入轨迹库。</p>
-      {!!data.assessments?.length&&<div className="full-proposals">{data.assessments.map(r=>
-        <a key={r.trace_id} onClick={openChild} href={paths.inspection+r.task_id+'?trace='+encodeURIComponent(r.trace_id)}>
-          <span>{r.outcome==='failed'?'建议失败':r.outcome==='succeeded'?'建议成功':'无法判定'}</span>
-          <b>{r.title}</b><span>{treatment[r.status]??'已处理'}</span><ChevronRight size={14}/>
-        </a>)}</div>}
-      <div className="ws-actions">
-        {eligible>0&&<button className="primary" disabled={busy} onClick={()=>resume(true)}>采纳 {eligible} 条并继续</button>}
-        <button className={eligible?'secondary':'primary'} disabled={busy} onClick={()=>resume()}>按现有记录继续</button>
-      </div>
+      <span>点轨迹可逐条核对。按现有记录继续时，未采纳的判定不会写回。</span>
+      {eligible>0&&<button className="primary" disabled={busy} onClick={()=>void resume(true)}>采纳 {eligible} 条并继续</button>}
+      <button className={eligible?'secondary':'primary'} disabled={busy} onClick={()=>void resume()}>按现有记录继续</button>
     </>:step.key==='diagnosis'?<>
-      <p>可先打开诊断详情复核根因。继续时使用最新有效诊断和原始轨迹，已否决的根因不参与归组。未复核的诊断仍须符合证据要求。</p>
-      <button className="primary" disabled={busy} onClick={()=>resume()}><Play size={14}/>继续共性挖掘</button>
+      <span>可先复核根因。继续后按最新有效诊断和原始轨迹挖掘，已驳回的根因不参与归组。</span>
+      <button className="primary" disabled={busy} onClick={()=>void resume()}><Play size={14}/>继续共性挖掘</button>
     </>:<>
-      <p>选择要生成建议的问题，最多 {data.advice_limit} 个。共性问题优先，单例单独标识。取消全部选择可跳过建议。</p>
-      <div className="full-options">{data.issues.map(i=><label key={i.issue_key}>
-        <input type="checkbox" checked={keys.includes(i.issue_key)} disabled={busy||keys.length>=data.advice_limit&&!keys.includes(i.issue_key)}
-          onChange={e=>setKeys(e.target.checked?[...keys,i.issue_key]:keys.filter(k=>k!==i.issue_key))}/>
-        <span>{i.member_count>1?i.member_count+' 条轨迹':'单例'}</span>{i.label}
-      </label>)}</div>
-      <button className="primary" disabled={busy} onClick={()=>resume()}>{keys.length?'为 '+keys.length+' 个问题生成建议':'跳过建议并完成'}</button>
+      <span>选择需要改进的问题，最多 {data.advice_limit} 个。取消全部选择可跳过建议。</span>
+      <button className="primary" disabled={busy} onClick={()=>void resume()}>{keys.length?'为 '+keys.length+' 个问题生成建议':'跳过建议并完成'}</button>
     </>}
-  </section>
-}
-
-function Adoptions({data}:{data:FullTask}){
-  const {busy,action}=useWorkspace()
-  const [target,setTarget]=useState('')
-  const canUndo=['completed','failed'].includes(data.status)
-  return <details>
-    <summary>{data.pauses.includes('inspection')?'批量':'自动'}采纳 {data.adoptions.length} 条 · 查看判定和分析</summary>
-    {data.adoptions.map(r=><article key={r.trace_id}>
-      <header><strong>{r.accepted==='failed'?'失败':'成功'}</strong><b>{r.title}</b>
-        {r.undone?'已撤销':!r.current?'已修改':canUndo?<button className="text-button" onClick={()=>setTarget(r.trace_id)}>撤销采纳</button>:null}</header>
-      <p>{r.analysis}</p>
-    </article>)}
-    {target&&<Dialog title="撤销采纳" busy={busy} onClose={()=>setTarget('')}>
-      <div className="modal-body"><p>恢复采纳前的业务记录。本次完整分析保留历史结果，如需更新诊断和建议，请重新分析。</p>
-      <div className="ws-actions"><button className="secondary" disabled={busy} onClick={()=>setTarget('')}>取消</button>
-        <button className="primary" disabled={busy} onClick={async()=>{
-          if(await action(()=>post('/full-analyses/'+data.id+'/undo/'+target),'已恢复原业务记录'))setTarget('')
-        }}>确认撤销</button></div></div>
-    </Dialog>}
-  </details>
-}
-
-function Findings({data}:{data:FullTask}){
-  const common=data.issues.filter(i=>i.member_count>1).length
-  const suggestions=new Map(data.suggestions.map(s=>[s.issue_key,s]))
-  return <section className="ws-surface full-findings">
-    <header><h2>问题与改进建议</h2><span>{common} 个共性问题 · {data.issues.length-common} 个单例 · {suggestions.size} 条建议</span>
-      <a href={releaseLink('issues',data.agent,data.agent_version)}>查看版本共性问题<ChevronRight size={14}/></a></header>
-    {!data.issues.length&&<p>本次没有足够证据形成问题，已跳过改进建议。</p>}
-    {data.issues.map(issue=>{
-      const suggestion=suggestions.get(issue.issue_key)
-      return <article key={issue.issue_key}>
-        <header><span className={issue.member_count>1?'full-common':'muted'}>{issue.member_count>1?issue.member_count+' 条轨迹':'单例'}</span>
-          <strong>{issue.label}</strong>
-          <span>{issue.priority==='high'?'高':issue.priority==='medium'?'中':'低'}优先级</span>
-          {suggestion?<a onClick={openChild} href={paths.improvement+suggestion.task_id+'?issue='+encodeURIComponent(issue.issue_key)}>查看建议依据</a>:
-            <span className="muted">{!data.selected.includes(issue.issue_key)?'未选择':data.status==='running'?'正在生成建议':data.status==='failed'?'生成未完成':'建议证据不足'}</span>}
-        </header>
-        {suggestion&&<dl><dt>改进措施</dt><dd>{suggestion.change}</dd><dt>验证方法</dt><dd>{suggestion.verification}</dd></dl>}
-      </article>
-    })}
-  </section>
+  </div>
 }
