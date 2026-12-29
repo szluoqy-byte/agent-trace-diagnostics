@@ -124,7 +124,7 @@ def _linked(trace, reports, issues, step):
     return None
 
 
-def _reattach(trace, reports, facts, step):
+def _reattach(trace, reports, facts, step, *, allow_dependency=True):
     """Recover an existing conclusion on details shared with another engine's local finding."""
     issues = upstream._issues(trace, reports.get("chief", {}))
     issue = issues.get(step, {}).get("data_issue") or {}
@@ -144,7 +144,7 @@ def _reattach(trace, reports, facts, step):
         passage = _focus(trace, step, _terms(summary) & other)
         if passage:
             return dict(status="reused", cause=summary, evidence=[passage], source=name, attachment="shared_terms")
-    return _linked(trace, reports, issues, step)
+    return _linked(trace, reports, issues, step) if allow_dependency else None
 
 
 _PROMPTS = {

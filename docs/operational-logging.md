@@ -23,7 +23,7 @@
 | 服务和队列 | `service.*`、`queue.recovered`、`queue.workers_changed` | 启停、启动故障、重启时发现的中断作业计数、后台并发变化 |
 | API 与接入 | `api.request`、`api.exception`、`trace.import*`、`task.created`、`task.run_scheduled` | 路由模板、HTTP 状态、耗时、上传大小和校验计数、创建的任务及轮次标识 |
 | 后台作业 | `job.started`、`job.finished`、`job.failed`、`job.interrupted` | 作业标识、轨迹标识、所属任务与轮次、耗时、工作进程的调度槽、处理结果和异常栈位置 |
-| 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
+| 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果。新综合的 `synthesis.finished` 记录策略、解释状态和请求数，复用时请求数为 0 |
 | 结果质检 | `inspection.created`、`inspection.scheduled`、`inspection.retry` | 创建、启动草稿、重试时的任务标识和状态。创建时记录去重后的选择数，包含已跳过项 |
 | 模型请求 | `model.request.started`、`model.request.finished`、`model.request.failed`、`model.response_rejected` | 操作、可用的阶段标识、HTTP 状态、UTF-8 请求体字节数、并发槽等待、请求耗时、异常类型、服务端请求 ID、响应类型及已返回的 token 用量 |
 

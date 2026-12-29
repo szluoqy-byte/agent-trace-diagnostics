@@ -5,7 +5,7 @@ import type {DiagnosisSynthesis, Evidence, Report, ReviewData, SynthesisDiagnosi
 export function legacyStepSummary(report?:Report) {
   if (!report) return
   const synthesis = report.synthesis
-  if (synthesis?.status !== 'completed' || synthesis.diagnosis || synthesis.critical_step == null) return
+  if (synthesis?.status !== 'completed' || synthesis.strategy || synthesis.diagnosis || synthesis.critical_step == null) return
   const engine = synthesis.preferred_engine
   if (!engine) return
   const source = engine === report.comparison?.primary ? report : report.engine_runs?.[engine]?.report
@@ -27,7 +27,7 @@ export default function FailureSummary({diagnosis, step, onJump}: {
   return <div className="failure-summary">
     <dl className="failure-facts">
       <div className="failure-root"><dt>根因</dt><dd>{root_cause || '待确认'}</dd></div>
-      <div><dt>问题现象</dt><dd>{symptom}</dd></div>
+      {symptom ? <div><dt>问题现象</dt><dd>{symptom}</dd></div> : null}
       {issue_type ? <div><dt>问题类型</dt><dd>{issue_type}</dd></div> : null}
       {module ? <div><dt>涉及模块</dt><dd>{module}</dd></div> : null}
     </dl>

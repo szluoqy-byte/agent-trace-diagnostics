@@ -17,13 +17,16 @@ flowchart LR
     Queue --> Success["过程评估证据"]
     Failure --> Engines["TrajDebug-S / AgentDebugX-S / CHIEF-S"]
     Success --> Trace["TRACE-S"]
-    Engines --> Report["结果核验与报告投影"]
+    Engines -->|单路| Report["结果核验与报告投影"]
+    Engines -->|标准和深度| Select["本地选步"] --> Explain["复用解释或按需补写"] --> Report
+    Select -.->|标准双路| Additional["辅助候选只供回查"]
     Trace --> Report
     Report --> Workbench["工作台结论与复核"]
     Runtime["共享模型配置、并发与日志"] -.-> Engines
     Runtime -.-> Trace
     Runtime -.->|有可用执行正文| Inspect
-    Runtime -.-> Workbench
+    Runtime -.->|有依据且需要补写| Explain
+    Additional -.-> Workbench
 ```
 
 ## 阅读阶段标记
@@ -103,7 +106,7 @@ flowchart LR
 
 **改造 · 网络异常与进度。** TrajDebug-S、AgentDebugX-S、CHIEF-S、TRACE-S、综合分析、结果质检、共性挖掘与改进建议均在 HTTP 发送前接入[请求策略](../../backend/tracelens/model_runtime/retry.py)。工作台关闭 SDK 层和 AgentDebugX 客户端的重复网络重试。遇到可恢复的传输异常、无效回复外层结构、408、409、425 或 5xx 时，在任务配置的次数内重新发送。异步请求覆盖完整响应时间，同步引擎在 HTTP 读写超时之外还检查每个分块的截止时间。请求和队列的进展检测分别工作，持续返回心跳不算一轮推理完成。[故障注入](../../backend/tests/test_model_resilience.py)核对实际请求数、正文不变、并发释放及同步和异步断流超时。
 
-**改造 · 长度错误。** [长度识别](../../backend/tracelens/model_runtime/errors.py)区分 413、明确的 400/422 长度错误和普通请求错误。三个失败引擎及综合分析可降低输出预留后保留原消息重发。综合分析对标为截断的内容执行既有的纠正流程，即使前缀恰好是合法 JSON 也不直接采用。质检与 TRACE-S 分别重建证据包和拆分候选。共性挖掘沿用独立的分段策略。只有通过原阶段核验的结果才能参与后续处理。[工作流回归](../../backend/tests/test_workflow_resilience.py) · [恢复边界](../task-reliability.md)
+**改造 · 长度错误。** [长度识别](../../backend/tracelens/model_runtime/errors.py)区分 413、明确的 400/422 长度错误和普通请求错误。三个失败引擎及旧模式综合可降低输出预留后保留原消息重发。默认轻量综合遇到截断只保留步骤，旧模式对标为截断的内容执行既有的纠正流程，即使前缀恰好是合法 JSON 也不直接采用。质检与 TRACE-S 分别重建证据包和拆分候选。共性挖掘沿用独立的分段策略。只有通过原阶段核验的结果才能参与后续处理。[工作流回归](../../backend/tests/test_workflow_resilience.py) · [恢复边界](../task-reliability.md)
 
 | 引擎 | 缓存粒度 | 单条重新生成 |
 | --- | --- | --- |
@@ -123,6 +126,20 @@ flowchart LR
 - **结果质检引文。** 复用调用视图中的父子与时间信息。只在[本轮片段表](../../backend/tracelens/diagnosis/inspection/fragments.py)内按编号回查原始字符区间，按来源字段区分规则与请求、历史输入、当前输出和工具回执。生成候选和送达分别核实。仅质检在[协议校验](../../backend/tracelens/diagnosis/inspection/protocol.py)中将模型选中的断言定位到当前助手答复内的连续原文，沿用同一字段坐标。工具参数和输入中的回显不充当助手原话。独立质检复查时可以并列展示同一检查项引用的答复与回执，沿用原片段编号。仅独立质检会在已有风险时补查未引用的空回执与后续断言，复用证据复查时的片段表，不增加其他引擎调用。质检在没有触发该补查时，还可按[追问影响核验](inspection.md#提示词与判定)的条件核对同一答复中的澄清和争议，沿用初检片段及原模型。这两种补充核对互斥。与三个失败引擎共用[原文字段定位](../../backend/tracelens/diagnosis/evidence.py)和[本轮输入快照](../../backend/tracelens/trajectories/snapshots.py)。质检不参与跨引擎综合，结论与[人工复核](../../backend/tracelens/storage/inspections.py)均独立保存。[质检验证口径](inspection.md#验证口径)
 
 ## 5. 工作台综合与复核
+
+### 默认轻量综合
+
+**生效位置。** 独立诊断和完整分析都由[诊断编排](../../backend/tracelens/diagnosis/orchestrator.py)在单路完成后、归因核验和持久化前调用 [lightweight.synthesize](../../backend/tracelens/diagnosis/lightweight.py)。仅处理失败轨迹。Standard 读取 AgentDebugX-S 和 CHIEF-S，Deep 增加 TrajDebug-S。缓存命中的引擎与新运行的引擎使用相同规则，Fast、单引擎、成功轨迹 TRACE-S 均不经过综合。
+
+1. **固定位置。** [grounded.select](../../backend/tracelens/diagnosis/grounded.py)按明确的模式读取已完成报告。[choices](../../backend/tracelens/diagnosis/arbitration.py)只接受有正文、可归因、索引有效的助手步骤。[evidence_step](../../backend/tracelens/diagnosis/compact.py)以 CHIEF-S 和 TrajDebug-S 较早的有效首选为基准，无此首选时取现有首选。前序首选须有持续错误或同一份 CHIEF-S 内不低于基准的有效影响分。首选外的位置须同时得到活跃终局错误和来源关联的支持。三路在此定步，即使只剩两份报告也不切换到双路。双路额外沿用[终局错误的来源核对](#双路分歧与按证据补写实验)。只剩一个有效首选时标明来源。双路没有有效候选或三路不足两份报告时不强行归因。
+2. **列出双路辅助候选。** [upstream.shortlist](../../backend/tracelens/diagnosis/upstream.py)在两路首选均有效时，按[上游候选条件](#上游候选与解释验证实验)找出最多两处更早的疑点，保存步骤和结构化关联。它们不参与改选、置信度、免复核和下游归组，也不会触发独立请求。自动前移的两个实验入口仍只供离线对照。
+3. **复用同一步解释。** [guarded.prepare_fixed](../../backend/tracelens/diagnosis/guarded.py)用 [explanation.collect](../../backend/tracelens/diagnosis/explanation.py)收集实际所选步骤的原生摘要、活跃错误、检测发现、数据依赖及对应原文。优先保留附带另一事件引文的同一步结论。[引文恢复](../../backend/tracelens/diagnosis/corroboration.py)只在原字段内补全临近的唯一短语，或在同一步按跨引擎共有的具体细节找回原文，并检查摘要的明确引用。禁止跨步拼接原因，压缩片段不能充当原文。
+4. **按需补写。** 无法复用时，[supported.prepare_request](../../backend/tracelens/diagnosis/supported.py)检查本步是否有数据问题、活跃错误、摘要和引文组合或两份不同摘要，还须有独立依据。仅对此类轨迹发送一次逻辑请求，沿用模型连接的传输重试。中英文提示只允许解释所选步骤，至多取三个目标窗口、两个任务窗口和五个关联事件窗口。模型必须同时指向该步动作和另一事件或任务要求。事后验收说明只作背景。放弃、编号越界、截断或请求失败都不改变选步。用量分开记录逻辑调用和实际请求，本地复用两者均为零。
+5. **保存与回查。** `synthesis.strategy=lightweight_v1` 随新报告保存。[resolve_synthesis](../../backend/tracelens/diagnosis/synthesis.py)读取已保存的步骤并检查范围，不按历史规则重新排序。越界时同时撤下对应解释与引文。仅从选中同一步的引擎读取类别。复用时显示来源，补写时区分执行原文和任务要求。详见[工作台回归](../../backend/tests/test_lightweight.py)与[接入验证](../algorithm-optimization-log.md#标准双路与深度三路默认使用轻量综合2026-12-29)。
+
+### 历史综合与兼容模式
+
+以下规则用于未带策略标识的旧报告。旧任务的 `dual` 和 `dual_chief` 仍按原组合调用旧综合。已完成的历史结果不会因读取而发起模型请求，也不会写回新策略。
 
 **新增 · 跨引擎综合。** 失败诊断至少有两路引擎完成时，工作台将这些引擎的结论和证据交给综合模型。一致时采用共同步骤，有不同候选时优先核对最早的有效步骤，满足下述条件才能移到后续步骤。综合未完成时仍可使用已完成引擎的有效候选。各引擎原生报告独立保留。 [综合编排](../../backend/tracelens/diagnosis/orchestrator.py) · [综合规则](../../backend/tracelens/diagnosis/synthesis.py)
 
@@ -159,11 +176,11 @@ flowchart LR
 4. **复查一个目标。** 通过筛选且首轮未重试时，`verification_request` 发起一次核验，剔除各路模型解释，禁止重新投票。新因果链必须引用目标原文。前移还须引用至少一个原候选步骤，后移须引用所有排除证明。格式重试和核验共用第二次逻辑调用额度，传输重试单独计入请求。未通过、超出额度或核验失败时保留原步骤和现象，根因待确认。
 5. **展示与复核。** 报告保存核验状态 `verification`，前移保存来源 `chronology.origin`，后移保存排除依据 `chronology.exceptions`。读取补充定位时重新核对范围、原候选、来源及原文链。补充步骤保留人工复核，已核验的引文可供共性挖掘使用。详情和 Markdown 标出原候选及核验步骤。旧报告无需补录证明。
 
-[实验路径回归](../../backend/tests/test_focus.py)覆盖改选证据、重复来源、调用预算、核验故障、报告重读和共性挖掘引用。[综合请求测试](../../backend/tests/test_synthesis.py)同时覆盖默认路径与实验路径。
+[实验路径回归](../../backend/tests/test_focus.py)覆盖改选证据、重复来源、调用预算、核验故障、报告重读和共性挖掘引用。[综合请求测试](../../backend/tests/test_synthesis.py)同时覆盖旧模式与实验路径。
 
 ### 轻量选步实验
 
-[裁决模块](../../backend/tracelens/diagnosis/arbitration.py)只用于离线比较。输入为失败轨迹与已完成的单引擎报告，插入位置在单路结束后、生成综合解释之前。双路使用 AgentDebugX-S 和 CHIEF-S，三路增加 TrajDebug-S。没有改动默认的工作台综合、任何单引擎提示词或报告投影。输出只用于评估根因位置，不能自动将其他步骤的解释移到新步骤。
+[裁决模块](../../backend/tracelens/diagnosis/arbitration.py)的模型裁决只用于离线比较，候选提取已由默认流程共用。输入为失败轨迹与已完成的单引擎报告，插入位置在单路结束后、生成综合解释之前。双路使用 AgentDebugX-S 和 CHIEF-S，三路增加 TrajDebug-S。没有改动默认的工作台综合、任何单引擎提示词或报告投影。输出只用于评估根因位置，不能自动将其他步骤的解释移到新步骤。
 
 1. **确定比较范围。** `choices` 要求至少两路完成。排除越界、无原文、不可归因及非助手步骤，按位置去重。优先取沿数据流或生命周期追溯的 CHIEF-S、TrajDebug-S 中较早的有效首选，作为保守参照。缺少这两路的有效位置时使用其余有效首选。
 2. **复用已有证据。** 仅在有不同首选时，读取 CHIEF-S 的结构化问题、来源和影响边，以及 TrajDebug-S 仍影响终局的活跃错误。对更早的非首选步骤，要求它本身有数据问题，且被当前问题明确引用为来源，或另有活跃终局错误佐证。最多补两个位置。只作为数据来源不足以证明出错。
@@ -180,7 +197,7 @@ flowchart LR
 
 ### 固定位置的解释实验
 
-[解释模块](../../backend/tracelens/diagnosis/explanation.py)的 `synthesize` 在单路完成后调用冻结的 `choices` 和 `evidence_step`。只传入本组合的报告，双路使用 AgentDebugX-S、CHIEF-S，三路增加 TrajDebug-S。旧版 `synthesize_compact` 留作对照，两种解释路径独立运行。工作台默认综合策略保持原样。
+[解释模块](../../backend/tracelens/diagnosis/explanation.py)的 `synthesize` 在单路完成后调用冻结的 `choices` 和 `evidence_step`。只传入本组合的报告，双路使用 AgentDebugX-S、CHIEF-S，三路增加 TrajDebug-S。旧版 `synthesize_compact` 留作对照，两种解释路径独立运行。工作台复用其中的证据收集与补写协议。
 
 1. **对齐分析与动作。** `collect` 只读取目标位置的结论。AgentDebugX-S 按事件编号读取已核实的错误引文和归因证据。CHIEF-S 提供本步确认的数据问题、来源和影响位置。TrajDebug-S 按校正后的起点、活跃状态、终局关联和触发器归属提取错误、违反的约束及生命周期证据。排除已修复、探索和解析异常实例。单路归因从其他位置投影过来时不直接移用原摘要。中间结论是核对线索，数据流边本身不能证明有错。
 2. **先复用。** 复用同一单路、同一位置的具体摘要与已回查引文，优先保留有另一步上下文的组合。原样引文外，只允许唯一可恢复的空白格式差异或成对行内标记差异。将范围映射回原消息并保留字段偏移。压缩视图、数字片段、无实质内容的默认摘要均不能单独支撑复用。无可选位置或已复用时不请求模型。
@@ -189,7 +206,7 @@ flowchart LR
 
 ### 双路分歧与按证据补写实验
 
-在单路执行结束后、生成综合解释前调用 [`grounded.select`](../../backend/tracelens/diagnosis/grounded.py)。传入失败轨迹、已完成的原生报告和明确的组合模式。双路限 AgentDebugX-S 和 CHIEF-S，三路再加 TrajDebug-S。实验与工作台综合、持久化和人工复核隔离。
+在单路执行结束后、生成综合解释前调用 [`grounded.select`](../../backend/tracelens/diagnosis/grounded.py)。传入失败轨迹、已完成的原生报告和明确的组合模式。双路限 AgentDebugX-S 和 CHIEF-S，三路再加 TrajDebug-S。工作台沿用此处的选步与补写条件，由默认综合单独投影和保存结果。
 
 1. **区分单路可用与双路判断。** 双路只剩一个有效首选时，保留有原文、可归因且未越界的助手步骤，用 `single_engine` 标明来源。两路都无有效首选则不定位。三路始终使用原有 `choices` 与 `evidence_step`，即使只有两份报告完成也不切换到双路规则。选步不请求模型。
 2. **核对终局结论的上游来源。** 双路先沿用原有选择。只有 CHIEF-S 入选且指向最后一个可归因动作、AgentDebugX-S 指向更早动作时，才检查是否需要前移。要求末步只有一条候选记录，明确存在数据问题，来源有原文且落在早期动作到末步之前，影响列表明确为空。早期动作须有可复用的同一步结论和引文，另需 CHIEF-S 的关联或一条末步之前的独立事件引文。末步自身产生错误、缺失来源或只引用争议结论时保留原选择。
@@ -199,7 +216,7 @@ flowchart LR
 
 ### 上游候选与解释验证实验
 
-覆盖双路 AgentDebugX-S、CHIEF-S 和增加 TrajDebug-S 的三路失败诊断。仅在离线评测中运行，位于原生报告完成后、工作台结果投影之前。原生引擎、工作台默认策略、持久化和复核规则不变。
+覆盖双路 AgentDebugX-S、CHIEF-S 和增加 TrajDebug-S 的三路失败诊断。原生报告完成后，工作台只复用以下候选发现和保守引文恢复。自动改选、跨步拼接和改选后的解释请求仅在离线评测中运行。
 
 1. **区分原选步和备选。** [`upstream.select`](../../backend/tracelens/diagnosis/upstream.py) 先用上一轮的 `grounded.select` 取原位置。仅双路都有有效首选时扩展，三路即使只有两份有效报告也始终使用冻结选择。双路先校验 CHIEF-S 候选的步骤唯一性、助手原文、可归因性、数据问题描述和来源方向。只考虑早于两个首选、且影响或被原选步引用的位置。每条最多保留两个新位置，不请求模型。
 2. **分级验证。** 扩展版检查是否同时关联两个首选、是否有下游问题明确使用上游数据、是否有原文引用或关联的 AgentDebugX-S 检测，以及同一份 CHIEF-S 报告中的相对影响分。没有更早来源的记录仍需下游消费关系。检测信号不能独立证明错误。[`guarded.select`](../../backend/tracelens/diagnosis/guarded.py) 进一步要求新位置与原位置的影响分均有效，且新位置分数不低于原位置。只做候选对照时读取 `Decision.incumbent`、`heads`、`alternatives`，保留原步骤。
@@ -215,7 +232,9 @@ flowchart LR
 - 当候选为调用或委托动作时，检查后续明确的工具错误、结构化错误和异常结束标记。最多引用三个后续异常。候选本身为失败工具时，提示同名工具后续明确成功的记录。仅检查执行输出，忽略用户粘贴的错误示例。工具同名无法证明是同一操作，异常发生位置也无法单独证明因果。
 - 报告保留 `attribution_check` 的原始观察和提示。[复核策略](../../backend/tracelens/diagnosis/review_policy.py)在读取时计算 `review_status` 和待复核原因。人工复核优先，恢复系统状态后按当前规则重新判断。历史报告和人工记录不回写。
 
-**多路失败诊断的免复核条件。** 参与综合的引擎均须完成并定位有效步骤，综合分析须已完成且能从因果链回查所选步骤的根因原文。引用按诊断时的输入快照核对，无快照时使用入库消息。压缩文本、相邻上下文、其他步骤的原文都不能补足所选步骤的引用。缺少有效步骤、调用后另有异常或可能已恢复时仍需人工复核。
+**默认综合的免复核条件。** 所有参与引擎须完成并定位同一步，至少两路引用该步原文，综合根因有可核对的该步引文，且没有其他核验风险。默认综合没有模型置信度评分，分歧、补充定位、单路回退和只有位置的结果均需核实。位置未附根因时，禁止直接确认或批量确认提示语，可修改并补充依据，也可驳回。共性挖掘不复用缺少解释的 AI 结果，原始轨迹分析照常执行。
+
+**历史多路报告的免复核条件。** 参与综合的引擎均须完成并定位有效步骤，综合分析须已完成且能从因果链回查所选步骤的根因原文。引用按诊断时的输入快照核对，无快照时使用入库消息。压缩文本、相邻上下文、其他步骤的原文都不能补足所选步骤的引用。缺少有效步骤、调用后另有异常或可能已恢复时仍需人工复核。
 
 | 候选情况 | 免复核条件 |
 | --- | --- |

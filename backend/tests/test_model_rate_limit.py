@@ -186,7 +186,8 @@ async def test_four_engines_and_synthesis_resume_the_throttled_stage(tmp_path, p
     succeeded, = parse_upload(deepagent_pass(), "pass.json", workbench=True)
     with log_scope(service=service):
         failed_report, quality_report = await asyncio.wait_for(asyncio.gather(
-            diagnose_trace(pipeline_trace(), settings, progress, mode="deep"),
+            # Legacy synthesis always requests model arbitration, even on an aligned fixture.
+            diagnose_trace(pipeline_trace(), settings, progress, mode="dual_chief"),
             diagnose_trace(succeeded, settings, progress, mode="deep"),
         ), 18)
     assert all(row["status"] == "completed" for row in failed_report["engine_runs"].values()), failed_report["engine_runs"]

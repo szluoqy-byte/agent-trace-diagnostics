@@ -5,6 +5,7 @@ from functools import partial
 import uuid
 from pydantic import ValidationError
 from tracelens.diagnosis.modes import DEFAULT_MODE
+from tracelens.diagnosis.lightweight import needs_explanation
 from tracelens.diagnosis.engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from tracelens.diagnosis.review_policy import review_issue, review_label, valid_review_step
 from tracelens.diagnosis.synthesis import review_target
@@ -776,6 +777,8 @@ class TaskStore:
         ):
             return '已是所选复核状态', None
         if decision == 'confirmed':
+            if needs_explanation(report):
+                return '根因尚未确认，请逐条补充诊断依据', None
             trace = json.loads(row['data'])
             messages = trace['messages']
             conclusion, algorithm = review_target(report, step_count=len(messages), outcome=row['outcome'])

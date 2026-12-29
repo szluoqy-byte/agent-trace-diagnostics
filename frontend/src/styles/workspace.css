@@ -331,6 +331,10 @@
 .diagnosis-summary{display:flex;flex:0 1 auto;flex-direction:column;gap:8px;max-height:68%;min-height:0;padding:14px 18px 12px}
 .diagnosis-summary :is(.section-title,.synthesis-step,.synthesis-step-empty){flex-shrink:0}
 .diagnosis-summary-text{display:grid;align-content:start;gap:6px;max-height:min(22dvh,260px)}
+.synthesis-sources,.synthesis-auxiliary>div{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.synthesis-sources details{max-width:100%}
+.synthesis-sources summary{color:var(--accent);cursor:pointer}
+.synthesis-auxiliary{display:grid;gap:6px}
 .diagnosis-candidates{display:grid;align-content:start;gap:10px;border-top:1px solid var(--border)}
 .diagnosis-candidates .instance-card{margin:0}
 .inspector-section-header{flex-shrink:0;padding:12px 18px 8px;border-bottom:1px solid var(--border)}

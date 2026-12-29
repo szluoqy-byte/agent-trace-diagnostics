@@ -398,3 +398,39 @@ it('shows partial multi-engine synthesis and requires review', () => {
   expect(screen.queryByText('免复核')).toBeNull()
   expect(screen.getByText('模型超时')).toBeTruthy()
 })
+
+it('keeps the primary independent of upstream hints and links to the exact reused citation', () => {
+  const ref = {step:7,quote:'submit_refund',start:1,end:14,engine:'chief' as const}
+  const result:Report = {...report,algorithm:'AgentDebugX',comparison:{state:'different',primary:'agentdebugx',engines:['agentdebugx','chief']},
+    engine_runs:{agentdebugx:{status:'completed'},chief:{status:'completed',report:{...report,algorithm:'CHIEF'}}},
+    synthesis:{strategy:'lightweight_v1',status:'completed',preferred_engine:'chief',critical_step:7,
+      summary:'未检查授权',diagnosis:{root_cause:'未检查授权'},evidence:[ref],model:'fixture',calls:0,
+      explanation_source:'chief',explanation_status:'reused',auxiliary_candidates:[{step:0,direct_input:true,reaches_both:true}]}}
+  const jump = vi.fn()
+  render(<Inspector job={{...job,result}} report={result} onJump={jump} onReview={vi.fn()}/>)
+  expect(screen.getByText('复用 CHIEF-S 的同一步分析')).toBeTruthy()
+  expect(screen.queryByText('问题现象')).toBeNull()
+  expect(screen.queryByText('候选置信度')).toBeNull()
+  fireEvent.click(within(screen.getByRole('region',{name:'上游辅助候选'})).getByRole('button'))
+  expect(jump).toHaveBeenLastCalledWith({step:0,quote:''})
+  fireEvent.click(screen.getByRole('button',{name:'关键原文 #7'}))
+  expect(jump).toHaveBeenLastCalledWith(ref)
+  expect(screen.getByRole('button',{name:/综合关键步骤 #7/})).toBeTruthy()
+})
+
+it('does not fill an unexplained step with an engine summary or confirm a placeholder', () => {
+  const result:Report = {...report,comparison:{state:'incomplete',primary:'trajdebug'},
+    engine_runs:{trajdebug:{status:'completed'},chief:{status:'failed'}},
+    synthesis:{strategy:'lightweight_v1',status:'completed',preferred_engine:'trajdebug',critical_step:7,
+      single_engine:'trajdebug',explanation_status:'step_only',summary:'请补充依据',evidence:[],model:'fixture',calls:0}}
+  const pending = {...job,result}
+  render(<Inspector job={pending} report={result} onJump={vi.fn()} onReview={vi.fn()}/>)
+  const verdict = within(screen.getByRole('region',{name:'综合结论正文'}))
+  expect(verdict.getByText('请补充依据')).toBeTruthy()
+  expect(verdict.queryByText(report.attribution!.summary)).toBeNull()
+  expect(screen.getByText(/仅 TrajDebug-S 提供了有效候选/)).toBeTruthy()
+  render(<ReviewDialog job={pending} onClose={vi.fn()} onDone={vi.fn()}/>)
+  expect(screen.queryByRole('option',{name:'确认模型结论'})).toBeNull()
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'诊断结论'}).value).toBe('')
+  expect(screen.getByRole<HTMLInputElement>('spinbutton',{name:'关键步骤（可留空）'}).value).toBe('7')
+})

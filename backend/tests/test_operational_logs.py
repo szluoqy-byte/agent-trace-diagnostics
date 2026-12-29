@@ -58,7 +58,10 @@ def test_deep_diagnosis_joins_api_jobs_workers_and_models(tmp_path, provider, mo
     assert all("request_id" not in item for item in by_job)
     finished = [item for item in by_job if item["event"] == "model.request.finished"]
     assert len(finished) == len(calls)
-    assert {item["operation"] for item in finished} == {"trajdebug", "agentdebugx", "chief", "synthesis"}
+    assert {item["operation"] for item in finished} == {"trajdebug", "agentdebugx", "chief"}
+    synthesis = next(item for item in by_job if item["event"] == "synthesis.finished")
+    assert synthesis["strategy"] == "lightweight_v1" and synthesis["explanation_status"] == "reused"
+    assert synthesis["request_count"] == 0 and synthesis["outcome"] == "completed"
     assert {item["http_status"] for item in finished} == {200}
     assert {item["input_tokens"] for item in finished} == {10}
     assert {item["output_tokens"] for item in finished} == {5}

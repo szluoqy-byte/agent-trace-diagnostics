@@ -11,15 +11,17 @@ import AttributionCheck from './AttributionCheck'
 export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; messages?:Message[]; onClose:()=>void; onDone:()=>void}) {
   const report = job.result!
   const synthesis = report.synthesis
+  const needsExplanation = synthesis?.strategy === 'lightweight_v1' &&
+    (synthesis.status !== 'completed' || !synthesis.diagnosis?.root_cause)
   const preferred = synthesis?.preferred_engine
   const source = preferred && preferred !== report.comparison?.primary ? report.engine_runs?.[preferred]?.report : report
   const original = synthesis?.summary ? {
     critical_step:modelCriticalStep(report), summary:synthesis.summary, category:preferred ? source?.attribution?.category ?? '' : '',
   } : report.attribution!
   const saved = job.reviews?.[0]?.data
-  const initial = saved ?? original
+  const initial = saved ?? (needsExplanation ? {...original, summary:''} : original)
   const [value, setValue] = useState<ReviewData>({
-    decision:saved?.decision ?? 'confirmed', critical_step:initial.critical_step,
+    decision:saved?.decision ?? (needsExplanation ? 'modified' : 'confirmed'), critical_step:initial.critical_step,
     category:initial.category, summary:initial.summary, notes:saved?.notes ?? '',
   })
   const [busy, setBusy] = useState(false)
@@ -55,8 +57,9 @@ export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; message
       <div className="modal-body review-form">
         {!saved&&job.review_status!=='waived'?<AttributionCheck check={report.attribution_check} reasons={job.review_reasons}/>:null}
         <label>复核决定<select value={value.decision} disabled={busy} onChange={event=>chooseDecision(event.target.value)}>
-          <option value="confirmed">确认模型结论</option><option value="modified">修改结论</option><option value="rejected">驳回结论</option>
+          {!needsExplanation && <option value="confirmed">确认模型结论</option>}<option value="modified">修改结论</option><option value="rejected">驳回结论</option>
         </select></label>
+        {needsExplanation && canChooseStep && <p className="muted">请核对关键步骤，补充该步的操作与失败原因。</p>}
         {!editable?<div className="review-conclusion">
           <strong>{value.critical_step!=null?'关键步骤 #'+value.critical_step:'未定位关键步骤'}</strong>
           {value.category?<span>{value.category}</span>:null}

@@ -52,27 +52,33 @@ def _extra_request(trace, reports, step, facts, settings):
     return body, refs
 
 
+def prepare_fixed(trace, reports, settings, pick, *, explain=True):
+    """Explain a frozen choice using same-step originals from the participating engines."""
+    step = pick.step
+    base = dict(critical_step=step, route=pick.route, single_engine=pick.single_engine, calls=0, requests=0)
+    if step is None:
+        return dict(base, status="unavailable"), None
+    facts = explanation.collect(trace, reports, step)
+    if facts.reusable:
+        native = max(facts.reusable, key=lambda item: len(item["evidence"]))
+        return {**base, **corroboration._extend(trace.messages[step], native)}, None
+    item = corroboration._reattach(trace, reports, facts, step, allow_dependency=False)
+    if item and _covers_literals(item):
+        return {**base, **item}, None
+    return supported.prepare_request(trace, base, facts, settings, explain=explain)
+
+
 def prepare(trace, reports, settings, *, mode, explain=True):
     decision = select(trace, reports, mode=mode)
     step = decision.pick.step
+    scoped = {name: reports[name] for name in MODE_ENGINES[mode] if name in reports}
+    if step == decision.incumbent:
+        return prepare_fixed(trace, scoped, settings, decision.pick, explain=explain)
     base = dict(critical_step=step, route=decision.pick.route, single_engine=decision.pick.single_engine,
                 calls=0, requests=0)
-    if step is None:
-        return dict(base, status="unavailable"), None
-    scoped = {name: reports[name] for name in MODE_ENGINES[mode] if name in reports}
-    facts = explanation.collect(trace, scoped, step)
-    if step == decision.incumbent:
-        # Same inputs as the lightweight control. Reconstruct a passage only when the
-        # same action and details can be located, with no cross-step cause stitching.
-        if facts.reusable:
-            native = max(facts.reusable, key=lambda item: len(item["evidence"]))
-            return {**base, **corroboration._extend(trace.messages[step], native)}, None
-        item = corroboration._reattach(trace, scoped, facts, step)
-        if item and item["attachment"] == "shared_terms" and _covers_literals(item):
-            return {**base, **item}, None
-        return supported.prepare(trace, scoped, settings, mode=mode, explain=explain)
     if not explain:
         return dict(base, status="step_only"), None
+    facts = explanation.collect(trace, scoped, step)
     body, refs = _extra_request(trace, scoped, step, facts, settings)
     if not any(r["step"] != step for r in refs):
         return dict(base, status="step_only"), None

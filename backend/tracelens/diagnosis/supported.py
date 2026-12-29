@@ -25,10 +25,16 @@ def prepare(trace, reports, settings, *, mode, explain=True):
     facts = explanation.collect(trace, scoped, pick.step)
     if facts.reusable:
         return {**base, **max(facts.reusable, key=lambda item: len(item["evidence"]))}, None
+    return prepare_request(trace, base, facts, settings, explain=explain)
+
+
+def prepare_request(trace, base, facts, settings, *, explain):
+    """A single bounded explanation, only when there is an independent basis."""
     if not explain or not has_lead(facts):
         return dict(base, status="step_only"), None
-    body, refs = explanation.request(trace, pick.step, facts, settings)
-    if not any(ref["step"] != pick.step for ref in refs):
+    step = base["critical_step"]
+    body, refs = explanation.request(trace, step, facts, settings)
+    if not any(ref["step"] != step for ref in refs):
         return dict(base, status="step_only"), None
     return dict(base, hints=list(facts.hypotheses)), (body, refs)
 

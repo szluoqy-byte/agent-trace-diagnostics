@@ -23,7 +23,7 @@ FIELDS = ContextVar("operational_log_fields", default={})
 LABELS = {
     "request_id", "job_id", "previous_job_id", "task_id", "run_id", "trace_id", "feedback_id", "report_id",
     "engine_run_id", "operation", "engine", "stage", "outcome", "error_code", "error_type",
-    "cache_status", "connection_id", "model", "prompt_language", "diagnosis_mode",
+    "cache_status", "connection_id", "model", "prompt_language", "diagnosis_mode", "strategy", "explanation_status",
     "route", "method", "model_call_id", "model_request_id", "provider_request_id", "finish_reason", "response_type",
 }
 NUMBERS = {

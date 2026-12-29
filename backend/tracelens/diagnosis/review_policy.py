@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 from .evidence import root_evidence, step_references
+from .lightweight import STRATEGY
 from .modes import ENGINE_LABELS
 from .review_evidence import cited_failure, linked_events, matches
 from .synthesis import AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, project_synthesis
@@ -115,7 +116,7 @@ def review_decision(report, *, data=None, messages=None, step_count=None, conten
 
     saved = report.get("synthesis") or {}
     # Preserve existing waivers for legacy agreement reports with text-only conclusions.
-    if (state in AGREEMENT_STATES and not gap_only and "diagnosis" not in saved
+    if (saved.get("strategy") != STRATEGY and state in AGREEMENT_STATES and not gap_only and "diagnosis" not in saved
             and (not check or saved.get("status") == "completed")):
         return ReviewDecision(None)
     if saved.get("status") != "completed":
@@ -137,6 +138,8 @@ def review_decision(report, *, data=None, messages=None, step_count=None, conten
     step = synthesis.get("critical_step")
     if (synthesis.get("chronology") or {}).get("origin"):
         return ReviewDecision("supplemental_origin")
+    if synthesis.get("strategy") == STRATEGY and type(step) is int and step not in steps.values():
+        return ReviewDecision("supplemental_origin")
     if type(step) is not int or step not in steps.values() or step != saved.get("critical_step"):
         return ReviewDecision("missing_root")
     if messages is not None:
@@ -148,6 +151,13 @@ def review_decision(report, *, data=None, messages=None, step_count=None, conten
     if issue and not split and issue != "missing_engine_evidence":
         return ReviewDecision(issue)
     diagnosis = synthesis.get("diagnosis") or {}
+    if synthesis.get("strategy") == STRATEGY:
+        # Local selection provides no confidence grades. Only original agreement can waive review.
+        if not diagnosis.get("root_cause") or not any(
+            ref.get("role") == "candidate" and matches(ref, step, content) for ref in synthesis.get("evidence") or []
+        ):
+            return ReviewDecision("missing_root")
+        return ReviewDecision(issue)
     if not (diagnosis.get("root_cause") or "").strip() or not any(
         ref.get("role", "candidate") == "candidate" and matches(ref, step, content)
         for event in diagnosis.get("causal_chain") or [] if (ref := event.get("evidence"))

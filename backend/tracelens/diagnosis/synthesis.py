@@ -12,6 +12,7 @@ from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .acceptance import acceptance_guidance
+from . import lightweight
 from .chronology import EarlierStep, check_exceptions, chronological_step
 from .evidence import evidence_field
 from .focus import ALTERNATIVE_RULES, FOCUS_RULES, VERIFY_RULES, alternative, earlier_origins, projected_origin
@@ -423,6 +424,8 @@ def participating_attributions(comparison, primary_attribution, completed):
 
 def resolve_synthesis(comparison, attributions, synthesis, *, step_count=None):
     """Select a step from the same inputs in saved reports, lists and live results."""
+    if synthesis.get("strategy") == lightweight.STRATEGY:
+        return lightweight.project(synthesis, step_count=step_count)
     clean = {key: value for key, value in synthesis.items() if key not in {"confidence", "assessments"}}
     steps = {engine: attribution.get("critical_step") for engine, attribution in attributions.items()}
     assessments = {}
@@ -649,7 +652,7 @@ def verify_change(change, initial, answer, followup, candidates, refs, compariso
 
 
 async def synthesize(trace, reports, evidence_by_engine, settings, comparison, *, focus_first=False):
-    """Use the workbench policy by default. Offline comparisons can opt into the single-step experiment."""
+    """Historical dual modes and the optional offline single-step experiment."""
     if trace.outcome != "failed":
         return {"status": "not_needed"}
     candidates, evidence = collect_candidates(trace, reports, evidence_by_engine, extra_context=focus_first)

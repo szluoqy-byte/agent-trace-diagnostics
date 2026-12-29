@@ -1,13 +1,10 @@
-"""Offline comparison of low-cost selectors on completed native reports.
-
-This module does not run a diagnosis engine or change the workbench synthesis policy.
-"""
+"""Shared candidate extraction and model boundary, plus optional offline arbitration."""
 
 from dataclasses import dataclass
 import json
 
 import httpx
-from openai import APIError
+from openai import APIError, APIStatusError
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from tracelens.model_runtime.chat import chat_completions
@@ -204,7 +201,7 @@ async def adjudicate(trace, reports, options, settings):
 
 
 async def complete_once(settings, body, parse):
-    """Shared budget and telemetry for the two offline experiments."""
+    """One logical request, including transport retries in the HTTP request count."""
     requests = 0
 
     async def count(_request):
@@ -225,6 +222,8 @@ async def complete_once(settings, body, parse):
             result = {"status": "filtered"}
         else:
             result = parse(response.choices[0].message.content or "")
+    except APIStatusError as exc:
+        result = {"status": "http", "http_status": exc.status_code}
     except (APIError, httpx.HTTPError):
         result = {"status": "connection"}
     except ValueError:

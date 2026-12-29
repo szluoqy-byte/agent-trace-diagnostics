@@ -97,7 +97,7 @@ async def test_unresolved_results_and_model_errors_do_not_create_entries(tmp_pat
     assert not cache_path("chief", trace, settings).exists()
 
 
-async def test_standard_cache_hits_keep_synthesis_as_a_live_request(tmp_path, provider):
+async def test_standard_cache_hits_reuse_same_step_explanation_without_another_request(tmp_path, provider):
     url, calls, state = provider
     state["extra_request_reply"] = model_reply
     settings = Settings(data_dir=tmp_path, base_url=url, model="fixture", max_retries=0)
@@ -108,7 +108,10 @@ async def test_standard_cache_hits_keep_synthesis_as_a_live_request(tmp_path, pr
     cached = await diagnose_trace(trace, settings, progress, mode="standard")
     assert cached["usage"]["cache_hits"] == 1
     assert cached["engine_runs"]["chief"]["report"]["usage"]["cache_hits"] == 1
-    assert cached["synthesis"]["status"] == "completed" and len(calls) - previous == 1
+    assert cached["synthesis"]["status"] == "completed" and len(calls) == previous
+    assert cached["synthesis"]["explanation_status"] == "reused"
+    for key in ("critical_step", "diagnosis", "evidence", "explanation_source"):
+        assert cached["synthesis"][key] == original["synthesis"][key]
 
 
 def test_clearing_one_engine_only_removes_its_files(tmp_path):

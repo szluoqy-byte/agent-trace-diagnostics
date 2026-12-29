@@ -8,6 +8,7 @@ import json
 
 from tracelens.trajectories.snapshots import analysis_messages
 from tracelens.diagnosis.evidence import step_references
+from tracelens.diagnosis.lightweight import needs_explanation
 from tracelens.diagnosis.review_policy import review_decision, review_reasons
 from tracelens.diagnosis.synthesis import AGREEMENT_STATES, review_target
 
@@ -80,6 +81,9 @@ def collect_case(data, report, review, *, include_path=False, assessment=None):
     step = conclusion.get('critical_step')
     if type(step) is not int or not 0 <= step < len(messages):
         return 'missing_step', None
+    if not human_conclusion and needs_explanation(report):
+        # A location alone is not a diagnosis. The separate raw trajectory path remains available.
+        return 'missing_diagnosis', None
     content = messages[step]['content']
     quote = evidence_at_step(report, step, content)
     excerpt = not quote

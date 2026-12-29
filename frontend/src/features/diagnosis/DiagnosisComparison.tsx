@@ -1,6 +1,6 @@
 import {ArrowUpRight, CircleCheck} from 'lucide-react'
 import {engineLabel,engines,uiText} from '../../branding'
-import type {EngineName, Evidence, EvidenceSupport, Report, ReviewData, ReviewReason} from '../../types'
+import type {DiagnosisSynthesis, EngineName, Evidence, EvidenceSupport, Report, ReviewData, ReviewReason} from '../../types'
 import FailureSummary, {currentDiagnosis, legacyStepSummary} from './FailureSummary'
 import AttributionCheck from './AttributionCheck'
 
@@ -24,6 +24,21 @@ export function modelCriticalStep(report?: Report | null) {
   if (report?.task_outcome === 'succeeded' || report?.comparison?.state === 'succeeded'
     || report?.synthesis?.status === 'not_needed') return null
   return report?.synthesis?.critical_step !== undefined ? report.synthesis.critical_step : report?.attribution?.critical_step ?? null
+}
+
+function ExplanationSources({synthesis, onJump}: {
+  synthesis?:DiagnosisSynthesis; onJump:(evidence:Evidence)=>void
+}) {
+  if (synthesis?.strategy !== 'lightweight_v1' || synthesis.status !== 'completed' || !synthesis.diagnosis) return null
+  const source = synthesis.explanation_source
+  return <div className="synthesis-sources">
+    <span className="muted">{source ? `复用 ${engineLabel(source)} 的同一步分析` : '模型依据原文补充解释'}</span>
+    {synthesis.evidence.map(item=>item.step != null
+      ? <button type="button" key={item.step} className="text-button" onClick={()=>onJump(item)}>
+        {item.step === synthesis.critical_step ? '关键原文' : '相关原文'} #{item.step}
+      </button>
+      : <details key="task"><summary>任务要求</summary><p>{item.quote}</p></details>)}
+  </div>
 }
 
 export default function DiagnosisComparison({report, onJump, onEngine, reviewWaived, outdated, review, reviewReasons}: {
@@ -67,11 +82,13 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
     {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} onJump={onJump}/>
       : review ? <div className="review-note"><CircleCheck size={15}/><div>人工复核结论<p>{review.summary}</p></div></div>
       : summary ? <p className="synthesis-text">{summary}</p> : null}
+    {diagnosis && <ExplanationSources synthesis={synthesis} onJump={onJump}/>}
     {showOriginal && synthesis?.summary ? <details className="original-synthesis">
       <summary>查看原综合结论</summary>
       {originalDiagnosis
         ? <FailureSummary diagnosis={originalDiagnosis} step={modelStep} onJump={onJump}/>
         : <p className="synthesis-text">{synthesis.summary}</p>}
+      <ExplanationSources synthesis={synthesis} onJump={onJump}/>
     </details> : null}
     {synthesis?.status !== 'completed' ? <p className="muted">{synthesis ? synthesisStatusLabels[synthesis.status]
       : comparison ? '可查看各引擎原始结论。' : '等待引擎诊断结果…'}
@@ -81,9 +98,20 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
     </div>
     </section>
     <div className="inspector-scroll diagnosis-candidates" role="region" aria-label="引擎结论" tabIndex={0}>
-    {included && included.length >= 2 && synthesis?.status !== 'not_needed' ? <p className="muted">
+    {synthesis?.single_engine ? <p className="muted">仅 {engineLabel(synthesis.single_engine)} 提供了有效候选，请核对该步原文。</p>
+    : included && included.length >= 2 && synthesis?.status !== 'not_needed' ? <p className="muted">
       纳入综合评估 {included.length} 路{comparison?.state === 'incomplete' ? '，部分引擎未完成。' : ''}
     </p> : null}
+    {synthesis?.auxiliary_candidates?.length ? <section className="synthesis-auxiliary" aria-label="上游辅助候选">
+      <div><strong>上游辅助候选</strong><span className="muted">仅供回查，不参与选步</span></div>
+      <div>{synthesis.auxiliary_candidates.map(item=>
+        <button type="button" className="engine-candidate-step" key={item.step}
+          onClick={()=>onJump({step:item.step,quote:''})}>
+          <strong>#{item.step}</strong>
+          {item.direct_input ? '可能的输入来源' : item.reaches_both ? '关联两路候选' : '可能影响所选步骤'}
+          <ArrowUpRight size={14} aria-hidden="true"/>
+        </button>)}</div>
+    </section> : null}
     {synthesis?.tie_break === 'primary' ? <p className="muted">候选同分，优先展示主引擎定位的步骤。</p> : null}
     {synthesis?.tie_break === 'earliest' ? <p className="muted">候选同分，优先展示轨迹中较早的候选步骤。</p> : null}
     {synthesis?.tie_break === 'model' ? <p className="muted">候选同分，采用有原文依据的模型推荐。{synthesis.model_recommendation?.reason}</p> : null}

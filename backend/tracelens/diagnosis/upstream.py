@@ -1,4 +1,4 @@
-"""Offline dual-route shortlist. Independent of the explanation and of the deep selector."""
+"""Dual-route shortlist. Only the offline comparison promotes an extra candidate."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -108,8 +108,8 @@ def _alternatives(trace, reports, heads, incumbent):
     return tuple(sorted(result, key=lambda entry: entry.priority, reverse=True)[:MAX_EXTRA])
 
 
-def select(trace, reports, *, mode):
-    """Only consider earlier, evidenced issues with both dual members available."""
+def shortlist(trace, reports, *, mode):
+    """Keep the original pick intact, even if a dependency ranks above both heads."""
     base = grounded.select(trace, reports, mode=mode)
     heads = tuple((reports[name].get("attribution") or {}).get("critical_step")
                   for name in MODE_ENGINES[mode] if name in reports)
@@ -118,6 +118,13 @@ def select(trace, reports, *, mode):
     if mode != "standard" or len(valid) != 2 or base.step is None:
         return Decision(base, base.step, unique)
     extra = _alternatives(trace, reports, unique, base.step)
-    if extra and extra[0].promotion:
-        return Decision(grounded.Pick(extra[0].step, extra[0].promotion), base.step, unique, extra)
     return Decision(base, base.step, unique, extra)
+
+
+def select(trace, reports, *, mode):
+    """Experimental automatic promotion, excluded from the workbench."""
+    decision = shortlist(trace, reports, mode=mode)
+    if decision.alternatives and (first := decision.alternatives[0]).promotion:
+        return Decision(grounded.Pick(first.step, first.promotion), decision.incumbent,
+                        decision.heads, decision.alternatives)
+    return decision

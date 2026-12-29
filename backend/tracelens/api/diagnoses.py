@@ -13,6 +13,7 @@ from tracelens.diagnosis.review_policy import active_reviews, reviewed_report, v
 from tracelens.diagnosis.synthesis import review_target
 from tracelens.model_runtime.execution import active_execution, job_settings, snapshot
 from tracelens.diagnosis.reporting import markdown_report
+from tracelens.diagnosis.lightweight import needs_explanation
 from tracelens.trajectories.sources import trace_with_source_summary
 from tracelens.storage.business_results import with_analysis_business
 from tracelens.observability import log_event
@@ -175,6 +176,9 @@ def attach_diagnosis_routes(app, store, settings):
             raise HTTPException(422, "驳回结论时关键步骤应留空")
         trace = with_analysis_business(require_trace(store, job["trace_id"]), job)["data"]
         original, algorithm = review_target(job["result"], step_count=len(trace["messages"]), outcome=trace["outcome"])
+        if (needs_explanation(job["result"]) and body.decision != "rejected"
+                and (body.decision == "confirmed" or body.summary.strip() in ("", original["summary"]))):
+            raise HTTPException(422, "根因尚未确认，请选择修改结论并填写诊断依据")
         if not valid_review_step(body.critical_step, trace["messages"], algorithm):
             raise HTTPException(422, "关键步骤必须是轨迹中的可诊断消息")
         if body.decision == "confirmed" and any(getattr(body, k) != original[k] for k in ("critical_step", "category", "summary")):

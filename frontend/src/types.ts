@@ -11,13 +11,18 @@ export interface ModelUsage {
   request_unit?: 'completion_calls'
 }
 export interface SynthesisDiagnosis {
-  symptom: string
+  symptom?: string
   root_cause?: string
   issue_type?: string
   module?: string
   causal_chain?: {event:string; evidence:Evidence & {step:number}}[]
 }
 export type DiagnosisSynthesis = {
+  strategy?: 'lightweight_v1'
+  single_engine?: EngineName
+  explanation_source?: EngineName
+  explanation_status?: 'reused' | 'explained' | 'abstained' | 'unbound' | 'step_only' | 'format' | 'empty' | 'filtered' | 'length' | 'connection' | 'http'
+  auxiliary_candidates?: {step:number; direct_input:boolean; reaches_both:boolean}[]
   duration_seconds?: number; requests?: number; prompt_tokens?: number; completion_tokens?: number
   critical_step?: number | null; preferred_engine?: EngineName | null; summary?: string; tie_break?: 'model' | 'primary' | 'earliest' | null
   model_recommendation?: {step:number; reason:string; consequence_steps?:number[]}

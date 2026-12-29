@@ -3,6 +3,7 @@
 from .synthesis import (AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, SUPPORT_LABELS,
                         preferred_report, review_target)
 from .modes import ENGINE_LABELS
+from .lightweight import STRATEGY
 from .review_policy import reviewed_report
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
@@ -27,7 +28,8 @@ INSTANCE_LABELS = {
 
 def legacy_step_summary(result, synthesis):
     """For text-only reports, lead with the diagnosis of the selected step."""
-    if synthesis.get("critical_step") is None or synthesis.get("status") != "completed" or synthesis.get("diagnosis"):
+    if (synthesis.get("strategy") == STRATEGY or synthesis.get("critical_step") is None
+            or synthesis.get("status") != "completed" or synthesis.get("diagnosis")):
         return None
     attribution = (preferred_report(result, synthesis) or {}).get("attribution") or {}
     if attribution.get("critical_step") == synthesis.get("critical_step"):
@@ -94,6 +96,15 @@ def markdown_report(trace, job, reviews, feedback=None):
             lines += ["暂无有效候选步骤。", ""]
         if preferred_step is not None and synthesis.get("status") != "completed":
             lines += ["综合评估未完成，关键步骤依据已完成的引擎诊断。", ""]
+        if source := synthesis.get("single_engine"):
+            lines += [f"仅 {ENGINE_LABELS[source]} 提供了有效候选。", ""]
+        if source := synthesis.get("explanation_source"):
+            lines += [f"根因解释复用 {ENGINE_LABELS[source]} 的同一步分析。", ""]
+        elif synthesis.get("explanation_status") == "explained":
+            lines += ["根因解释由模型依据所选步骤和相关原文补充。", ""]
+        if extras := synthesis.get("auxiliary_candidates"):
+            steps = "、".join(f"#{item['step']}" for item in extras)
+            lines += [f"上游辅助候选　{steps}（仅供回查，不参与选步）", ""]
         if not reviews:
             lines += [f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", ""]
     if deviation := (job.get("business_input") or {}).get("outcome_deviation", result.get("outcome_deviation")):
@@ -176,7 +187,9 @@ def markdown_report(trace, job, reviews, feedback=None):
         lines += ["", "## 错误生命周期", ""]
     for item in result.get("instances", []):
         state = INSTANCE_LABELS.get(item.get("error_state") or item.get("status"), "状态待核验")
-        lines += [f"- {item['id']} · 检测起点 #{item['origin_step']} · 有效起点 #{item.get('qualified_origin_step', item['origin_step'])}",
+        origin = item.get("qualified_origin_step", item["origin_step"])
+        effective = f"#{origin}" if origin is not None else "未确定"
+        lines += [f"- {item['id']} · 检测起点 #{item['origin_step']} · 有效起点 {effective}",
                   f"  状态：{state} · 影响最终结果：{'是' if item['terminal_relevant'] else '否'}",
                   "  " + item["explanation"]]
     if result.get("algorithm") != "CHIEF":
@@ -211,6 +224,8 @@ def evidence_lines(report):
     lines = []
     for item in report.get("evidence", []):
         location = f"原文 #{item.get('step')}" if item.get("matched") else "未定位"
+        if item.get("source_kind") == "task":
+            location = "任务要求"
         lines.append(f"  - {location} · {item['quote']}")
     return lines
 

@@ -15,6 +15,7 @@ from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_tr
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .caching import run_cached_engine
 from .input import require_linear_diagnosis
+from . import lightweight
 from .synthesis import synthesize
 
 
@@ -46,7 +47,7 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
         name = names[0]
         report = await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
     else:
-        report = await _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache)
+        report = await _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cache)
     report = {**report, 'attribution_check': check_attribution(trace, report)}
     if trace.outcome_deviation:
         report = {**report, "outcome_deviation": trace.outcome_deviation}
@@ -76,7 +77,8 @@ async def _run_engine(name, run, trace, settings, progress, fresh_cache):
         return report
 
 
-async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_cache):
+async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cache):
+    names = MODE_ENGINES[mode]
     progress_by_engine = dict.fromkeys(names, 0)
     latest = {name: {"status": "running"} for name in names}
 
@@ -130,7 +132,8 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
     )
     log_event("engine.group_finished", engine_count=len(latest), completed_count=len(reports),
               failed_count=len(latest) - len(reports), outcome=result["comparison"]["state"])
-    if len(reports) < 2:
+    fixed = mode in {"standard", "deep"}
+    if len(reports) < 2 and not fixed:
         result["synthesis"] = {"status": "incomplete"}
     else:
         if trace.outcome == "failed":
@@ -140,14 +143,20 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
         started = monotonic()
         log_event("synthesis.started", engine_count=len(reports))
         try:
-            result["synthesis"] = await synthesize(
-                trace, reports, {name: root_evidence(report) for name, report in reports.items()}, settings, result["comparison"],
-            )
+            if fixed:
+                result["synthesis"] = await lightweight.synthesize(trace, reports, settings, mode=mode)
+            else:
+                result["synthesis"] = await synthesize(
+                    trace, reports, {name: root_evidence(report) for name, report in reports.items()},
+                    settings, result["comparison"],
+                )
         except Exception as exc:
             log_exception("synthesis.failed", exc)
-            result["synthesis"] = {"status": "failed"}
-        log_event("synthesis.finished", outcome=result["synthesis"].get("status"),
-                  error_code=result["synthesis"].get("failure"), request_count=result["synthesis"].get("requests"),
+            result["synthesis"] = lightweight.unresolved("failed") if fixed else {"status": "failed"}
+        summary = result["synthesis"]
+        log_event("synthesis.finished", outcome=summary.get("status"), strategy=summary.get("strategy"),
+                  explanation_status=summary.get("explanation_status"), error_code=summary.get("failure"),
+                  request_count=summary.get("requests"),
                   duration_ms=round((monotonic() - started) * 1000, 2))
         if trace.outcome == "failed":
             result["synthesis"]["duration_seconds"] = round(monotonic() - started, 2)
