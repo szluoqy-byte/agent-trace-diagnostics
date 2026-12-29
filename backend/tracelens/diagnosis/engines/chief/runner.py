@@ -10,7 +10,7 @@ from tracelens._vendor.chief import pipeline
 from tracelens.diagnosis.evidence import locate_quote
 from tracelens.trajectories.registry import diagnosis_sources
 from tracelens.model_runtime.chat import chat_completions
-from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
+from tracelens.model_runtime.errors import LENGTH_REASONS, MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event, log_scope
 from tracelens.diagnosis.acceptance import acceptance_context
@@ -175,7 +175,7 @@ async def diagnose_chief(trace, settings, progress):
                             usage[field] = usage.get(field, 0) + (getattr(response.usage, field) or 0)
                     if response.choices:
                         choice = response.choices[0]
-                        if choice.finish_reason == "length":
+                        if choice.finish_reason in LENGTH_REASONS:
                             log_event("model.response_rejected", level="WARNING", operation="chief",
                                       stage=f"stage_{number}", error_code="length")
                             raise ModelError("CHIEF 模型输出达到上限，请检查系统设置中的单次输出上限。")

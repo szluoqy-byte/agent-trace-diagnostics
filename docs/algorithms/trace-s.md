@@ -21,6 +21,8 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 ## 新增的交付与评估核验
 
+**新增 · 动态拆分。** [批次评估](../../backend/tracelens/diagnosis/engines/trace/assessment.py)在初次评估或纠正收到上下文超限，或多对象结果被截断时，对剩余候选二分重发。单个异常与其后续参考调用作为同一对象保留。单对象输入仍超限时跳过该对象并继续其他批次。未评估数量继续写入 `model_unassessed`，受影响的维度不生成完整分数，报告不进入结果缓存。一项有效结论也未获得时明确失败。[拆分和覆盖回归](../../backend/tests/test_workflow_resilience.py)
+
 | 新增步骤 | 处理方式 | 模型调用 |
 | --- | --- | --- |
 | 评估前的最终交付识别 | GDEClaw 优先从根 Agent 的 `trace.completed.data.messages` 核验本轮唯一的 assistant 消息。对于累积快照，从尾部按需展开消息块，使用最后一次工具请求或结果之后的正文和交付件。完成事件也可提供显式 `output` 或 `structured_output`。交付缺失或无法读取时，可从本轮最近的模型终态回退，并核对结束原因、后续动作和工具状态。DeepAgent 和 OTel 优先使用根 Agent 的显式输出。 [交付核验](../../backend/tracelens/trajectories/quality_delivery.py) · [归档交付](../../backend/tracelens/trajectories/gdeclaw/quality.py) | 无。 |

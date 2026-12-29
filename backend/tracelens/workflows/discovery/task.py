@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from tracelens.model_runtime.errors import ModelError
 from tracelens.quality import call_evidence
+from tracelens.observability import log_exception
 from .raw import controls, distinct_members, extract
 
 from tracelens.workflows.issue_model import improvement_model
@@ -69,9 +70,10 @@ async def discover_issues(agent, settings, prior, *, loader=None, checkpoint=Non
     async with improvement_model(settings, operation='issue_discovery') as model:
         model.discovery_state = state
 
-        def save():
+        async def save(*, force=False):
             if checkpoint:
-                checkpoint({**prior, '_discovery': state, 'observations': completed, 'usage': model.usage})
+                await checkpoint({**prior, '_discovery': state, 'observations': completed, 'usage': model.usage},
+                                 force=force)
 
         model.discovery_checkpoint = save
         try:
@@ -85,11 +87,14 @@ async def discover_issues(agent, settings, prior, *, loader=None, checkpoint=Non
             samples = [*agent['samples'], *(s for src in sources
                        for s in completed.get(src['trace_id'], {}).get('samples', []))]
             outcome = await _group(agent, model, prior, samples, controls(sources, completed))
-        except asyncio.CancelledError:
-            save()
-            raise
         except ModelError as exc:
             outcome = {**prior, 'status': 'failed', 'error': str(exc)}
+        except (asyncio.CancelledError, Exception):
+            try:
+                await save(force=True)
+            except Exception as exc:
+                log_exception("discovery.checkpoint_failed", exc)
+            raise
         if outcome['status'] != 'completed':
             outcome['_discovery'] = state
         if sources:

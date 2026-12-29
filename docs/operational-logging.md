@@ -20,7 +20,7 @@
 
 | 位置 | 事件 | 排查信息 |
 | --- | --- | --- |
-| 服务和队列 | `service.*`、`queue.recovered`、`queue.workers_changed` | 启停、启动故障、重启后标为中断的作业计数、后台并发变化 |
+| 服务和队列 | `service.*`、`queue.recovered`、`queue.workers_changed` | 启停、启动故障、重启时发现的中断作业计数、后台并发变化 |
 | API 与接入 | `api.request`、`api.exception`、`trace.import*`、`task.created`、`task.run_scheduled` | 路由模板、HTTP 状态、耗时、上传大小和校验计数、创建的任务及轮次标识 |
 | 后台作业 | `job.started`、`job.finished`、`job.failed`、`job.interrupted` | 作业标识、轨迹标识、所属任务与轮次、耗时、工作进程的调度槽、处理结果和异常栈位置 |
 | 诊断与建议 | `engine.*`、`worker.*`、`synthesis.*`、`improvement.*` | 引擎启停、缓存命中、TrajDebug 阶段、子进程 PID 与退出码、综合状态和建议生成结果 |
@@ -29,7 +29,11 @@
 
 API 响应的 `X-Request-ID` 由服务端生成。后台任务用 `job_id`、`task_id`、`run_id` 和 `trace_id` 关联。请求入队时的操作日志记录生成的任务、轮次或作业 ID，后续可用这些 ID 查询。单个模型 HTTP 尝试有独立 `model_request_id`。模型 SDK 的同一次生成及其重试共用 `model_call_id`。模型供应商提供认可格式的请求标识时，记录为 `provider_request_id`。模型使用的鉴权信息与业务输入不会随请求标识写入。
 
-结果质检的后台作业按 `operation=inspection` 记录，使用 `task_id`、`trace_id`、`job_id` 和 `attempt` 追踪单条轨迹的各次尝试。已有业务分析的轨迹在领取前跳过，不产生模型请求日志。重启时 `queue.recovered` 中的 `recovered_inspections` 表示中断并标为失败的质检项数，排队中的记录保留。
+结果质检的后台作业按 `operation=inspection` 记录，使用 `task_id`、`trace_id`、`job_id` 和 `attempt` 追踪单条轨迹的各次尝试。已有业务分析的轨迹在领取前跳过，不产生模型请求日志。重启时 `queue.recovered` 中的 `recovered_inspections` 表示发现的中断质检项数，排队中的记录保留。
+
+`queue.resumed` 表示工作项重新入队，`queue.resume_rejected` 表示恢复时原任务无法通过复核。用 `queue.storage_busy` 排查数据库写锁等待，用 `queue.job_stalled` 排查长时间无进展。完整分析按版本查看 `analysis.poll_failed` 和 `analysis.advance_failed`。详见[故障处置](task-reliability.md)。
+
+普通退避记为 `model.retry`，临时限流记为 `model.rate_limited`，其中 `retry_after_seconds` 为等待时间，`wait_exhausted` 表示已达到重发次数或等待上限。输出预留下调记为 `model.output_budget_reduced`，输入缩小或拆分见 `inspection.context_reduced`、`engine.assessment_batch_split` 和 `improvement.batch_split`。
 
 共性挖掘按任务筛选 `operation=issue_discovery`。在 `model.request.finished` 核对阶段 `stage`、请求输出上限 `output_limit`、实际输入输出及可用的推理 token 用量。`finish_reason=length` 表示回答被截断，仅凭它不能确定供应商的总上下文大小。若推理占据绝大多数输出，查看 `discovery.output_budget_raised` 后的请求是否使用了任务配置。该事件的 `reasoning_limit` 表明服务报告了推理用量，`empty_length` 仅表明截断时正文为空。网关拒绝过大的输出预留会记录 `discovery.output_budget_reduced`。HTTP 413 或明确报告上下文超限且无法再下调输出预留的 400、422 记作 `error_code=context`。出现 `discovery.window_split` 后可查看同任务缩小请求后的结果。请求日志不保存轨迹正文、提示词和模型回答。
 

@@ -11,7 +11,7 @@ from openai import APIError, APIStatusError
 from pydantic import Field, StrictStr, ValidationError
 
 from tracelens.contracts import Contract
-from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
+from tracelens.model_runtime.errors import LENGTH_REASONS, MODEL_HTTP_HINTS, ModelError, context_rejected
 from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event, log_scope
 
@@ -45,6 +45,7 @@ class Assessment:
     assessed_calls: set = field(default_factory=set)
     recovery: dict = field(default_factory=dict)
     invalid_json: Counter = field(default_factory=Counter)
+    context_exhausted: bool = False
 
     def merge(self, result):
         self.findings.update(result.findings)
@@ -210,16 +211,41 @@ async def assess(evidence, references, settings, language, usage):
     except (APIError, httpx.HTTPError):
         error = "TRACE-S 无法完成模型请求，请检查模型连接和超时设置。"
     if not combined.assessed_calls and not combined.recovery:
+        if combined.context_exhausted:
+            raise ModelError("TRACE-S 单条评估证据仍超过模型上下文，请选择更长上下文的模型。", usage=usage)
         raise ModelError(error, usage=usage)
     return combined
 
 
-async def assess_batch(complete, batch, references, settings, language, usage, combined):
-    result, issues = await request_batch(complete, batch, references, settings, language, usage)
+async def assess_batch(complete, batch, references, settings, language, usage, combined, *, repair=False):
+    try:
+        result, issues = await request_batch(complete, batch, references, settings, language, usage, repair=repair)
+    except APIStatusError as exc:
+        if not context_rejected(exc.status_code, exc.body):
+            raise
+        result, issues = Assessment(), Counter(context=1)
     combined.merge(result)
     pending = [(key, None) for key in batch["efficiency_candidates"] if key not in result.assessed_calls]
     pending.extend((key, refs) for key, refs in batch["recovery_candidates"].items() if key not in result.recovery)
     if not pending:
+        return
+    if "context" in issues or ("length" in issues and len(pending) > 1):
+        if len(pending) == 1:
+            # The single subject and its recovery references are indivisible.
+            combined.context_exhausted = True
+            log_event("model.response_rejected", level="WARNING", error_code="context", expected_count=1)
+            return
+        middle = len(pending) // 2
+        log_event("engine.assessment_batch_split", expected_count=len(pending),
+                  error_code="context" if "context" in issues else "length")
+        for part in (pending[:middle], pending[middle:]):
+            await assess_batch(complete, subject_batch(batch, part), references, settings, language, usage,
+                               combined, repair=repair)
+        return
+    if repair:
+        if "invalid_json" in issues:
+            combined.invalid_json.update(efficiency=len(batch["efficiency_candidates"]),
+                                         recovery=len(batch["recovery_candidates"]))
         return
     repairs = [pending]
     if "invalid_json" in issues and len(pending) > 1:
@@ -230,11 +256,7 @@ async def assess_batch(complete, batch, references, settings, language, usage, c
     for part, subjects in enumerate(repairs, 1):
         repair_batch = batch if replay_full_batch else subject_batch(batch, subjects)
         with log_scope(repair_part=part):
-            result, issues = await request_batch(complete, repair_batch, references, settings, language, usage, repair=True)
-        if "invalid_json" in issues:
-            result.invalid_json.update(efficiency=len(repair_batch["efficiency_candidates"]),
-                                       recovery=len(repair_batch["recovery_candidates"]))
-        combined.merge(result)
+            await assess_batch(complete, repair_batch, references, settings, language, usage, combined, repair=True)
 
 
 async def request_batch(complete, batch, references, settings, language, usage, *, repair=False):
@@ -255,8 +277,8 @@ async def request_batch(complete, batch, references, settings, language, usage, 
         log_event("model.response_rejected", level="WARNING", error_code="filtered",
                   expected_count=expected, retry_index=int(repair))
         raise ModelError("TRACE-S 评估响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
-    if not choice or choice.finish_reason == "length" or not choice.message.content:
-        reason = "length" if choice and choice.finish_reason == "length" else "empty"
+    if not choice or choice.finish_reason in LENGTH_REASONS or not choice.message.content:
+        reason = "length" if choice and choice.finish_reason in LENGTH_REASONS else "empty"
         result, issues = Assessment(), Counter({reason: 1})
     else:
         result, issues = validate_answer(choice.message.content, batch, references)

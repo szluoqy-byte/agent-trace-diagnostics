@@ -8,6 +8,7 @@ from tracelens.contracts import Contract
 from tracelens.model_runtime.errors import ModelError
 from tracelens.observability import log_event
 
+from ..discovery.budget import halves, too_large
 from ..discovery.grouping import discover, evidence
 from .legacy import Suggestion, generate_direct
 from ..issue_model import improvement_model
@@ -136,7 +137,7 @@ def advice_inputs(groups, cases, prior):
     return pending, saved, insufficient
 
 
-async def generate_grouped(model, agent, goal, prior):
+async def generate_grouped(model, agent, goal, prior, checkpoint=None):
     name = agent['agent']['name']
     cases = {c['id']: c for c in agent['samples']}
     if 'issues' in agent:
@@ -149,9 +150,9 @@ async def generate_grouped(model, agent, goal, prior):
         groups, unassigned, failed, error = await discover(model, name, cases, prior)
     pending, suggestions, insufficient = advice_inputs(groups, cases, prior)
     batch_size = min(GROUPS_PER_CALL, max(1, model.settings.max_tokens // 900))
-    failed_groups = []
-    for start in range(0, len(pending), batch_size):
-        batch = pending[start:start + batch_size]
+
+    async def submit(batch):
+        nonlocal error
         payload = {'agent': name, 'goal': goal, 'groups': batch}
         first = batch[0]
         example = SCHEMA % (first['id'], first['priority'], first['evidence'][0]['id'])
@@ -162,12 +163,29 @@ async def generate_grouped(model, agent, goal, prior):
             result = await model.ask(PROMPTS[model.language] + rules + '\n' + example, payload,
                                      lambda data: validate_suggestions(data, batch), 'suggestions')
         except ModelError as exc:
+            if too_large(exc) and len(batch) > 1:
+                log_event('improvement.batch_split', stage='suggestions', expected_count=len(batch))
+                for part in halves(batch):
+                    await submit(part)
+                return
             error = str(exc)
             log_event('improvement.batch_failed', level='WARNING', stage='suggestions', expected_count=len(batch))
         else:
             suggestions.update({s['group_id']: s for s in result['suggestions']})
             insufficient.update(result['insufficient_group_ids'])
-        failed_groups.extend(g['id'] for g in batch if g['id'] not in suggestions and g['id'] not in insufficient)
+            if checkpoint:
+                await checkpoint({**report(), 'usage': model.usage})
+
+    def report():
+        failed_groups = [g['id'] for g in pending if g['id'] not in suggestions and g['id'] not in insufficient]
+        return grouped_result(groups, unassigned, failed, suggestions, insufficient, failed_groups, error)
+
+    for start in range(0, len(pending), batch_size):
+        await submit(pending[start:start + batch_size])
+    return report()
+
+
+def grouped_result(groups, unassigned, failed, suggestions, insufficient, failed_groups, error):
     status = 'completed'
     notice = ''
     if failed or failed_groups:
@@ -187,10 +205,10 @@ async def generate_grouped(model, agent, goal, prior):
     }
 
 
-async def generate_agent_suggestions(agent, goal, settings, *, grouped=True, prior=None):
+async def generate_agent_suggestions(agent, goal, settings, *, grouped=True, prior=None, checkpoint=None):
     async with improvement_model(settings) as model:
         if 'issues' in agent or (grouped and len(agent['samples']) > 1):
-            result = await generate_grouped(model, agent, goal, prior or {})
+            result = await generate_grouped(model, agent, goal, prior or {}, checkpoint)
         else:
             payload = {'agent': agent['agent']['name'], 'goal': goal, 'eligible_trace_count': agent['count'],
                        'evidence': [evidence(case) for case in agent['samples']]}

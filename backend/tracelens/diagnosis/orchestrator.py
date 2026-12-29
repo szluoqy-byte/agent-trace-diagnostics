@@ -112,7 +112,11 @@ async def _diagnose_multiple(trace, settings, progress, names, runners, fresh_ca
         progress_by_engine[name] = 100
         await publish()
 
-    await asyncio.gather(*(execute(name, runners[name]) for name in names))
+    # A failed progress write must not leave orphan siblings publishing to a
+    # job that has already been marked failed by the queue.
+    async with asyncio.TaskGroup() as group:
+        for name in names:
+            group.create_task(execute(name, runners[name]))
     reports = {name: row["report"] for name, row in latest.items() if row["status"] == "completed"}
     primary = next(iter(reports), None)
     if primary is None:

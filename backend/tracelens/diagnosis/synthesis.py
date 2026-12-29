@@ -7,6 +7,7 @@ import httpx
 from openai import APIError, APIStatusError
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator, model_validator
 
+from tracelens.model_runtime.errors import LENGTH_REASONS
 from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
@@ -513,7 +514,7 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                         log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code="filtered")
                         return failed("filtered")
                     content = choice.message.content
-                    if isinstance(content, str) and content.strip():
+                    if choice.finish_reason not in LENGTH_REASONS and isinstance(content, str) and content.strip():
                         try:
                             answer = parse_synthesis_answer(content, aligned=aligned, engines=candidates)
                         except ValueError:
@@ -521,7 +522,7 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
                         else:
                             return {"status": "completed", **ground_answer(answer, candidates, evidence, comparison, language=language),
                                     "model": settings.model, "calls": calls, "requests": requests, **tokens}
-                    if choice.finish_reason == "length":
+                    if choice.finish_reason in LENGTH_REASONS:
                         reason = "length"
                         budget = min(settings.max_tokens, 8192)
                 prompt = f"{system_prompt}\n{RETRY_RULES[language]}"

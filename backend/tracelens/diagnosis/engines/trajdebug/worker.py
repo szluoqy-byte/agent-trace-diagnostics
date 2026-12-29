@@ -7,6 +7,10 @@ from pathlib import Path
 import sys
 import threading
 import time
+
+from openai import APIError, APIStatusError
+
+from tracelens.model_runtime.errors import LENGTH_REASONS
 from tracelens.diagnosis.engines.trajdebug.report import STAGES, VENDOR, verify_upstream
 from tracelens.diagnosis.engines.trajdebug.transport import configure_model
 from tracelens.model_runtime.headers import parse_headers
@@ -20,6 +24,7 @@ from tracelens.observability import log_event, log_exception, worker_logging
 class Usage:
     def __init__(self):
         self.lock = threading.Lock()
+        self.transport_failure = None
         self.data = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0,
                      "cache_hits": 0, "failed_requests": 0, "empty_responses": 0}
 
@@ -33,7 +38,7 @@ class Usage:
             return dict(self.data)
 
     def attach(self, model, config, *, operation="trajdebug", stage=None):
-        model.client = model.client.with_options(timeout=config["timeout"], max_retries=config["max_retries"])
+        model.client = model.client.with_options(timeout=config["timeout"], max_retries=0)
         configure_model(model, stream=config.get("stream", False), request_parameters=config.get("request_parameters"),
                         headers=parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS")))
         # Response hooks fire before httpx reads the body. Count usage after SSE assembly.
@@ -59,7 +64,27 @@ class Usage:
 
         model.http_client.send = count_attempt
         if slots := ModelSlots.from_environment():
-            slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage)
+            slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage,
+                         max_retries=config["max_retries"])
+        # The pinned generator catches all exceptions in a three-pass parse
+        # loop. Do not let it multiply exhausted HTTP retries or cache a prefix.
+        create = model._create_completion
+
+        def guarded(messages, max_tokens, temperature, response_format):
+            if self.transport_failure:
+                raise RuntimeError("Model transport failed")
+            try:
+                completion = create(messages, min(max_tokens, config["max_tokens"]), temperature, response_format)
+            except APIError as exc:
+                self.transport_failure = exc.status_code if isinstance(exc, APIStatusError) else "connection"
+                raise
+            choice = completion.choices[0] if completion.choices else None
+            if (not choice or choice.finish_reason in LENGTH_REASONS or choice.finish_reason == "content_filter"
+                    or getattr(choice.message, "refusal", None) or not (choice.message.content or "").strip()):
+                raise RuntimeError("Incomplete model result")
+            return completion
+
+        model._create_completion = guarded
         original = model.cache.check_prompt
         def cache(key):
             value = original(key)
@@ -95,7 +120,10 @@ async def run(directory):
     metrics, outputs = [], {}
     stream = sys.stdout
     def event(name, percent):
-        stream.write("TRACELENS_EVENT " + json.dumps({"stage": name, "progress": percent, "usage": usage.snapshot(), "stage_metrics": metrics}, ensure_ascii=False) + "\n")
+        payload = {"stage": name, "progress": percent, "usage": usage.snapshot(), "stage_metrics": metrics}
+        if isinstance(usage.transport_failure, int):
+            payload["http_status"] = usage.transport_failure
+        stream.write("TRACELENS_EVENT " + json.dumps(payload, ensure_ascii=False) + "\n")
         stream.flush()
     classes = [StageACompressor, StageBDetector, Phase1Clusterer, Phase2Annotator, Phase3Assembler]
     input_file = str(directory / "input.json")
@@ -149,8 +177,8 @@ async def run(directory):
             delta = {k: after[k] - before[k] for k in after}
             metrics.append({"id": key, "name": name, "seconds": round(time.monotonic() - started, 2), **delta})
             outputs[key] = payload
-            if delta["empty_responses"] and delta["requests"] and not delta["completion_tokens"]:
-                raise RuntimeError("No usable model responses in upstream stage")
+            if usage.transport_failure or delta["empty_responses"]:
+                raise RuntimeError("Incomplete upstream stage")
             log_event("engine.stage_finished", stage=key, duration_ms=round((time.monotonic() - started) * 1000, 2),
                       request_count=delta["requests"], input_tokens=delta["prompt_tokens"],
                       output_tokens=delta["completion_tokens"], cached_count=delta["cache_hits"])

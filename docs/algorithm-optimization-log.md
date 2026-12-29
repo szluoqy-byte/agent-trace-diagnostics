@@ -17,6 +17,13 @@
 
 ## 已采用的修改
 
+### 长任务的请求重试与截断保护（2026-12-29）
+
+- **范围。** Stage A、Stage B 与 Phase 1–3 共用[隔离适配层](../backend/tracelens/diagnosis/engines/trajdebug/worker.py)和[请求策略](../backend/tracelens/model_runtime/retry.py)。官方源码、基线与诊断提示词保持原样。
+- **影响。** 网络异常统一退避重试，限流等待和并发排队有上限。服务端拒绝预留时允许用更小输出额度重发原输入。截断或无有效正文的回答不得成为缓存命中。网络尝试耗尽后不再由上游内部循环重复发送，阶段仍有空答复时明确失败。单个引擎失败仍保留其他引擎的独立结果。
+- **验证。** 本地模型替身跑通[官方五阶段与缓存](../backend/tests/test_trajdebug.py)、[跨进程限流](../backend/tests/test_model_rate_limit.py)和[工作流故障注入](../backend/tests/test_workflow_resilience.py)。单并发注入 HTTP 401 时只发出一次请求，无成功报告，错误信息未携带服务端正文。本次未做真实模型关键步骤命中率评估。
+- **回滚依据。** 若同一正常输入的官方输出或缓存核验出现回归，或上游恢复后仍被误报为空，先用相同响应回放复核。确认由本次适配引起时一并回退生成保护和重试接入，恢复原 SDK 重试配置，避免同时启用两层重试。
+
 ### 私有 HTTPS 模型连接（2026-12-26）
 
 - TrajDebug-S 五个阶段及离线评测在首次模型请求前由[传输适配器](../backend/tracelens/diagnosis/engines/trajdebug/transport.py)接入[模型 HTTPS 校验策略](../backend/tracelens/model_runtime/http.py)。保留上游 SDK、提示词、阶段调用条件和报告投影。

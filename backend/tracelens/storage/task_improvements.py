@@ -4,6 +4,7 @@ import json
 import uuid
 
 from tracelens.workflows.discovery.scope import PROMPT_VERSION, source_key, source_version
+from tracelens.storage.recovery import unreadable
 from tracelens.storage.improvement_inputs import build_scope, evidence_snapshot, input_rows
 from tracelens.storage import discovery, discovery_raw, discovery_releases as releases
 from tracelens.workflows.discovery.task import DISCOVERY, ADVICE
@@ -296,8 +297,13 @@ class TaskImprovementStore:
                 WHERE i.status='queued' ORDER BY i.created_at,i.rowid LIMIT 1''').fetchone()
             if not row:
                 return None
+            try:
+                job = self._improvement_record(row)
+            except (ValueError, TypeError, RecursionError) as exc:
+                unreadable(db, 'task_improvement', row['id'], exc)
+                return None
             db.execute("UPDATE task_improvements SET status='running' WHERE id=?", (row['id'],))
-            return self._improvement_record(row)
+            return job
 
     def update_task_improvement(self, report_id, results, *, status='running', error=None):
         with self.connect() as db:

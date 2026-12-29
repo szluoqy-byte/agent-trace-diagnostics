@@ -23,8 +23,9 @@ async def chat_completions(settings, operation, count_request):
                                         event_hooks={"request": [count_request]})
     if settings.stream:
         attach_async_streaming(transport)
-    ModelSlots.for_settings(settings).attach_async(transport, operation=operation, model=settings.model)
+    ModelSlots.for_settings(settings).attach_async(transport, operation=operation, model=settings.model,
+                                                      max_retries=settings.max_retries)
     async with AsyncOpenAI(base_url=base, api_key=settings.api_key or "EMPTY", default_headers=headers,
-                           timeout=settings.timeout, max_retries=settings.max_retries, http_client=transport) as client:
+                           timeout=settings.timeout, max_retries=0, http_client=transport) as client:
         yield partial(complete_chat, client, model=settings.model, stream=settings.stream,
                       extra_body=settings.request_parameters)

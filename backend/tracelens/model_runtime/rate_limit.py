@@ -60,11 +60,13 @@ def retry_after(headers, now):
 
 
 def rate_limit_delay(response, *, now=None):
-    if not response.is_error:
+    if not response.is_error or response.status_code in (401, 402, 403, 404):
         return None
     try:
         texts = tuple(error_texts(response.json()))
-    except (ValueError, RecursionError, httpx.ResponseNotRead):
+    except (ValueError, RecursionError):
+        texts = (response.text[:4096].lower(),)
+    except httpx.ResponseNotRead:
         texts = ()
     rpm = RPM_CODE in texts
     if not rpm and response.status_code != 429:
@@ -101,11 +103,11 @@ class ModelCooldown:
     def remaining(self):
         if not self.path.exists():
             return 0.0
-        with FileLock(self.lock):
+        with FileLock(self.lock, timeout=1):
             return max(0.0, self._deadline() - time.time())
 
     def postpone(self, seconds):
-        with FileLock(self.lock):
+        with FileLock(self.lock, timeout=1):
             deadline = time.time() + seconds
             if deadline > self._deadline():
                 pending = self.path.with_suffix(".tmp")

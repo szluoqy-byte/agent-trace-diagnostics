@@ -7,13 +7,13 @@ import httpx
 from openai import APIError, APIStatusError
 
 from tracelens.model_runtime.chat import chat_completions
-from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
+from tracelens.model_runtime.errors import LENGTH_REASONS, MODEL_HTTP_HINTS, ModelError, context_rejected
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from tracelens.observability import log_event
 from tracelens.trajectories.models import Trajectory
 
 from .business import assess_business, business_input, business_prompt, unavailable
-from .evidence import compact, has_action, prepare
+from .evidence import compact, execution_input, has_action, prepare
 from .facts import observations
 from .focus import action_choices, comparisons, delivery_context, review_packet
 from .fragments import packet
@@ -25,14 +25,20 @@ from .review import add_pair_findings, apply_review, reconcile_delivery, review_
 ENGINE_VERSION = "inspection-v6.3"
 
 
+def request_error(exc, stage, usage):
+    if context_rejected(exc.status_code, exc.body):
+        return ModelError(f"{stage}超过模型上下文限制，请改用更长上下文的模型。", issues=["context"], usage=usage)
+    hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")
+    return ModelError(f"{stage}请求失败（HTTP {exc.status_code}）。{hint}", usage=usage)
+
+
 async def request_business(ask, complete, trace, wire, facts, checks, rows, catalog, language, usage):
     payload = business_input(wire, facts, checks, catalog)
     for attempt in range(2):
         try:
             content = await ask(complete, payload, business=True)
         except APIStatusError as exc:
-            hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")
-            raise ModelError(f"业务判定请求失败（HTTP {exc.status_code}）。{hint}", usage=usage) from exc
+            raise request_error(exc, "业务判定", usage) from exc
         except (APIError, httpx.HTTPError) as exc:
             raise ModelError("业务判定请求失败，请检查模型连接和超时设置。", usage=usage) from exc
         try:
@@ -117,7 +123,7 @@ async def request_checks(trace, execution, settings, language, usage, progress=N
         choice = reply.choices[0] if reply.choices else None
         if choice and (choice.finish_reason == "content_filter" or choice.message.refusal):
             raise ModelError("结果质检响应被模型服务拦截，请检查内容过滤设置。", usage=usage)
-        return (choice.message.content or "") if choice and choice.finish_reason != "length" else ""
+        return (choice.message.content or "") if choice and choice.finish_reason not in LENGTH_REASONS else ""
 
     accepted, pending = {}, {}
     validation = {"repaired": 0, "unresolved": 0, "merged": 0}
@@ -134,8 +140,7 @@ async def request_checks(trace, execution, settings, language, usage, progress=N
                 if isinstance(exc, ModelError):
                     raise
                 if isinstance(exc, APIStatusError):
-                    hint = MODEL_HTTP_HINTS.get(exc.status_code, "请检查模型连接。")
-                    raise ModelError(f"结果质检请求失败（HTTP {exc.status_code}）。{hint}", usage=usage) from exc
+                    raise request_error(exc, "结果质检", usage) from exc
                 raise ModelError("结果质检请求失败，请检查模型连接和超时设置。", usage=usage) from exc
             valid, errors = assess(content, trace, rows, catalog, pending if accepted else None)
             if repair:
@@ -254,9 +259,34 @@ async def inspect_trace(trace: Trajectory, settings, progress=None, *, acceptanc
             raise ModelError("请先配置诊断模型再运行结果质检。", usage=usage)
         if progress:
             await progress("检查轨迹风险", 50, report)
-        checks, validation, assessment = await request_checks(
-            projected, execution, settings, language, usage, progress, report, acceptance_standard=acceptance_standard)
+        # Rebuild the packet and its citation catalogue together. A smaller pass
+        # must never validate evidence against the previous, wider excerpt.
+        for reduction in range(4):
+            try:
+                checks, validation, assessment = await request_checks(
+                    projected, execution, settings, language, usage, progress, report,
+                    acceptance_standard=acceptance_standard)
+                break
+            except ModelError as exc:
+                if "context" not in exc.issues or reduction == 3:
+                    raise
+                size = len(compact(execution["messages"]).encode())
+                if size <= 4096:
+                    raise
+                passages = {row["step"]: (row["passage_start"], row["passage_end"])
+                            for row in execution["messages"] if "passage_start" in row}
+                smaller = await asyncio.to_thread(execution_input, projected, snapshot, passages,
+                                                  message_budget=max(4096, size // 2))
+                if not any(has_action(row) for row in smaller["messages"]):
+                    raise
+                execution = smaller
+                log_event("inspection.context_reduced", level="WARNING", retry_index=reduction + 1,
+                          step_count=len(execution["messages"]))
         coverage = execution["coverage"]
+        if reduction:
+            validation["context_reductions"] = reduction
+            if coverage.get("critical_limited"):
+                assessment["adoptable"] = False
         status, summary = summarize(checks, coverage, trace.outcome == "failed", zh, validation["unresolved"])
     else:
         coverage = empty

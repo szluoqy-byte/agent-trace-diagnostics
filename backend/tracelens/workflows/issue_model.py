@@ -10,7 +10,7 @@ from openai import APIError, APIStatusError
 from tracelens.model_runtime.chat import chat_completions
 from tracelens.observability import log_event, log_scope
 from tracelens.workflows.discovery import budget as discovery_budget
-from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
+from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError, context_rejected, reservation_rejected
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 
 OUTPUT_ISSUES = {
@@ -104,7 +104,7 @@ class ImprovementModel:
                 with log_scope(stage=stage, output_limit=budget):
                     choice, usage = await self._complete(system, user, budget)
             except APIStatusError as exc:
-                if budget <= initial or not discovery_budget.reservation_rejected(exc):
+                if budget <= initial or not reservation_rejected(exc.status_code, exc.body):
                     raise
                 # A larger reservation can exceed an otherwise valid context.
                 # Back off on explicit size errors only, never on auth or rate limits.
@@ -164,12 +164,14 @@ class ImprovementModel:
                                           stage=stage, error_code=issue)
                                 raise discovery_budget.overflow(stage, self.usage)
                             budget = self.discovery_state.get('output_limit', self.settings.max_tokens)
+                        elif stage == "suggestions" and len(payload.get("groups", ())) > 1 and not best:
+                            raise ModelError(OUTPUT_ISSUES["length"][0], issues=["length"], usage=self.usage)
                         else:
                             budget = min(self.settings.max_tokens, 8192)
                     elif content and content.strip():
                         try:
                             answer, issues = validate(read_json(content))
-                        except ValueError:
+                        except (ValueError, RecursionError):
                             issue = 'format'
                         else:
                             if not issues:
@@ -187,13 +189,18 @@ class ImprovementModel:
                 return best
             raise ModelError(error, issues=[issue], usage=self.usage)
         except APIStatusError as exc:
-            if discovery and discovery_budget.context_rejected(exc):
+            if discovery and context_rejected(exc.status_code, exc.body):
                 log_event('model.response_rejected', level='WARNING', operation=self.operation, stage=stage,
                           error_code='context', http_status=exc.status_code)
                 raise discovery_budget.overflow(stage, self.usage, 'context') from exc
+            if context_rejected(exc.status_code, exc.body):
+                if best:
+                    return best
+                raise ModelError('分析请求超过模型上下文限制，请检查模型上下文长度。', issues=['context'],
+                                 usage=self.usage) from exc
             hint = MODEL_HTTP_HINTS.get(exc.status_code, '请检查模型服务状态。')
             message = f'模型请求失败（HTTP {exc.status_code}）。{hint}'
-            if exc.status_code in (401, 403, 404):
+            if exc.status_code in (401, 403, 404, 429):
                 self.blocked = message
             if best:
                 return best

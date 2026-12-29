@@ -8,6 +8,7 @@ from base64 import b64encode
 from tracelens.trajectories.agent_identity import legacy_entry
 from tracelens.diagnosis.review_policy import active_reviews
 from tracelens.trajectories.models import OriginalFile, Trajectory
+from tracelens.storage import recovery
 from tracelens.storage.deletion import DeletionStore
 from tracelens.storage.trace_identity import SCHEMA as SOURCE_SCHEMA, backfill_sources
 from tracelens.storage.business_results import job_input_sql, outdated_business_sql
@@ -75,6 +76,8 @@ class Store(FullAnalysisStore, VersionStore, TaskStore, TaskImprovementStore, In
         self.migrate_task_improvements()
         self.migrate_inspections()
         self.migrate_full_analysis()
+        with self.write() as db:
+            recovery.migrate(db)
         self.migrate_quality()
         self.migrate_attribution()
         self.migrate_agent_identity()
@@ -269,14 +272,9 @@ class Store(FullAnalysisStore, VersionStore, TaskStore, TaskImprovementStore, In
         with self.connect() as db:
             db.execute("UPDATE jobs SET " + ", ".join(f"{key}=?" for key in fields) + " WHERE id=?", (*fields.values(), job_id))
 
-    def recover(self):
-        with self.connect() as db:
-            jobs = db.execute("UPDATE jobs SET status='failed', stage='运行中断', error='服务重启导致任务中断，可点击重试', updated_at=? WHERE status='running'", (now(),)).rowcount
-            feedback = db.execute("UPDATE feedback_runs SET status='failed', error='单条改进建议已停止生成', updated_at=? WHERE status IN ('queued','running')", (now(),)).rowcount
-            improvements = db.execute("UPDATE task_improvements SET status='failed', error='服务重启导致分析中断，可重试' WHERE status='running'").rowcount
-            inspections = db.execute("UPDATE inspection_items SET status='failed', error='服务重启导致质检中断，可重试' WHERE status='running'").rowcount
-        return {"recovered_jobs": jobs, "recovered_feedback": feedback, "recovered_improvements": improvements,
-                "recovered_inspections": inspections}
+    def recover(self, *, resume=False):
+        # Only the queue holding the workspace lock may automatically re-enqueue.
+        return recovery.recover(self, resume=resume, stamp=now())
 
     def claim(self):
         with self.connect() as db:
@@ -286,8 +284,13 @@ class Store(FullAnalysisStore, VersionStore, TaskStore, TaskImprovementStore, In
                 LEFT JOIN analysis_runs r ON r.id=a.run_id
                 WHERE j.status='queued' ORDER BY j.created_at LIMIT 1""").fetchone()
             if row:
+                try:
+                    job = self.row(row)
+                except (ValueError, TypeError, RecursionError) as exc:
+                    recovery.unreadable(db, "diagnosis", row["id"], exc)
+                    return None
                 db.execute("UPDATE jobs SET status='running', attempts=attempts+1, stage='轨迹解析', updated_at=? WHERE id=?", (now(), row["id"]))
-                return self.row(row)
+                return job
         return None
 
     def add_review(self, job_id, data):

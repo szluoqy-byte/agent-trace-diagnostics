@@ -7,12 +7,13 @@ from pathlib import Path
 import sqlite3
 import time
 
+import httpx
 from filelock import FileLock, Timeout
 
+from tracelens.model_runtime import activity
 from tracelens.model_runtime.connections import DATABASE_NAME, environment_runtime
-from tracelens.model_runtime.rate_limit import rate_limit_delay, request_cooldown
+from tracelens.model_runtime.retry import Attempts, bound_sync_body, check_completion
 from tracelens.model_runtime.request_log import model_attempt
-from tracelens.observability import log_event, log_scope
 
 
 MAX_MODEL_CONCURRENCY = 16
@@ -21,17 +22,8 @@ WORKSPACE_ENV = "TRACELENS_MODEL_SLOT_WORKSPACE"
 LIMIT_ENV = "TRACELENS_MODEL_SLOT_LIMIT"
 
 
-def postpone_if_throttled(cooldown, response, *, operation, stage=None):
-    if cooldown is None or (delay := rate_limit_delay(response)) is None:
-        return False
-    cooldown.postpone(delay)
-    with log_scope(operation=operation, stage=stage):
-        log_event("model.rate_limited", level="WARNING", http_status=response.status_code, retry_after_seconds=delay)
-    return True
-
-
 def model_slot_environment(settings):
-    return {WORKSPACE_ENV: str(settings.data_dir.resolve()), LIMIT_ENV: str(settings.llm_concurrency)}
+    return {**activity.worker_environment(), WORKSPACE_ENV: str(settings.data_dir.resolve()), LIMIT_ENV: str(settings.llm_concurrency)}
 
 
 class ModelSlots:
@@ -109,73 +101,93 @@ class ModelSlots:
                 candidate.release()
 
     @contextmanager
-    def request(self):
+    def request(self, attempts=None):
         while (slot := self.try_acquire()) is None:
-            time.sleep(POLL_INTERVAL)
+            time.sleep(min(POLL_INTERVAL, attempts.remaining()) if attempts else POLL_INTERVAL)
         try:
             yield
         finally:
             slot.release()
 
     @asynccontextmanager
-    async def async_request(self):
+    async def async_request(self, attempts=None):
         while (slot := self.try_acquire()) is None:
-            await asyncio.sleep(POLL_INTERVAL)
+            await asyncio.sleep(min(POLL_INTERVAL, attempts.remaining()) if attempts else POLL_INTERVAL)
         try:
             yield
         finally:
             slot.release()
 
-    def attach(self, client, *, operation="inference", model=None, stage=None):
+    def attach(self, client, *, operation="inference", model=None, stage=None, max_retries=None):
         send = client.send
+        client.event_hooks["response"].append(bound_sync_body)
 
         def limited_send(request, *args, **kwargs):
-            cooldown = request_cooldown(self.directory, request, enabled=True, stream=kwargs.get("stream"))
-            started = time.monotonic()
-            rate_retry = 0
+            plan = Attempts(self.directory, request, operation=operation, stage=stage,
+                            stream=kwargs.get("stream"), wait_on_rate_limit=True, max_retries=max_retries)
             while True:
-                if cooldown and (remaining := cooldown.remaining()) > 0:
-                    time.sleep(min(remaining, 60))
-                    continue
-                with self.request():
-                    if cooldown and cooldown.remaining() > 0:
+                if delay := plan.wait():
+                    time.sleep(delay)
+                with self.request(plan):
+                    if plan.cooldown and plan.cooldown.remaining() > 0:
                         continue
-                    wait = round((time.monotonic() - started) * 1000, 2)
-                    with model_attempt(request, operation=operation, model=model, stage=stage, queue_wait_ms=wait,
-                                       rate_limit_retry=rate_retry) as complete:
-                        response = send(request, *args, **kwargs)
+                    activity.worker_progress()
+                    with attempt(plan, model) as complete:
+                        if timeout := read_timeout(plan.request):
+                            plan.request.extensions["model_deadline"] = time.monotonic() + timeout
+                        response = send(plan.request, *args, **kwargs)
                         complete(response)
-                    if not postpone_if_throttled(cooldown, response, operation=operation, stage=stage):
-                        return response
-                    response.close()
-                rate_retry += 1
-                started = time.monotonic()
+                        if not plan.retry_response(response):
+                            return response
+                        response.close()
+                plan.started = time.monotonic()
 
         client.send = limited_send
 
-    def attach_async(self, client, *, operation="inference", model=None, wait_on_rate_limit=True):
+    def attach_async(self, client, *, operation="inference", model=None, wait_on_rate_limit=True, max_retries=None):
         send = client.send
 
         async def limited_send(request, *args, **kwargs):
-            cooldown = request_cooldown(self.directory, request, enabled=wait_on_rate_limit, stream=kwargs.get("stream"))
-            started = time.monotonic()
-            rate_retry = 0
+            plan = Attempts(self.directory, request, operation=operation, stage=None,
+                            stream=kwargs.get("stream"), wait_on_rate_limit=wait_on_rate_limit, max_retries=max_retries)
             while True:
-                if cooldown and (remaining := cooldown.remaining()) > 0:
-                    await asyncio.sleep(min(remaining, 60))
-                    continue
-                async with self.async_request():
-                    if cooldown and cooldown.remaining() > 0:
+                if delay := plan.wait():
+                    await asyncio.sleep(delay)
+                async with self.async_request(plan):
+                    if plan.cooldown and plan.cooldown.remaining() > 0:
                         continue
-                    wait = round((time.monotonic() - started) * 1000, 2)
-                    with model_attempt(request, operation=operation, model=model, queue_wait_ms=wait,
-                                       rate_limit_retry=rate_retry) as complete:
-                        response = await send(request, *args, **kwargs)
+                    activity.progress()
+                    with attempt(plan, model) as complete:
+                        try:
+                            async with asyncio.timeout(read_timeout(plan.request)):
+                                response = await send(plan.request, *args, **kwargs)
+                        except TimeoutError as exc:
+                            raise httpx.ReadTimeout("Model response deadline exceeded") from exc
                         complete(response)
-                    if not postpone_if_throttled(cooldown, response, operation=operation):
-                        return response
-                    await response.aclose()
-                rate_retry += 1
-                started = time.monotonic()
+                        if not plan.retry_response(response):
+                            return response
+                        await response.aclose()
+                plan.started = time.monotonic()
 
         client.send = limited_send
+
+
+def read_timeout(request):
+    return (request.extensions.get("timeout") or {}).get("read")
+
+
+@contextmanager
+def attempt(plan, model):
+    """Sleep and acquire outside this scope. Only network errors are replayable."""
+    try:
+        with model_attempt(plan.request, operation=plan.operation, model=model, stage=plan.stage,
+                           queue_wait_ms=plan.admitted(), rate_limit_retry=plan.rate_retries,
+                           retry_index=plan.retries if plan.is_completion else None) as record:
+            def complete(response):
+                if plan.is_completion and response.is_success:
+                    check_completion(response)
+                record(response)
+            yield complete
+    except httpx.HTTPError as exc:
+        if not plan.backoff(exc=exc):
+            raise

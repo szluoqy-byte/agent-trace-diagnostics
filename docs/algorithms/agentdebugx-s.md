@@ -45,6 +45,8 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源�
 
 ## 运行、结果与验证
 
+[隔离运行器](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py)将网络重试统一放在[公共请求层](shared.md#3-引擎运行)。服务明确拒绝输出预留或上下文时可下调预留并重发同一份消息。上游的模型参数兼容性切换保留。认证、权限或限流失败后，当前运行后续模型调用不重复请求该连接。已截断、被过滤或拒绝的回答不计为有效诊断。[传输回归](../../backend/tests/test_model_resilience.py) · [引擎级验证](../../backend/tests/test_diagnosis_engines.py)
+
 [公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
 
 [共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)核对本引擎回指的步骤和原文。与其他引擎选步不同时，复核原因分别列出候选步骤，归组仅采用能支持最终关键步骤的引文。[纳入回归](../../backend/tests/test_discovery.py)

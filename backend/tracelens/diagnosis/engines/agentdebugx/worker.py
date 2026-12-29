@@ -10,6 +10,7 @@ import httpx
 
 from tracelens.diagnosis.acceptance import acceptance_context
 from tracelens.model_runtime.headers import merge_headers, parse_headers
+from tracelens.model_runtime.errors import LENGTH_REASONS
 from tracelens.model_runtime.http import model_http_client
 from tracelens.model_runtime.concurrency import ModelSlots
 from tracelens.model_runtime.request_log import model_attempt, model_call
@@ -33,7 +34,8 @@ from agentdebug.schema import AgentTrajectory, DiagnosticReport, FailureFinding,
 class InstrumentedHTTPX:
     """Gate each POST in the vendored client's retry loop."""
 
-    def __init__(self, slots):
+    def __init__(self, slots, max_retries):
+        self.max_retries = max_retries
         self.slots = slots
 
     def __getattr__(self, name):
@@ -44,7 +46,8 @@ class InstrumentedHTTPX:
             if json.get("stream"):
                 attach_streaming(client)
             if self.slots:
-                self.slots.attach(client, operation="agentdebugx", model=json.get("model"))
+                self.slots.attach(client, operation="agentdebugx", model=json.get("model"),
+                                  max_retries=self.max_retries)
                 return client.post(url, headers=headers, json=json)
             request = client.build_request("POST", url, headers=headers, json=json)
             with model_attempt(request, operation="agentdebugx", model=json.get("model")) as complete:
@@ -60,7 +63,7 @@ class WorkbenchModel(OpenAICompatClient):
         base_url = settings["base_url"].strip().rstrip("/").removesuffix("/chat/completions").rstrip("/")
         super().__init__(
             base_url=base_url, api_key=os.environ["OPENAI_API_KEY"], model=settings["model"],
-            timeout=settings["timeout"], max_retries=settings["max_retries"],
+            timeout=settings["timeout"], max_retries=0,
             default_max_tokens=min(8192, settings["max_tokens"]),
         )
         self.configured_headers = parse_headers(os.environ.get("TRACELENS_MODEL_HEADERS"))
@@ -69,12 +72,15 @@ class WorkbenchModel(OpenAICompatClient):
         self.language = normalize_prompt_language(settings["prompt_language"])
         self.acceptance = acceptance_context(outcome_deviation, self.language)
         self.max_tokens = settings["max_tokens"]
+        self.blocked = False
         self.calls = 0
         self.valid_responses = 0
         self.failure = {"kind": "response"}
         self.stage = "deepdebug"
 
     def complete(self, messages, *, max_tokens=None, timeout=None, **kwargs):
+        if self.blocked:
+            raise RuntimeError("Model requests unavailable for this run")
         self.calls += 1
         try:
             with model_call(), log_scope(stage=self.stage):
@@ -83,14 +89,19 @@ class WorkbenchModel(OpenAICompatClient):
                     max_tokens=min(max_tokens or self.default_max_tokens, self.max_tokens),
                     timeout=min(timeout or self.timeout, self.timeout), **kwargs,
                 )
+            choice = (result.raw.get("choices") or [{}])[0]
+            reason = choice.get("finish_reason")
+            if reason in LENGTH_REASONS or reason == "content_filter" or choice.get("message", {}).get("refusal"):
+                self.failure = {"kind": "length" if reason in LENGTH_REASONS else "response"}
+                raise RuntimeError("Incomplete model result")
             if extract_json_block(result.text) is not None:
                 self.valid_responses += 1
             else:
-                finish_reason = (result.raw.get("choices") or [{}])[0].get("finish_reason")
-                self.failure = {"kind": "length" if finish_reason == "length" else "response"}
+                self.failure = {"kind": "response"}
                 log_event("model.response_rejected", level="WARNING", operation="agentdebugx",
                           stage=self.stage, error_code=self.failure["kind"])
         except httpx.HTTPStatusError as exc:
+            self.blocked = exc.response.status_code in (401, 402, 403, 404, 429)
             self.failure = {"kind": "http", "status": exc.response.status_code}
             raise
         except httpx.TimeoutException:
@@ -153,7 +164,8 @@ def run(payload):
 
 if __name__ == "__main__":
     with worker_logging(), log_scope(engine="agentdebugx"):
-        upstream_llm.httpx = InstrumentedHTTPX(ModelSlots.from_environment())
+        payload = json.load(sys.stdin)
+        upstream_llm.httpx = InstrumentedHTTPX(ModelSlots.from_environment(), payload["settings"]["max_retries"])
         with contextlib.redirect_stdout(sys.stderr):
-            result = run(json.load(sys.stdin))
+            result = run(payload)
         print(json.dumps(result, ensure_ascii=False))

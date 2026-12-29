@@ -43,6 +43,8 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 
 
 ## 运行、结果与验证
 
+六阶段的[模型调用](../../backend/tracelens/diagnosis/engines/chief/runner.py)使用[公共请求层](shared.md#3-引擎运行)的等待与重试预算。网关明确拒绝上下文或输出预留时，保留本阶段全部消息和步骤，最多 3 次下调预留。出现 `length`、`max_tokens` 或 `max_output_tokens` 时停止解析该回答，保留阶段的失败原因。核对重发前后的输入与其他引擎结果，见[传输回归](../../backend/tests/test_model_resilience.py)和[CHIEF 回归](../../backend/tests/test_chief.py)。
+
 [公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
 
 [共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)可采用 CHIEF-S 与最终关键步骤一致且能回查的原文引用。即使其他引擎缺少该步的原文，仍可纳入并保留对应的复核提示。[纳入回归](../../backend/tests/test_discovery.py)

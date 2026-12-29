@@ -157,7 +157,7 @@ def select_messages(trace, snapshot, budget, passages=None, preferred=None):
     return [selected[i] for i in sorted(selected)], truncated, limited, critical_limited
 
 
-def execution_input(trace, snapshot, passages=None, preferred=None):
+def execution_input(trace, snapshot, passages=None, preferred=None, *, message_budget=MESSAGE_BYTES):
     runtime, remaining = [], RUNTIME_BYTES - 2
     limited = len(trace.task_description) > EXCERPT_CHARS and not any(
         m.role == "user" and m.content == trace.task_description for m in trace.messages)
@@ -176,7 +176,7 @@ def execution_input(trace, snapshot, passages=None, preferred=None):
     # Leave headroom for the coverage record and JSON envelope.
     budget = EXECUTION_BYTES - len(compact([task, runtime]).encode()) - 512
     messages, truncated, excerpted, critical = select_messages(
-        trace, snapshot, min(MESSAGE_BYTES, budget), passages, preferred)
+        trace, snapshot, min(message_budget, budget), passages, preferred)
     coverage = {"total_steps": len(trace.messages), "included_steps": len(messages), "truncated_steps": truncated,
                 "limited": limited or excerpted}
     if coverage["limited"]:

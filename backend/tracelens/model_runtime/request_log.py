@@ -1,4 +1,4 @@
-"""Record metadata for each actual HTTP attempt, including SDK retries."""
+"""Record metadata for each actual HTTP attempt, including retries."""
 
 from contextlib import contextmanager
 import json
@@ -27,7 +27,7 @@ def model_call():
 
 
 async def complete_chat(client, *, stream=False, **parameters):
-    # The OpenAI SDK can submit several HTTP attempts for one completion.
+    # Group every HTTP attempt of a single completion under one call ID.
     with model_call():
         return await client.chat.completions.create(**sdk_parameters(parameters, stream=stream))
 
@@ -72,7 +72,7 @@ def response_metrics(response):
 
 
 @contextmanager
-def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=None, rate_limit_retry=0):
+def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=None, rate_limit_retry=0, retry_index=None):
     if CURRENT.get() is None:
         yield lambda response: None
         return
@@ -83,7 +83,9 @@ def model_attempt(request, *, operation, model=None, stage=None, queue_wait_ms=N
     excluded = tuple(value for _, value in request.headers.multi_items())
     if isinstance(model, str) and any(model in value for value in excluded):
         model = None
-    metadata = {"request_bytes": size, "retry_index": integer(request.headers.get("x-stainless-retry-count"))}
+    if retry_index is None:
+        retry_index = integer(request.headers.get("x-stainless-retry-count"))
+    metadata = {"request_bytes": size, "retry_index": retry_index}
     if rate_limit_retry:
         metadata["rate_limit_retry"] = rate_limit_retry
     if queue_wait_ms is not None:

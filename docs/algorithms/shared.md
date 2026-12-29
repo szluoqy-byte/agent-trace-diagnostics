@@ -99,7 +99,11 @@ flowchart LR
 
 四个引擎共用任务的模型配置、语言选项和模型并发额度。各引擎按阶段生成自己的提示词，并使用运行器接入自定义 Header、JSON 请求参数和日志。运行日志关联任务、引擎、阶段和 HTTP 尝试，可核对请求字节数、耗时、状态码及服务端用量。 [并发控制](../../backend/tracelens/model_runtime/concurrency.py) · [请求日志](../../backend/tracelens/model_runtime/request_log.py) · [运行日志排查](../operational-logging.md)
 
-**新增 · 临时限流等待。** 四个引擎、跨引擎综合、结果质检和任务改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。该等待独立于 SDK 的普通重试次数和 HTTP I/O 超时。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)
+**新增 · 临时限流等待。** 四个引擎、跨引擎综合、结果质检和任务改进建议共享模型请求层的等待与重发。识别 HTTP 429 和网关 `TM.00000007`，依次参考服务端 `Retry-After`、`Retry-After-MS`、报文中的窗口长度，缺省等 60 秒。返回明确的额度或余额不足时沿用错误处理。等待时间按请求地址和认证信息的摘要隔离，等待期间释放模型并发槽。限流恢复后重发当前请求，已完成的阶段继续保留。临时限流最多重发 5 次，等待与普通网络重试分开计数。单次推理累计排队、冷却及退避最多 900 秒。Playground 与连接测试直接展示接口返回。 [限流识别与状态](../../backend/tracelens/model_runtime/rate_limit.py) · [限流回归](../../backend/tests/test_model_rate_limit.py)
+
+**改造 · 网络异常与进度。** TrajDebug-S、AgentDebugX-S、CHIEF-S、TRACE-S、综合分析、结果质检、共性挖掘与改进建议均在 HTTP 发送前接入[请求策略](../../backend/tracelens/model_runtime/retry.py)。工作台关闭 SDK 层和 AgentDebugX 客户端的重复网络重试。遇到可恢复的传输异常、无效回复外层结构、408、409、425 或 5xx 时，在任务配置的次数内重新发送。异步请求覆盖完整响应时间，同步引擎在 HTTP 读写超时之外还检查每个分块的截止时间。请求和队列的进展检测分别工作，持续返回心跳不算一轮推理完成。[故障注入](../../backend/tests/test_model_resilience.py)核对实际请求数、正文不变、并发释放及同步和异步断流超时。
+
+**改造 · 长度错误。** [长度识别](../../backend/tracelens/model_runtime/errors.py)区分 413、明确的 400/422 长度错误和普通请求错误。三个失败引擎及综合分析可降低输出预留后保留原消息重发。综合分析对标为截断的内容执行既有的纠正流程，即使前缀恰好是合法 JSON 也不直接采用。质检与 TRACE-S 分别重建证据包和拆分候选。共性挖掘沿用独立的分段策略。只有通过原阶段核验的结果才能参与后续处理。[工作流回归](../../backend/tests/test_workflow_resilience.py) · [恢复边界](../task-reliability.md)
 
 | 引擎 | 缓存粒度 | 单条重新生成 |
 | --- | --- | --- |

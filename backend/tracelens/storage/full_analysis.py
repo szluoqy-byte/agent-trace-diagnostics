@@ -6,6 +6,7 @@ from collections import Counter
 
 from tracelens.observability import log_exception
 from tracelens.storage import full_stages as stages
+from tracelens.storage.recovery import busy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS full_analyses(
@@ -73,6 +74,9 @@ def _progress(db, step):
                           (ids,))
     rows = list(rows)
     counts = Counter(r['status'] for r in rows)
+    if (len(rows) < step['total']
+            or set(counts) - {'running', 'queued', 'failed', 'completed', 'partial', 'skipped'}):
+        raise ScopeChanged('阶段记录缺失或状态异常。请检查子任务后重新发起完整分析。')
     if step['key'] == 'inspection':
         step['total'] = len(rows) - counts['skipped']
         step['skipped'] = step['input_count'] - step['total']
@@ -188,11 +192,18 @@ class FullAnalysisStore:
         with self.connect() as db:
             tasks = list(db.execute("SELECT id,state FROM full_analyses WHERE status='running'"))
             for row in tasks:
-                state = json.loads(row['state'])
-                step = state['steps'][state['stage']]
-                if step['status'] == 'running' and _progress(db, step):
-                    continue
-                self._advance_full(row['id'])
+                try:
+                    state = json.loads(row['state'])
+                    step = state['steps'][state['stage']]
+                    try:
+                        if step['status'] == 'running' and _progress(db, step):
+                            continue
+                    except ScopeChanged:
+                        pass  # Recheck under the write lock before marking the stage.
+                    self._advance_full(row['id'])
+                except Exception as exc:
+                    # One broken run must not starve other versions on every poll.
+                    log_exception('analysis.poll_failed', exc, task_id=row['id'])
 
     def _advance_full(self, task_id):
         # Repeat the readiness check under the same lock as the enqueue.
@@ -210,6 +221,8 @@ class FullAnalysisStore:
                 else:
                     return
             except Exception as exc:
+                if busy(exc):
+                    raise  # Roll back the complete transition and recheck on the next poll.
                 db.execute('ROLLBACK TO transition')
                 state, _ = _read(db, task_id)
                 state['restart_required'] = isinstance(exc, ScopeChanged)
@@ -236,7 +249,10 @@ class FullAnalysisStore:
             if state['status'] in ('running', 'waiting'):
                 step = state['steps'][state['stage']]
                 if step['status'] in ('running', 'waiting'):
-                    _progress(db, step)
+                    try:
+                        _progress(db, step)
+                    except ScopeChanged as exc:
+                        state.update(status='failed', restart_required=True, error=str(exc))
                 if step['status'] == 'waiting' and step['key'] == 'inspection':
                     state['assessments'] = list(stages.assessments(db, step))
                     step['eligible'] = sum(item['status'] == 'eligible' for item in state['assessments'])

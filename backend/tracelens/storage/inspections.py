@@ -8,6 +8,7 @@ import uuid
 from tracelens.diagnosis import inspection
 from tracelens.quality.standards import agent_key, standard_for
 from tracelens.storage.business_results import outdated_business_sql
+from tracelens.storage.recovery import unreadable
 from tracelens.storage.tasks import LATEST_TRACE_JOB, _TRACE_FORMAT
 from tracelens.storage.versions import task_versions
 
@@ -237,17 +238,24 @@ class InspectionStore:
                     WHERE i.status='queued' ORDER BY i.rowid LIMIT 1""").fetchone()
                 if not row:
                     return None
+                try:
+                    config = json.loads(row['config'])
+                    snapshot = json.loads(row['snapshot'])
+                    if not isinstance(snapshot, dict) or not isinstance(config, dict):
+                        raise ValueError('Invalid inspection snapshot')
+                    business_input = inspection_business(snapshot)
+                except (LookupError, ValueError, TypeError, RecursionError) as exc:
+                    unreadable(db, 'inspection', row['id'], exc)
+                    continue
                 if _skip_assessed(db, row, '排队期间已补充业务结果分析'):
                     continue
                 # Queued items may have survived an upgrade. Keep their original task intact.
-                config = json.loads(row['config'])
                 if error := _config_error(config):
                     db.execute("UPDATE inspection_items SET status='failed',error=? WHERE id=?", (error, row['id']))
                     continue
                 db.execute("UPDATE inspection_items SET status='running',attempts=attempts+1 WHERE id=?", (row['id'],))
-                snapshot = json.loads(row['snapshot'])
                 return {**{key: row[key] for key in ('id', 'task_id', 'trace_id', 'attempts')},
-                        'business_input': inspection_business(snapshot),
+                        'business_input': business_input,
                         'acceptance_standard': snapshot.get('acceptance_standard', ''),
                         'config': config}
 

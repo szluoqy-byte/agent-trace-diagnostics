@@ -57,6 +57,8 @@
 
 ## 证据范围
 
+**新增 · 上下文超限后的重新取证。** [质检运行器](../../backend/tracelens/diagnosis/inspection/runner.py)在初检或业务判定收到明确上下文错误时，最多 3 次用更小的[原文预算](../../backend/tracelens/diagnosis/inspection/evidence.py)重建本轮检查。以当前消息序列化字节数的一半作为下一次预算，最低 4 KiB，保留原始步号与字段位置。每次重新生成事实、引文目录和检查项，旧目录不再参与校验。没有可检查动作时停止。报告通过 `validation.context_reductions` 记录缩减次数。关键内容未覆盖时关闭建议采纳，避免完整分析自动写回。可选复查失败继续按原有规则保留未核验标记。[超限与采纳回归](../../backend/tests/test_workflow_resilience.py)
+
 在[来源投影](../../backend/tracelens/trajectories/registry.py)之后、调用模型之前生成[调用上下文](../../backend/tracelens/diagnosis/inspection/layout.py)。保留原步号，把主来源关联到父步骤、子调用、起止偏移和事件类型。时间区间可以重叠，缺失时不按步号推断先后。历史、系统消息、请求和辅助调用可供理解背景，单独引用不能证明当前动作。对于输入输出同在一条消息的采集格式，分开标识输入历史和输出。主链最终答复标为生成候选 `final_candidate`，不能单独证明外部送达。
 
 - `layer` 仅按结构标识生成、代理、外层请求、工具、传输、显式投递或策略检查。工具回执可通过 `request_step` 找到同次请求。显式中止或取消保留为错误信号，是否属于必要流程、是否已恢复单独判断。

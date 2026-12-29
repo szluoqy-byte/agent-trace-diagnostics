@@ -140,13 +140,14 @@ Windows 上监听所有网卡时，运行 `.\.venv\Scripts\python.exe -m uvicorn
 | DIAG_MAX_TOKENS | 模型输出上限 | 32768 |
 | DIAG_CLUSTER_JSON_MODE | 聚类阶段强制 JSON（默认关闭以兼容 DeepSeek） | false |
 | DIAG_TIMEOUT | 模型请求超时秒数 | 120 |
-| DIAG_MAX_RETRIES | SDK 瞬时请求重试 | 2 |
+| DIAG_MAX_RETRIES | 单次模型调用的瞬时故障重试次数，独立于临时限流等待 | 2 |
+| TRACELENS_JOB_IDLE_SECONDS | 后台工作项无进展超时，60～86400 秒，修改后重启服务 | 3600 |
 | TRACELENS_DATA_DIR | 数据与运行产物 | 未设置时为 ./data，所附配置文件使用 ./data/production |
 | TRACELENS_GDECLAW_IMPORT_MAX_MIB | 每批 GDEClaw ZIP 归档、事件数据和索引的总容量（MiB），修改后重启服务 | 1024 |
 | TRACELENS_NORTHBOUND_TOKEN | [北向批量导入](docs/northbound-api.md)专用 Bearer 令牌，修改后重启服务。只保护该入口 | 空，关闭校验 |
 | TRACELENS_ENABLE_VALIDATION_DATA | 启用评测数据导入接口，仅用于独立验证工作区 | false |
 
-上游自身的解析重试和回退保持原样。实际 HTTP 请求数、服务端输入/输出 token 和缓存命中分别记录。
+后台任务在网络异常时退避重试，临时限流时共享等待期。服务重启后自动恢复中断项，保留已完成的结果及人工确认暂停点。模型调用与本地落库之间发生中断时，恢复可能重复产生模型用量。详见[长任务的故障处理与恢复](docs/task-reliability.md)。
 
 聚类阶段使用官方已有的普通输出配置：原提示缺少 DeepSeek JSON 模式要求的 json 关键词。该配置保留原提示和官方解析器，其余阶段继续使用官方 JSON 模式。
 

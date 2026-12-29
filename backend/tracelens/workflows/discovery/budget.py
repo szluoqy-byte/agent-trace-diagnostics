@@ -4,39 +4,15 @@ import json
 from copy import deepcopy
 from hashlib import sha256
 
-from tracelens.model_runtime.errors import ModelError
+from tracelens.model_runtime.errors import LENGTH_REASONS, ModelError
 from tracelens.observability import log_event
 
 
 # Size the JSON independently of hidden reasoning. This is the initial
 # allowance, not a ceiling on what the selected connection can generate.
 OUTPUT_LIMIT = 4096
-LENGTH_REASONS = ('length', 'max_tokens', 'max_output_tokens')
 STAGES = {'raw_observations': '原文提取', 'raw_references': '原文取证', 'raw_selection': '跨段去重',
           'fusion': '诊断与原文融合', 'grouping': '问题归组', 'verification': '问题核验'}
-
-
-def context_rejected(exc):
-    if exc.status_code == 413:
-        return True
-    if exc.status_code not in (400, 422):
-        return False
-    return (getattr(exc, 'code', '') in ('context_length_exceeded', 'input_too_long', 'context_window_exceeded')
-            or any(text in str(exc).lower() for text in (
-                'maximum context length', 'context length exceeded', 'context_length_exceeded',
-                'request too large', 'prompt is too long', 'input is too long', 'input length exceeds',
-                'context window exceeded', '上下文长度超过', '超出上下文')))
-
-
-def reservation_rejected(exc):
-    """The model may reserve input and output together, or cap output separately."""
-    if exc.status_code not in (400, 422):
-        return False
-    text = (str(exc) + ' ' + str(exc.body)).lower()
-    return context_rejected(exc) or (
-        any(k in text for k in ('max_tokens', 'max_completion_tokens', 'max_output_tokens'))
-        and any(k in text for k in ('too large', 'must be less', 'maximum allowed', 'at most', 'exceeds',
-                                    'less than or equal', '超过上限')))
 
 
 def reasoning_pressure(choice, usage):
@@ -161,7 +137,7 @@ async def ask(model, prompt, payload, validate, stage):
         raise overflow(stage, model.usage)
     # Before starting another request, all earlier validated results are materialized.
     if checkpoint := getattr(model, 'discovery_checkpoint', None):
-        checkpoint()
+        await checkpoint()
     try:
         result = await model.ask(prompt, payload, validate, stage)
     except ModelError as exc:

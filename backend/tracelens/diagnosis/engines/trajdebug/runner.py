@@ -8,7 +8,7 @@ import uuid
 from dataclasses import asdict
 from time import monotonic
 from tracelens.config import ROOT
-from tracelens.model_runtime.errors import ModelError
+from tracelens.model_runtime.errors import MODEL_HTTP_HINTS, ModelError
 from tracelens.model_runtime.concurrency import model_slot_environment
 from tracelens.observability import log_event, log_scope, worker_log_environment
 from tracelens.diagnosis.engines.trajdebug.report import (
@@ -58,16 +58,20 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
     log_event("worker.spawned", engine="trajdebug", engine_run_id=run_id, worker_pid=process.pid)
     try:
         await progress("准备诊断", 0, partial)
+        failure_status = None
         while line := await process.stdout.readline():
             if not line.startswith(b"TRACELENS_EVENT "):
                 continue
             event = json.loads(line[len(b"TRACELENS_EVENT "):])
             partial["stage_metrics"] = event.get("stage_metrics", [])
             partial["usage"] = event.get("usage", {})
+            failure_status = event.get("http_status")
             await progress(event["stage"], event["progress"], partial)
         code = await process.wait()
         if code:
-            raise ModelError("诊断执行失败。请检查模型配置和服务状态后重试。", usage=partial.get("usage"))
+            hint = MODEL_HTTP_HINTS.get(failure_status, "请检查模型配置和服务状态后重试。")
+            status = f"（HTTP {failure_status}）" if failure_status else ""
+            raise ModelError(f"诊断执行失败{status}。{hint}", usage=partial.get("usage"))
         payload = json.loads((directory / "result.json").read_text(encoding="utf-8"))
         report = present_report(trace, payload["outputs"], model=settings.model, usage=payload["usage"],
                                 run_id=run_id, stage_metrics=payload["stage_metrics"])
