@@ -108,12 +108,20 @@ def markdown_report(trace, job, reviews, feedback=None):
         if synthesis.get("tie_break") == "model":
             lines += ["候选同分，采用有原文依据的模型推荐。" + synthesis["model_recommendation"]["reason"], ""]
         if (chronology := synthesis.get("chronology")) and preferred_step is not None:
-            if preferred_step == chronology["first_step"]:
-                lines += [f"综合分析保留最早候选 #{preferred_step}。现有证据不足以排除这一步。", ""]
+            if origin := chronology.get("origin"):
+                engines = "、".join(ENGINE_LABELS.get(name, name) for name in origin["engines"])
+                lines += [f"{engines} 的中间记录都提到更早的步骤 #{preferred_step}。"
+                          f"综合分析根据原文补充定位到这一步，原最早候选为 #{chronology['first_step']}。", ""]
+            elif preferred_step == chronology["first_step"]:
+                verified = (synthesis.get("verification") or {}).get("status")
+                detail = ("补充核验未完成。" if verified in {"failed", "budget_exhausted"}
+                          else "现有证据不足以排除这一步。")
+                lines += [f"综合分析保留最早候选 #{preferred_step}。{detail}", ""]
             else:
                 for skip in chronology["exceptions"]:
-                    repair = f"（修复步骤 #{skip['repair_step']}）" if "repair_step" in skip else ""
-                    lines += [f"综合分析选择 #{preferred_step}，排除 #{skip['step']}。{skip['reason']}{repair}", ""]
+                    proof = (f"（修复步骤 #{skip['repair_step']}）" if "repair_step" in skip else
+                             f"（核验步骤 #{skip['proof_step']}）" if "proof_step" in skip else "")
+                    lines += [f"综合分析选择 #{preferred_step}，排除 #{skip['step']}。{skip['reason']}{proof}", ""]
         participants = comparison.get("engines", LEGACY_COMPARISON_ENGINES)
         for name, run in runs.items():
             label = ENGINE_LABELS.get(name, name)

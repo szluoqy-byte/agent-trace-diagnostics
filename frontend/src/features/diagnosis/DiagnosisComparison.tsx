@@ -37,6 +37,7 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
   const included = comparison?.engines
   const modelStep = modelCriticalStep(report)
   const chronology = synthesis?.status === 'completed' ? synthesis.chronology : undefined
+  const verification = synthesis?.verification?.status
   const diagnosis = currentDiagnosis(synthesis, review)
   const summary = review ? review.summary : legacyStepSummary(report) || synthesis?.summary
   const originalDiagnosis = synthesis?.status === 'completed' ? synthesis.diagnosis : undefined
@@ -86,12 +87,21 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
     {synthesis?.tie_break === 'primary' ? <p className="muted">候选同分，优先展示主引擎定位的步骤。</p> : null}
     {synthesis?.tie_break === 'earliest' ? <p className="muted">候选同分，优先展示轨迹中较早的候选步骤。</p> : null}
     {synthesis?.tie_break === 'model' ? <p className="muted">候选同分，采用有原文依据的模型推荐。{synthesis.model_recommendation?.reason}</p> : null}
-    {chronology && modelStep != null && (modelStep === chronology.first_step
-      ? <p className="muted">综合分析保留最早候选 #{modelStep}。现有证据不足以排除这一步。</p>
+    {chronology?.origin && modelStep != null && <p className="muted">
+      {chronology.origin.engines.map(engineLabel).join('、')} 的中间记录都提到更早的步骤 #{modelStep}。综合分析根据原文补充定位到这一步。
+      <button className="text-button" type="button" onClick={() => onJump({step:chronology.first_step,quote:''})}>
+        查看原最早候选 #{chronology.first_step}
+      </button>
+    </p>}
+    {chronology && !chronology.origin && modelStep != null && (modelStep === chronology.first_step
+      ? <p className="muted">综合分析保留最早候选 #{modelStep}。
+        {verification === 'failed' || verification === 'budget_exhausted' ? '补充核验未完成。' : '现有证据不足以排除这一步。'}</p>
       : chronology.exceptions.map(item => <p className="muted" key={item.step}>
         综合分析选择 #{modelStep}，排除 #{item.step}。{item.reason}
         {item.repair_step != null && <button className="text-button" type="button"
           onClick={() => onJump({step:item.repair_step, quote:''})}>查看修复步骤 #{item.repair_step}</button>}
+        {item.proof_step != null && <button className="text-button" type="button"
+          onClick={() => onJump({step:item.proof_step, quote:''})}>查看核验步骤 #{item.proof_step}</button>}
       </p>))}
     {engines.map(engine => {
       const run = report.engine_runs?.[engine]

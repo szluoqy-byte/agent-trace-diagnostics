@@ -14,6 +14,7 @@ REVIEW_REASONS = {
     "different": "关键步骤有分歧",
     "unresolved": "部分引擎未定位",
     "incomplete": "部分引擎未完成",
+    "supplemental_origin": "补充定位的前序步骤需核实",
     "missing_step": "未定位关键步骤",
     "incomplete_evidence": "部分引擎缺少原文引用",
     "no_high_support": "没有高置信度候选",
@@ -134,6 +135,8 @@ def review_decision(report, *, data=None, messages=None, step_count=None, conten
         return ReviewDecision("unresolved")
     synthesis = project_synthesis(report, step_count=step_count).get("synthesis") or {}
     step = synthesis.get("critical_step")
+    if (synthesis.get("chronology") or {}).get("origin"):
+        return ReviewDecision("supplemental_origin")
     if type(step) is not int or step not in steps.values() or step != saved.get("critical_step"):
         return ReviewDecision("missing_root")
     if messages is not None:

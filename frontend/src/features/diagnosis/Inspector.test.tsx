@@ -196,6 +196,18 @@ it('explains earlier candidates in the engine comparison and links to the record
   rerender(<Inspector job={{...job,result:earliest}} report={earliest} {...props}/>)
   expect(engines.getByText(/保留最早候选 #7/)).toBeTruthy()
   expect(engines.queryByText(/收款账号已更正/)).toBeNull()
+  const source: Report = {...combined, synthesis:{...combined.synthesis!,critical_step:1,preferred_engine:null,
+    chronology:{first_step:2,exceptions:[],origin:{step:1,engines:['trajdebug','chief'],evidence_id:'E1'}}}}
+  rerender(<Inspector job={{...job,result:source}} report={source} {...props}/>)
+  expect(engines.getByText(/TrajDebug-S、CHIEF-S 的中间记录都提到更早的步骤 #1/)).toBeTruthy()
+  fireEvent.click(engines.getByRole('button',{name:'查看原最早候选 #2'}))
+  expect(jump).toHaveBeenLastCalledWith({step:2,quote:''})
+  const later:Report = {...combined, synthesis:{...combined.synthesis!,chronology:{first_step:2,exceptions:[
+    {step:2,kind:'unrelated',reason:'工具确认收款账号无误。',proof_step:5},
+  ]}}}
+  rerender(<Inspector job={{...job,result:later}} report={later} {...props}/>)
+  fireEvent.click(engines.getByRole('button',{name:'查看核验步骤 #5'}))
+  expect(jump).toHaveBeenLastCalledWith({step:5,quote:''})
 })
 
 it('shows the waiver and keeps manual review available for aligned results', () => {

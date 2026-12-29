@@ -12,6 +12,7 @@ class EarlierStep(BaseModel):
     kind: Literal["repaired", "unrelated", "independent"]
     reason: str = Field(min_length=1, max_length=400)
     repair_id: str | None = None
+    proof_id: str | None = None
 
 
 def check_exceptions(recommendation, candidates, evidence, assessments, cited):

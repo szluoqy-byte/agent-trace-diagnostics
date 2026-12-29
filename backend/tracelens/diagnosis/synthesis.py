@@ -14,6 +14,7 @@ from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .acceptance import acceptance_guidance
 from .chronology import EarlierStep, check_exceptions, chronological_step
 from .evidence import evidence_field
+from .focus import ALTERNATIVE_RULES, FOCUS_RULES, VERIFY_RULES, alternative, earlier_origins, projected_origin
 
 AGREEMENT_STATES = {"aligned", "same_step"}
 SUPPORT_LABELS = {"high": "高", "medium": "中", "low": "低"}
@@ -52,7 +53,7 @@ FORMAT_RULES = {
     "zh": (
         "只返回一个合法 JSON 对象，保留示例中的英文键名，不加 Markdown 或额外文字。\n"
         "symptom 用一句话说明预期与实际结果的差异，50 字内。未观察到具体偏差时说明缺少什么结果。\n"
-        "causes 按示例中的候选步骤号分别填写，同一步只写一次。系统只展示最终选中步骤的解释。"
+        "{cause_keys}"
         "无法用原文把该步与失败相连时，该步填 null，不猜测。\n"
         "root_cause 用一句话点明谁对什么做错或漏做了什么、如何造成失败，50 字内。不要重复现象或推测动机。"
         "issue_type 用简短业务用语概括错误类型。module 填轨迹中可辨认的工具、Agent 或具体业务环节。两者未知时各填 null。\n"
@@ -64,8 +65,8 @@ FORMAT_RULES = {
         "Return one valid JSON object only. Use the exact keys in the example. No Markdown or surrounding prose.\n"
         "symptom describes the expected versus observed result in one sentence of up to 25 words. State what is "
         "missing if the deviation is unclear.\n"
-        "Key causes by the candidate step numbers shown, once per distinct step. Only the selected step's explanation "
-        "will be displayed. Set a step's value to null if the evidence cannot link it to the failure. Never speculate.\n"
+        "{cause_keys}"
+        "Set a step's value to null if the evidence cannot link it to the failure. Never speculate.\n"
         "In root_cause name the actor, the specific wrong or omitted action and how it caused failure in up to 25 words. "
         "Avoid repeating the symptom or inferring motives. Use a short descriptive issue_type. Name the actual tool, "
         "Agent or workflow stage in module. Set either field to null if unknown.\n"
@@ -74,6 +75,15 @@ FORMAT_RULES = {
         "and include a candidate excerpt from this exact step. List original evidence_ids for each supported engine "
         "candidate, up to 8 IDs in total. Use [] if unavailable."
     ),
+}
+CAUSE_KEYS = {
+    "zh": "causes 按示例中的候选步骤号分别填写，同一步只写一次。系统只展示最终选中步骤的解释。",
+    "en": "Key causes by the candidate step numbers shown, once per distinct step. Only the selected step's explanation "
+          "will be displayed. ",
+}
+FOCUS_KEYS = {
+    "zh": "causes 仅填写示例指定的一个步骤，没有可用步骤则为 {}。",
+    "en": "Use only the one step key shown in causes, or {} when no step is available. ",
 }
 ASSESSMENT_RULES = {
     "zh": (
@@ -286,7 +296,7 @@ def candidate_steps(candidates):
     return sorted({row["critical_step"] for row in candidates.values() if row["critical_step"] is not None})
 
 
-def collect_candidates(trace, reports, evidence_by_engine):
+def collect_candidates(trace, reports, evidence_by_engine, *, extra_context=False):
     evidence, candidates = {}, {}
 
     def add(engine, step, quote, role):
@@ -358,6 +368,11 @@ def collect_candidates(trace, reports, evidence_by_engine):
             if not tail or any(ref["step"] == step and tail in ref["quote"] for ref in evidence.values()):
                 continue
             add("trajectory", step, tail, "context")
+    if extra_context and len(steps) > 1:
+        # Include the next decision or its context even when the immediate neighbor is a tool receipt.
+        for position in (steps[0] - 2, steps[0] + 2):
+            if 0 <= position < len(trace.messages) and not any(r["step"] == position for r in evidence.values()):
+                add("trajectory", position, trace.messages[position].content, "context")
     return candidates, evidence
 
 
@@ -423,6 +438,12 @@ def resolve_synthesis(comparison, attributions, synthesis, *, step_count=None):
     )
     if assessments:
         clean["assessments"] = assessments
+        if (chronology := clean.get("chronology")) and chronology.get("origin"):
+            origin = projected_origin(chronology, steps, clean, step_count)
+            if origin is not None:
+                preferred, step, tie_break = None, origin, None
+            else:
+                clean["chronology"] = {k: v for k, v in chronology.items() if k != "origin"}
     if clean.get("critical_step") is not None and clean["critical_step"] != step:
         # Saved conclusions must not follow a different candidate on re-projection.
         clean.pop("diagnosis", None)
@@ -545,7 +566,7 @@ def review_target(report, *, step_count=None, outcome=None):
     return conclusion, source.get("algorithm", algorithm)
 
 
-def output_example(candidates, evidence, aligned):
+def output_example(candidates, evidence, aligned, focus=None):
     anchors = {}
     engine_refs = {}
     excerpts = {}
@@ -556,6 +577,8 @@ def output_example(candidates, evidence, aligned):
             engine_refs.setdefault(ref["engine"], key)
     causes = {}
     for step, key in anchors.items():
+        if focus is not None and step != focus:
+            continue
         example_ids = [excerpts.get(step - 1), key, excerpts.get(step + 1)]
         causes[str(step)] = {
             "root_cause": "...", "issue_type": "...", "module": "...",
@@ -574,28 +597,91 @@ def output_example(candidates, evidence, aligned):
     return json.dumps(example)
 
 
-async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
+def verification_request(change, evidence, candidates, payload, language):
+    """Recheck one provisional alternative against original events without reusing model rationales."""
+    step = change["step"]
+    refs = dict(evidence)
+    if origin := change.get("origin"):
+        key = origin["evidence_id"]
+        refs[key] = {**refs[key], "role": "candidate"}
+    proof_ids = change.get("proof_ids", [])
+    body = {k: v for k, v in payload.items() if k in {"goal", "outcome", "outcome_deviation", "candidate_steps"}}
+    body.update(focus_step=step, original_focus=payload["focus_step"], required_proof_ids=proof_ids,
+                evidence={k: {**value, "role": refs[k]["role"]} for k, value in payload["evidence"].items()})
+    format_rules = FORMAT_RULES[language].format(cause_keys=FOCUS_KEYS[language])
+    prompt = "\n".join([PROMPTS[language], format_rules, VERIFY_RULES[language],
+                        output_example(candidates, refs, True, step)])
+    return prompt, body, refs
+
+
+def verify_change(change, initial, answer, followup, candidates, refs, comparison, language):
+    """An alternative never inherits the original diagnosis, nor can it change the support votes."""
+    step = change["step"]
+    diagnosis = grounded_diagnosis(followup, step, refs)
+    chain = diagnosis.get("causal_chain", [])
+    if not followup.symptom or len(chain) < 2:
+        return None
+    if origin := change.get("origin"):
+        chronology = {**initial["chronology"], "origin": origin}
+        steps = {name: row["critical_step"] for name, row in candidates.items()}
+        if projected_origin(chronology, steps, {"diagnosis": diagnosis}, None) != step:
+            return None
+        proposed = {**initial, "chronology": chronology, "critical_step": step, "preferred_engine": None,
+                    "diagnosis": diagnosis, "summary": diagnosis["root_cause"],
+                    "model_recommendation": {"step": step, "reason": answer.recommendation.reason}}
+    else:
+        events = [event["evidence"] for event in chain]
+        if not all(refs[key] in events for key in change["proof_ids"]):
+            return None
+        confirmed = answer.model_copy(update={"symptom": followup.symptom,
+                                              "causes": {str(step): followup.causes[str(step)]}})
+        proposed = ground_answer(confirmed, candidates, refs, comparison, language=language, chronological=True)
+        if proposed["critical_step"] != step:
+            return None
+        proofs = {refs[item.candidate_id]["step"]: refs[key]["step"]
+                  for item, key in zip(answer.recommendation.exceptions, change["proof_ids"])}
+        for item in proposed["chronology"]["exceptions"]:
+            if item["kind"] != "repaired":
+                item["proof_step"] = proofs[item["step"]]
+    evidence = [event["evidence"] for event in chain]
+    proposed["evidence"] = (evidence + [ref for ref in proposed["evidence"] if ref not in evidence])[:8]
+    return proposed
+
+
+async def synthesize(trace, reports, evidence_by_engine, settings, comparison, *, focus_first=False):
+    """Use the workbench policy by default. Offline comparisons can opt into the single-step experiment."""
     if trace.outcome != "failed":
         return {"status": "not_needed"}
-    candidates, evidence = collect_candidates(trace, reports, evidence_by_engine)
+    candidates, evidence = collect_candidates(trace, reports, evidence_by_engine, extra_context=focus_first)
     aligned = comparison["state"] in AGREEMENT_STATES
-    output_format = output_example(candidates, evidence, aligned)
-    language = normalize_prompt_language(settings.prompt_language)
-    rules = [PROMPTS[language], FORMAT_RULES[language]]
     steps = candidate_steps(candidates)
+    focus = steps[0] if focus_first and steps else None
+    disputed = not aligned and len(steps) > 1
+    origins = earlier_origins(trace, reports, focus, evidence) if focus_first and disputed else []
+    output_format = output_example(candidates, evidence, aligned, focus)
+    language = normalize_prompt_language(settings.prompt_language)
+    cause_keys = (FOCUS_KEYS if focus_first else CAUSE_KEYS)[language]
+    rules = [PROMPTS[language], FORMAT_RULES[language].format(cause_keys=cause_keys)]
+    if focus is not None:
+        rules.append(FOCUS_RULES[language])
     if not aligned:
         rules.append(ASSESSMENT_RULES[language].format("" if len(steps) > 1 else TIE_INSTRUCTIONS[language]))
         if len(steps) > 1:
-            rules.append(CAUSAL_RULES[language])
+            rules.append((ALTERNATIVE_RULES if focus_first else CAUSAL_RULES)[language])
     system_prompt = "\n".join([*rules, output_format])
     payload = {
-        "goal": trace.task_description[:1500], "outcome": trace.outcome, "comparison": comparison["state"], "conclusions": candidates,
+        "goal": trace.task_description[:1500], "outcome": trace.outcome,
+        "comparison": "different" if focus_first and disputed else comparison["state"], "conclusions": candidates,
         "evidence": {key: {**{field: ref[field] for field in ("engine", "step", "quote", "role")},
                            "message_role": trace.messages[ref["step"]].role,
                            "name": trace.messages[ref["step"]].name[:120]}
                      for key, ref in evidence.items()},
     }
-    if not aligned and len(steps) > 1:
+    if focus is not None:
+        payload["focus_step"] = focus
+    if origins:
+        payload["earlier_origins"] = origins
+    if disputed:
         payload["candidate_steps"] = [
             {"step": step, "candidate_ids": [key for key, ref in evidence.items()
                                             if ref["step"] == step and ref["role"] == "candidate"]}
@@ -615,45 +701,73 @@ async def synthesize(trace, reports, evidence_by_engine, settings, comparison):
         return {"status": "failed", "failure": kind, "model": settings.model, "requests": requests,
                 "calls": calls, **tokens, **details}
 
+    async def ask(prompt, body, budget, *, explain_only):
+        nonlocal calls
+        calls += 1
+        response = await complete(
+            max_tokens=budget, response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": prompt},
+                      {"role": "user", "content": json.dumps(body, ensure_ascii=False)}],
+        )
+        if response.usage:
+            for field in ("prompt_tokens", "completion_tokens"):
+                tokens[field] = tokens.get(field, 0) + (getattr(response.usage, field) or 0)
+        reason = "empty"
+        if response.choices:
+            choice = response.choices[0]
+            content = choice.message.content
+            if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
+                reason = "filtered"
+            elif choice.finish_reason in LENGTH_REASONS:
+                reason = "length"
+            elif isinstance(content, str) and content.strip():
+                try:
+                    return parse_synthesis_answer(content, aligned=explain_only, engines=candidates), None
+                except ValueError:
+                    reason = "format"
+        log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code=reason)
+        return None, reason
+
     try:
         async with chat_completions(settings, "synthesis", count_request) as complete:
-            prompt = system_prompt
             budget = min(settings.max_tokens, 4096)
-            user_message = json.dumps(payload, ensure_ascii=False)
-            for _ in range(2):
-                calls += 1
-                response = await complete(
-                    max_tokens=budget,
-                    response_format={"type": "json_object"},
-                    messages=[{"role": "system", "content": prompt}, {"role": "user", "content": user_message}],
-                )
-                if response.usage:
-                    for field in ("prompt_tokens", "completion_tokens"):
-                        tokens[field] = tokens.get(field, 0) + (getattr(response.usage, field) or 0)
-                reason = "empty"
-                if response.choices:
-                    choice = response.choices[0]
-                    if choice.finish_reason == "content_filter" or getattr(choice.message, "refusal", None):
-                        log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code="filtered")
-                        return failed("filtered")
-                    content = choice.message.content
-                    if choice.finish_reason not in LENGTH_REASONS and isinstance(content, str) and content.strip():
-                        try:
-                            answer = parse_synthesis_answer(content, aligned=aligned, engines=candidates)
-                        except ValueError:
-                            reason = "format"
-                        else:
-                            chronological = not aligned and len(steps) > 1 and bool(answer.symptom) and answer.causes is not None
-                            grounded = ground_answer(answer, candidates, evidence, comparison, language=language,
-                                                     chronological=chronological)
-                            return {"status": "completed", **grounded,
-                                    "model": settings.model, "calls": calls, "requests": requests, **tokens}
-                    if choice.finish_reason in LENGTH_REASONS:
-                        reason = "length"
-                        budget = min(settings.max_tokens, 8192)
-                prompt = f"{system_prompt}\n{RETRY_RULES[language]}"
-                log_event("model.response_rejected", level="WARNING", operation="synthesis", error_code=reason)
-            return failed(reason)
+            answer, reason = await ask(system_prompt, payload, budget, explain_only=aligned)
+            if reason and reason != "filtered":
+                if reason == "length":
+                    budget = min(settings.max_tokens, 8192)
+                answer, reason = await ask(f"{system_prompt}\n{RETRY_RULES[language]}", payload, budget,
+                                           explain_only=aligned)
+            if reason:
+                return failed(reason)
+
+            structured = bool(answer.symptom) and answer.causes is not None
+            if structured and focus is not None:
+                # Ignore unsolicited causes for other steps, even from older providers.
+                answer = answer.model_copy(update={"causes": {str(focus): answer.causes.get(str(focus))}})
+            grounded = ground_answer(answer, candidates, evidence, comparison, language=language,
+                                     chronological=disputed and structured)
+            change = (alternative(answer, grounded, candidates, evidence, origins, trace.messages)
+                      if focus_first and disputed and structured else None)
+            if change:
+                verification = {"step": change["step"], "status": "budget_exhausted"}
+                if calls == 1:
+                    prompt, body, refs = verification_request(change, evidence, candidates, payload, language)
+                    try:
+                        followup, error = await ask(prompt, body, budget, explain_only=True)
+                    except (APIError, httpx.HTTPError, ValueError):
+                        followup, error = None, "request_failed"
+                    if error:
+                        verification.update(status="failed", failure=error)
+                    else:
+                        verified = verify_change(change, grounded, answer, followup, candidates, refs,
+                                                 comparison, language)
+                        verification.update(status="accepted" if verified else "unconfirmed")
+                        grounded = verified or grounded
+                grounded["verification"] = verification
+            if structured and focus is not None:
+                grounded["focus_step"] = focus
+            return {"status": "completed", **grounded, "model": settings.model,
+                    "calls": calls, "requests": requests, **tokens}
     except APIStatusError as exc:
         return failed("http", http_status=exc.status_code)
     except (APIError, httpx.HTTPError):

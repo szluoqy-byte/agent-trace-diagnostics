@@ -21,8 +21,10 @@ export type DiagnosisSynthesis = {
   duration_seconds?: number; requests?: number; prompt_tokens?: number; completion_tokens?: number
   critical_step?: number | null; preferred_engine?: EngineName | null; summary?: string; tie_break?: 'model' | 'primary' | 'earliest' | null
   model_recommendation?: {step:number; reason:string; consequence_steps?:number[]}
-  chronology?: {first_step:number; exceptions:{
-    step:number; kind:'repaired'|'unrelated'|'independent'; reason:string; repair_step?:number
+  focus_step?: number
+  verification?: {step:number; status:'accepted'|'unconfirmed'|'budget_exhausted'|'failed'; failure?:string}
+  chronology?: {first_step:number; origin?:{step:number; engines:EngineName[]; evidence_id:string}; exceptions:{
+    step:number; kind:'repaired'|'unrelated'|'independent'; reason:string; repair_step?:number; proof_step?:number
   }[]}
 } & (
   | {status: 'running' | 'incomplete' | 'not_needed' | 'insufficient'}

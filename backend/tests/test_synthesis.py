@@ -58,7 +58,8 @@ def resolve(data):
 
 
 @pytest.mark.parametrize(("language", "aligned"), [("zh", True), ("en", False)])
-async def test_synthesis_requests_concrete_failure_once(tmp_path, provider, language, aligned):
+@pytest.mark.parametrize("focus_first", [False, True])
+async def test_synthesis_requests_concrete_failure_once(tmp_path, provider, language, aligned, focus_first):
     endpoint, requests, state = provider
     trace = pipeline_trace()
     trace.messages[1].name = "退款助手"
@@ -72,17 +73,18 @@ async def test_synthesis_requests_concrete_failure_once(tmp_path, provider, lang
     state["extra_reply"] = lambda _: reply
     settings = Settings(data_dir=tmp_path, base_url=endpoint, model="fixture", prompt_language=language)
     result = await synthesize(trace, reports, dict.fromkeys(reports, []), settings,
-                              {**COMPARISON, "state": "aligned" if aligned else "different"})
+                              {**COMPARISON, "state": "aligned" if aligned else "different"}, focus_first=focus_first)
     assert result["status"] == "completed" and result["calls"] == len(requests) == 1
     system, user = (m["content"] for m in requests[0]["request"]["messages"])
     example = json.loads(system.splitlines()[-1])
     assert "summary" not in example and "symptom" in example
-    assert set(example["causes"]) == ({"1"} if aligned else {"1", "3"})
+    assert set(example["causes"]) == ({"1"} if aligned or focus_first else {"1", "3"})
     assert set(example["causes"]["1"]) == {"issue_type", "module", "root_cause", "causal_chain"}
     assert ("assessments" in example) is not aligned
     assert ("recommendation" in example) is not aligned
     assert ("不写诊断引擎" if language == "zh" else "out of these user-facing fields") in system
     payload = json.loads(user)
+    assert payload.get("focus_step") == (1 if focus_first else None)
     assert ("candidate_steps" in payload) is not aligned
     assert ("consequence_ids" in system) is not aligned
     assert ("chronology" in result) is not aligned
