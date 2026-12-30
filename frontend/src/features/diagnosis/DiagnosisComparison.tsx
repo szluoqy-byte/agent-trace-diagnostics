@@ -78,14 +78,14 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
     </button> : <div className="synthesis-step-empty"><strong>{stepLabel}</strong> · 暂无有效候选步骤</div>)}
     <div className="diagnosis-summary-text" role="region" aria-label="综合结论正文" tabIndex={0}>
     {!review&&!reviewWaived&&!outdated?<AttributionCheck check={report.attribution_check} reasons={reviewReasons} onJump={onJump}/>:null}
-    {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} onJump={onJump}/>
+    {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} basis={synthesis?.attribution_basis} onJump={onJump}/>
       : review ? <div className="review-note"><CircleCheck size={15}/><div>{review.decision==='rejected'?'已驳回':'人工复核结论'}<p>{review.summary}</p></div></div>
       : summary ? <p className="synthesis-text">{summary}</p> : null}
     {diagnosis && <ExplanationSources synthesis={synthesis} onJump={onJump}/>}
     {showOriginal && synthesis?.summary ? <details className="original-synthesis">
       <summary>查看原综合结论</summary>
       {originalDiagnosis
-        ? <FailureSummary diagnosis={originalDiagnosis} step={modelStep} onJump={onJump}/>
+        ? <FailureSummary diagnosis={originalDiagnosis} step={modelStep} basis={synthesis.attribution_basis} onJump={onJump}/>
         : <p className="synthesis-text">{synthesis.summary}</p>}
       <ExplanationSources synthesis={synthesis} onJump={onJump}/>
     </details> : null}

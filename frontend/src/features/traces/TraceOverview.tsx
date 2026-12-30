@@ -125,7 +125,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
           <strong>{keyName}</strong><ArrowRight size={18} aria-hidden="true"/>
         </button> : null}
         {showExecution ? null : quality ? <QualityOverview quality={quality} onJump={onJump}/>
-          : diagnosis ? <FailureSummary diagnosis={diagnosis} step={critical} onJump={onJump}/>
+          : diagnosis ? <FailureSummary diagnosis={diagnosis} step={critical} basis={synthesis?.attribution_basis} onJump={onJump}/>
           : summary ? <div className="trace-overview-verdict">{rejected&&review?.summary?<strong>已驳回</strong>:null}<p><Brief text={summary} limit={145}/></p></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>

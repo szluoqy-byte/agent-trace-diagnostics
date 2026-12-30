@@ -13,7 +13,7 @@ from .synthesis import AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, project_synt
 
 UNSETTLED_STATES = {"different", "unresolved", "incomplete"}
 REVIEW_REASONS = {
-    "different": "存在有原文支持的归因冲突",
+    "different": "综合归因仍无法明确",
     "unresolved": "部分引擎未定位",
     "incomplete": "部分引擎未完成",
     "supplemental_origin": "补充定位的前序步骤需核实",
@@ -71,14 +71,18 @@ class ReviewDecision:
     issue: str | None
     chain: list | None = None
     risks: tuple[Risk, ...] = ()
+    basis: dict | None = None
 
     def project(self, report):
         """Display the verified link without rewriting a saved synthesis or its chosen step."""
-        if not self.chain:
+        if not self.chain and not self.basis:
             return report
-        synthesis = report["synthesis"]
-        diagnosis = {**synthesis["diagnosis"], "causal_chain": self.chain}
-        return {**report, "synthesis": {**synthesis, "diagnosis": diagnosis}}
+        synthesis = dict(report["synthesis"])
+        if self.chain:
+            synthesis["diagnosis"] = {**synthesis["diagnosis"], "causal_chain": self.chain}
+        if self.basis and synthesis.get("critical_step") == self.basis["step"]:
+            synthesis["attribution_basis"] = self.basis
+        return {**report, "synthesis": synthesis}
 
 
 def _support_issue(state, steps, synthesis, citing):
@@ -114,9 +118,15 @@ def review_decision(report, *, data=None, messages=None, step_count=None, conten
     direct = (diagnosis.get("root_cause") and not diagnosis.get("causal_chain")
               and not saved.get("assessments") and not saved.get("chronology"))
     if not report.get("comparison") or saved.get("strategy") == STRATEGY or direct:
+        relations = {}
         risks = attribution_risks(report, data=data, messages=messages, step_count=step_count,
-                                  content=content, role=role, load_trace=load_trace)
-        return ReviewDecision(risks[0].code if risks else None, risks=risks)
+                                  content=content, role=role, load_trace=load_trace, relations=relations)
+        basis = None
+        if relations:
+            basis = {"step": saved["critical_step"],
+                     "reason": "".join(dict.fromkeys(item.reason for item in relations.values())),
+                     "factors": [{"step": n, "explanation": item.effect} for n, item in sorted(relations.items())]}
+        return ReviewDecision(risks[0].code if risks else None, risks=risks, basis=basis)
     return _historical_decision(report, data=data, messages=messages, step_count=step_count,
                                 content=content, load_trace=load_trace)
 

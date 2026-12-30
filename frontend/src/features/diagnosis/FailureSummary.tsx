@@ -20,13 +20,23 @@ export function currentDiagnosis(synthesis?:DiagnosisSynthesis, review?:ReviewDa
   return synthesis.diagnosis
 }
 
-export default function FailureSummary({diagnosis, step, onJump}: {
-  diagnosis:SynthesisDiagnosis; step:number|null; onJump:(evidence:Evidence)=>void
+export default function FailureSummary({diagnosis, step, basis, onJump}: {
+  diagnosis:SynthesisDiagnosis; step:number|null; basis?:DiagnosisSynthesis['attribution_basis']; onJump:(evidence:Evidence)=>void
 }) {
   const {root_cause, symptom, issue_type, module, causal_chain} = diagnosis
+  const attribution = basis?.step === step ? basis : undefined
   return <div className="failure-summary">
     <dl className="failure-facts">
-      <div className="failure-root"><dt>根因</dt><dd>{root_cause || '待确认'}</dd></div>
+      <div className="failure-root"><dt>{attribution ? '主要根因' : '根因'}</dt><dd>{root_cause || '待确认'}</dd></div>
+      {attribution && <>
+        <div><dt>判断依据</dt><dd>{attribution.reason}</dd></div>
+        <div><dt>其他因素</dt><dd>{attribution.factors.map(item=>
+          <div className="failure-factor" key={item.step}>
+            <button type="button" className="text-button" title="查看轨迹原文"
+              onClick={()=>onJump({step:item.step,quote:''})}>#{item.step}</button>
+            <span>{item.explanation}</span>
+          </div>)}</dd></div>
+      </>}
       {symptom ? <div><dt>问题现象</dt><dd>{symptom}</dd></div> : null}
       {issue_type ? <div><dt>问题类型</dt><dd>{issue_type}</dd></div> : null}
       {module ? <div><dt>涉及模块</dt><dd>{module}</dd></div> : null}

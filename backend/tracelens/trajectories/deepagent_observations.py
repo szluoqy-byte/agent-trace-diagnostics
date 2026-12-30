@@ -91,9 +91,15 @@ def observation_summary(row):
 
 def empty_delegation(trace, agent, reply, reply_text):
     """Bind an empty result to a single delegated agent and its caller's terminal response."""
+    return (reply.as_call().get("finish_reason") == "stop"
+            and observed_empty_result(trace, agent, reply, reply_text))
+
+
+def observed_empty_result(trace, agent, reply, reply_text):
+    """Verify the hand-off independently of whether the receiving call completed."""
     name = agent.attributes.get("gen_ai.agent.name")
     tool = agent.attributes.get("tool.type")
-    if not name or not tool or not agent.parent_span_id or reply.as_call().get("finish_reason") != "stop":
+    if not name or not tool or not agent.parent_span_id:
         return False
     spans = {span.span_id: span for span in trace.spans}
     # The child's parent is the issuing step. Two parallel children with the

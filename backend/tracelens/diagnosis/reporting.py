@@ -40,7 +40,13 @@ def synthesis_lines(synthesis, step_summary):
     diagnosis = synthesis.get("diagnosis")
     if not diagnosis:
         return [step_summary or synthesis["summary"], ""]
-    lines = [f"**根因**　{diagnosis.get('root_cause') or '待确认'}", ""]
+    basis = synthesis.get("attribution_basis")
+    heading = "主要根因" if basis else "根因"
+    lines = [f"**{heading}**　{diagnosis.get('root_cause') or '待确认'}", ""]
+    if basis:
+        lines.append(f"- **判断依据**　{basis['reason']}")
+        for factor in basis["factors"]:
+            lines.append(f"- **其他因素**　#{factor['step']} {factor['explanation']}")
     for key, label in (("symptom", "问题现象"), ("issue_type", "问题类型"), ("module", "涉及模块")):
         if value := diagnosis.get(key):
             lines.append(f"- **{label}**　{value}")

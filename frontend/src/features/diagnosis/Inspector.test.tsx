@@ -178,6 +178,26 @@ it('shows the grounded cause and clickable chain apart from the engine compariso
   expect(summary.getByRole('button',{name:'#7 提交退款'})).toBeTruthy()
 })
 
+it('links related steps without treating them as review warnings or parts of a manual correction', () => {
+  const combined:Report = {...report,comparison:{state:'different',primary:'trajdebug'},
+    engine_runs:{trajdebug:{status:'completed'},chief:{status:'completed'}},
+    synthesis:{strategy:'lightweight_v1',status:'completed',preferred_engine:'trajdebug',critical_step:7,
+      summary:'调用中断',diagnosis:{root_cause:'调用中断'},evidence:[],model:'fixture',calls:0,
+      attribution_basis:{step:7,reason:'调用编号匹配。',factors:[{step:9,explanation:'调用方收到失败回执。'}]}}}
+  const props = {report:combined,onJump:vi.fn(),onReview:vi.fn()}
+  const {rerender} = render(<Inspector job={{...job,review_status:'waived',result:combined}} {...props}/>)
+  const verdict = within(screen.getByRole('region',{name:'综合结论正文'}))
+  expect(verdict.getAllByRole('term').map(el=>el.textContent)).toEqual(['主要根因','判断依据','其他因素'])
+  expect(verdict.getByText('调用编号匹配。')).toBeTruthy()
+  expect(verdict.queryByText('建议复核原因')).toBeNull()
+  fireEvent.click(verdict.getByRole('button',{name:'#9'}))
+  expect(props.onJump).toHaveBeenCalledWith({step:9,quote:''})
+  const review = {id:'r',created_at:'',data:{decision:'modified',summary:'人工修正',critical_step:5,category:'',notes:''}}
+  rerender(<Inspector job={{...job,result:combined,reviews:[review]}} {...props}/>)
+  expect(verdict.getByText('人工修正')).toBeTruthy()
+  expect(verdict.getByText('调用方收到失败回执。').closest('details')?.open).toBe(false)
+})
+
 it('explains earlier candidates in the engine comparison and links to the recorded repair', () => {
   const jump = vi.fn()
   const combined:Report = {...report,comparison:{state:'different',primary:'trajdebug'},

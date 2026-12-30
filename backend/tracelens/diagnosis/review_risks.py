@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from tracelens.trajectories.diagnostic_content import obj
 
 from .attribution_check import _CALL, _OK, observation
+from .attribution_resolution import SAME_EVENT, SAVED_CHAIN, resolve
 from .evidence import root_evidence
 from .review_evidence import _execution, _same_failure, anchored
 
@@ -23,7 +24,7 @@ class Risk:
             "missing_root": f"步骤 #{root} 只有定位，缺少可核验的根因。请补充导致业务偏差的原因。",
             "incomplete_synthesis": f"步骤 #{root} 的根因解释未完成。请核对原文并补充原因。",
             "missing_quote": f"步骤 #{root} 的根因缺少能在该步原文中核实的引文。请核对所选动作或执行结果。",
-            "different": f"步骤 #{root} 和 {target} 各有原文支持，归因尚有冲突。请核对哪个动作直接导致业务偏差。",
+            "different": f"步骤 #{root} 和 {target} 的归因冲突仍未解决。请对照原文，确认应优先修正哪个动作才能避免业务偏差。",
             "later_failure": f"步骤 #{root} 之后，{target} 另有执行异常。请核实交付是否因后续故障中断。",
             "possible_recovery": f"步骤 #{root} 的问题在 {target} 有恢复迹象。请核对原异常是否仍影响交付。",
         }[self.code]
@@ -60,9 +61,8 @@ def _linked(synthesis, messages, step, other, refs):
     return linked == {step, other}
 
 
-def _spans(data, messages):
+def _spans(trace):
     """Resolve primary addresses once. Ambiguous mappings cannot prove a link."""
-    trace = _execution(data, messages)
     if not trace:
         return {}
     by_id = {span.span_id: span for span in trace.spans}
@@ -207,7 +207,8 @@ def _execution_risks(messages, step, spans, repairs):
         yield Risk("possible_recovery", (step, recovered))
 
 
-def attribution_risks(report, *, data=None, messages=None, step_count=None, content=None, role=None, load_trace=None):
+def attribution_risks(report, *, data=None, messages=None, step_count=None, content=None, role=None,
+                      load_trace=None, relations=None):
     """Use the execution snapshot, loading it lazily for cross-step checks in lists."""
     data = data or {}
     messages = (report.get("input_snapshot") or {}).get("messages", data.get("messages", messages))
@@ -253,19 +254,31 @@ def attribution_risks(report, *, data=None, messages=None, step_count=None, cont
             messages = data.get("messages")
     if not messages or step >= len(messages) or messages[step]["content"] != content:
         return (Risk("missing_quote", (step,)),)
-    spans = _spans(data, messages) if captured else {}
+    trace = _execution(data, messages) if captured else None
+    spans = _spans(trace)
     risks = list(_execution_risks(messages, step, spans, repairs)) if follow_up else []
     conflict = []
     for other, citations in rivals:
         if (other >= len(messages) or messages[other].get("role") in ("system", "user")
                 or not _cited(citations, other, messages[other]["content"])):
             continue
-        if _same_event(messages, spans, step, other) or _linked(saved, messages, step, other, citations):
-            continue
         if any(other in risk.steps for risk in risks):
             continue
-        if other not in conflict:
+        if _same_event(messages, spans, step, other):
+            relation = SAME_EVENT
+        elif _linked(saved, messages, step, other, citations):
+            relation = SAVED_CHAIN
+        else:
+            relation = resolve(trace, spans, messages, step, other, refs, citations, evidence)
+        if relation and relations is not None:
+            relations[other] = relation
+        if not relation and other not in conflict:
             conflict.append(other)
     if conflict:
+        # Multiple members may quote different details of the same step.
+        # One unexplained alternative still requires a decision.
+        if relations is not None:
+            for n in conflict:
+                relations.pop(n, None)
         risks.append(Risk("different", (step, *conflict)))
     return tuple(risks)

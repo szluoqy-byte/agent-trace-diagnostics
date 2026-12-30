@@ -19,6 +19,7 @@ export interface SynthesisDiagnosis {
 }
 export type DiagnosisSynthesis = {
   strategy?: 'lightweight_v1'
+  attribution_basis?: {step:number; reason:string; factors:{step:number; explanation:string}[]}
   single_engine?: EngineName
   explanation_source?: EngineName
   explanation_status?: 'reused' | 'explained' | 'abstained' | 'unbound' | 'step_only' | 'format' | 'empty' | 'filtered' | 'length' | 'connection' | 'http'

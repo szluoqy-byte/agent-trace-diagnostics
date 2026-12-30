@@ -1,0 +1,11 @@
+split,mode,total,failed,unlocated,correct,added_correct,added_wrong,removed_correct,removed_wrong,text,strict,wrong_reason,unsupported,baseline_review,baseline_correct_in_review,baseline_recommended,baseline_correct_recommended,baseline_wrong_recommended,baseline_strict_in_review,baseline_wrong_reason_recommended,baseline_unsupported_recommended,candidate_review,candidate_correct_in_review,candidate_recommended,candidate_correct_recommended,candidate_wrong_recommended,candidate_strict_in_review,candidate_wrong_reason_recommended,candidate_unsupported_recommended,insufficient,conflict,later_failure,recovery,risk_total,baseline_risk,candidate_risk,loose_review,loose_wrong,loose_risk
+train,standard,100,0,0,57,0,0,0,0,70,14,19,16,37,18,63,39,24,2,8,9,37,18,63,39,24,2,8,9,11,24,1,1,27,13,13,13,36,23
+train,deep,100,0,0,61,0,0,0,0,70,12,24,18,49,24,51,37,14,3,9,8,49,24,51,37,14,3,9,8,11,37,1,0,37,15,15,12,33,31
+train,agentdebugx,100,0,0,52,0,0,0,0,70,12,16,17,14,8,86,44,42,0,16,16,14,8,86,44,42,0,16,16,13,0,1,0,26,25,25,14,42,25
+train,chief,100,5,4,52,0,0,0,0,70,14,18,11,10,5,81,47,34,0,15,8,10,5,81,47,34,0,15,8,9,0,1,0,25,20,20,10,34,20
+train,trajdebug,100,4,0,57,0,0,0,0,70,11,24,19,20,12,76,45,31,3,17,15,20,12,76,45,31,3,17,15,19,0,1,0,40,31,31,20,31,31
+validation,standard,30,0,0,10,0,0,0,0,21,4,6,3,14,4,16,6,10,0,2,1,14,4,16,6,10,0,2,1,4,7,3,0,8,3,3,7,16,7
+validation,deep,30,0,0,12,0,0,0,0,21,6,6,5,19,6,11,6,5,0,0,1,19,6,11,6,5,0,0,1,6,11,3,0,9,1,1,9,13,8
+validation,agentdebugx,30,0,0,11,0,0,0,0,21,4,6,3,8,4,22,7,15,0,6,2,8,4,22,7,15,0,6,2,5,0,3,0,9,8,8,8,15,8
+validation,chief,30,1,2,9,0,0,0,0,21,5,5,3,8,3,19,6,13,1,5,1,8,3,19,6,13,1,5,1,5,0,3,0,7,5,5,8,13,5
+validation,trajdebug,30,2,0,12,0,0,0,0,21,5,6,5,8,4,20,8,12,0,6,3,8,4,20,8,12,0,6,3,6,0,2,0,9,7,7,8,12,7

@@ -75,6 +75,9 @@
 .failure-facts > div { display: grid; grid-template-columns: 4em minmax(0,1fr); gap: 14px; align-items: baseline; }
 .failure-facts dt { color: #586984; font-weight: 500; }
 .failure-facts dd { margin: 0; color: #283754; }
+.failure-factor { display: flex; gap: 6px; align-items: baseline; }
+.failure-factor + .failure-factor { margin-top: 4px; }
+.failure-factor .text-button { flex: none; }
 .failure-root dt { font-weight: 650; color: #3044a5; }
 .failure-root dd { color: #182641; font-size: 1.15em; font-weight: 650; }
 .failure-chain { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }

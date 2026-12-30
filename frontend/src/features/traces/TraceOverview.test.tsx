@@ -44,11 +44,15 @@ it('links the failure chain to source quotes and respects a changed or rejected 
   const diagnosis = {symptom:'用户只要求查询，实际已提交退款。',root_cause:'未获确认就提交退款。',
     causal_chain:[{event:'用户禁止直接提交',evidence:request},{event:'提交退款',evidence:call}]}
   const combined:Job = {...job,result:{...job.result!,synthesis:{status:'completed',summary:diagnosis.root_cause,
+    attribution_basis:{step:4,reason:'调用方已经收到失败结果。',factors:[{step:6,explanation:'重试未成功。'}]},
     critical_step:4,preferred_engine:'agentdebugx',diagnosis,evidence:[],model:'test',calls:1}}}
   const props = {trace,onJump,onAnalysis:vi.fn()}
   const {rerender} = render(<TraceOverview {...props} job={combined} critical={4}/>)
   expect(screen.getByText(diagnosis.root_cause)).toBeTruthy()
   expect(screen.getByText(diagnosis.symptom)).toBeTruthy()
+  expect(screen.getByText('调用方已经收到失败结果。')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'#6'}))
+  expect(onJump).toHaveBeenLastCalledWith({step:6,quote:''})
   expect(screen.queryByText('涉及模块')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'#1 用户禁止直接提交'}))
   expect(onJump).toHaveBeenLastCalledWith(request)
@@ -60,6 +64,7 @@ it('links the failure chain to source quotes and respects a changed or rejected 
     rerender(<TraceOverview {...props} job={{...combined,reviews:[review]}} critical={null}/>)
     expect(screen.queryByText(diagnosis.root_cause)).toBeNull()
     expect(screen.queryByText('因果链路')).toBeNull()
+    expect(screen.queryByText('重试未成功。')).toBeNull()
     expect(screen.getByText('新结论')).toBeTruthy()
   }
 })
