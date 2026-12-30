@@ -17,8 +17,12 @@ flowchart LR
     Queue --> Success["过程评估证据"]
     Failure --> Engines["TrajDebug-S / AgentDebugX-S / CHIEF-S"]
     Success --> Trace["TRACE-S"]
-    Engines -->|单路| Report["结果核验与报告投影"]
-    Engines -->|标准和深度| Select["本地选步"] --> Explain["复用解释或按需补写"] --> Report
+    Engines --> Review["R107 按需核对原文与动作"]
+    Review --> Explain["绑定同一步解释与引文"]
+    Explain -->|快速和单路| Report["结果核验与报告投影"]
+    Explain -->|标准和深度| Select["在本模式成员首选间综合"] --> Report
+    Review -->|请求失败或基础报告不齐| Fallback["原单路与轻量综合"] --> Report
+    Runtime -.-> Review
     Select -.->|标准双路| Additional["辅助候选只供回查"]
     Trace --> Report
     Report --> Workbench["工作台结论与复核"]
@@ -106,12 +110,13 @@ flowchart LR
 
 **改造 · 网络异常与进度。** TrajDebug-S、AgentDebugX-S、CHIEF-S、TRACE-S、综合分析、结果质检、共性挖掘与改进建议均在 HTTP 发送前接入[请求策略](../../backend/tracelens/model_runtime/retry.py)。工作台关闭 SDK 层和 AgentDebugX 客户端的重复网络重试。遇到可恢复的传输异常、无效回复外层结构、408、409、425 或 5xx 时，在任务配置的次数内重新发送。异步请求覆盖完整响应时间，同步引擎在 HTTP 读写超时之外还检查每个分块的截止时间。请求和队列的进展检测分别工作，持续返回心跳不算一轮推理完成。[故障注入](../../backend/tests/test_model_resilience.py)核对实际请求数、正文不变、并发释放及同步和异步断流超时。
 
-**改造 · 长度错误。** [长度识别](../../backend/tracelens/model_runtime/errors.py)区分 413、明确的 400/422 长度错误和普通请求错误。三个失败引擎及旧模式综合可降低输出预留后保留原消息重发。默认轻量综合遇到截断只保留步骤，旧模式对标为截断的内容执行既有的纠正流程，即使前缀恰好是合法 JSON 也不直接采用。质检与 TRACE-S 分别重建证据包和拆分候选。共性挖掘沿用独立的分段策略。只有通过原阶段核验的结果才能参与后续处理。[工作流回归](../../backend/tests/test_workflow_resilience.py) · [恢复边界](../task-reliability.md)
+**改造 · 长度错误。** [长度识别](../../backend/tracelens/model_runtime/errors.py)区分 413、明确的 400/422 长度错误和普通请求错误。三个失败引擎及旧模式综合可降低输出预留后保留原消息重发。R107 的补查请求遇到截断会停止核对，回退的轻量综合遇到解释截断只保留步骤，旧模式对标为截断的内容执行既有的纠正流程，即使前缀恰好是合法 JSON 也不直接采用。质检与 TRACE-S 分别重建证据包和拆分候选。共性挖掘沿用独立的分段策略。只有通过原阶段核验的结果才能参与后续处理。[工作流回归](../../backend/tests/test_workflow_resilience.py) · [恢复边界](../task-reliability.md)
 
 | 引擎 | 缓存粒度 | 单条重新生成 |
 | --- | --- | --- |
 | TrajDebug-S | 复用上游各阶段的模型响应缓存。 | 使用新的阶段缓存命名空间。 |
 | AgentDebugX-S、CHIEF-S | 工作台按输入、模型配置和版本隔离结果缓存。只有具备可定位关键步骤及该步原文证据的结果可复用。 | 跳过引擎结果缓存。 |
+| R107 核对 | 依据输入及引文映射、策略、阶段、模型配置和实际请求内容复用成功的结构化回答。TrajDebug 专项核对归本引擎，其他核对随同次 AgentDebugX 或首个参与引擎清理。 | 跳过磁盘缓存，单条内部仍复用相同请求。 |
 | TRACE-S | 使用同一结果缓存机制，并区分 GDEClaw 工具证据版本。业务成功的文字分析 `business_analysis` 不参与过程评估或缓存摘要，补填和修改均可沿用原缓存。模型完成计划内评估且生成两个维度报告后可复用。 | 跳过引擎结果缓存。 |
 | 结果质检 | 复用模型连接、并发额度与用量记录。按轨迹生成独立报告，不使用引擎结果缓存。 | 报告内部纠正无效发现。需要证据复查时复用原模型配置及同一份执行材料。任务只重试失败项，先复查业务分析，再核对引擎版本。 |
 
@@ -127,9 +132,27 @@ flowchart LR
 
 ## 5. 工作台综合与复核
 
+### 工作台根因定位 R107
+
+独立诊断和完整分析走同一[诊断入口](../../backend/tracelens/diagnosis/orchestrator.py)。失败引擎返回后、归因核验和报告保存前执行“核对根因与原文”。Fast 对应 AgentDebugX-S，标准双路增加 CHIEF-S，深度三路再增加 TrajDebug-S。三个单引擎入口各用本路证据。成功轨迹和旧组合 `dual`、`dual_chief` 沿用原流程。
+
+[生产选步](../../backend/tracelens/diagnosis/root_baseline.py)只接收本次运行的原始输出和同一份报告投影。旧引擎缓存可继续使用。各路按配置的语言运行一次，不要求另跑英文基线、从失败目录恢复报告或在线训练。[固定系数](../../backend/tracelens/diagnosis/root_weights.py)来自训练集 R50 的 decisive 配置。回放与工作台共用推理函数，工作台不加载实验文件。
+
+| 插入位置 | 核对内容与请求上限 |
+| --- | --- |
+| 基础报告齐备后 | [扫描与定点核验](../../backend/tracelens/evaluation/event_review.py)在超过 40 步时扫描一次。未覆盖的高风险写入或工具汇总可另查一次。长轨迹有修改或转交时再作一次[动作对照](../../backend/tracelens/evaluation/action_contrast.py)。 |
+| 本路候选形成时 | [前序判断](../../backend/tracelens/evaluation/step_selection.py)按多次写入、工具答复和归因分歧为 TrajDebug-S 选择零至两次复查。另两路从现有产物读取。各路均只读取自己的候选历史。 |
+| R50 排序、R61 动作归属、R107 责任动作 | AgentDebugX-S、CHIEF-S 的首选存在有效分歧且缺少直接证据时，按[复查条件](../../backend/tracelens/evaluation/causal_selection.py)共用一次独立原文分析。无写入、无已识别工具汇总的长轨迹或满足短轨迹委托查询条件时，共用至多一次[时间线核验](../../backend/tracelens/evaluation/chain_recall.py)，最多 144 条事件、26,000 字符原文。每路最多保留 6 个候选。 |
+| 单路定步后 | 只复用该步的分析和核实过的引文。缺少解释或满足原文补查条件时，每个不同的最终步骤最多补查一次。此阶段无权改动位置。 |
+| 组合和保存 | [本地组合](../../backend/tracelens/evaluation/action_owner.py)检查成功回执、已核实的操作与本模式已有选择。只在成员首选间取舍。双路保留展示用的上游辅助候选。无额外裁决请求。 |
+
+[运行与投影](../../backend/tracelens/diagnosis/root_runtime.py)保留 `official_output`，用 `root_selection` 保存原步骤、候选、改选路径和解释来源。步骤改变时移除原类别、实例关联、旧解释和修复建议，重新定位原文与字段范围。观察和输出有相同文字时，动作引文指向输出。综合沿用 `lightweight_v1` 的固定结果读取协议，新增 `selection_policy=r107`。禁止把补查后的一致当成原有独立一致自动免复核。只有位置时须补充人工结论才能确认或作为诊断材料参与共性挖掘。
+
+原始引擎不齐时直接沿用原处理。补查传输或结构错误时停止新增核对，整条回到原报告。主报告的 `root_review` 记录结果、失败阶段、耗时及用量。单路或回退计入主引擎，正常组合计入综合用量，只累计一次。见[生产基线评测](../root-step-production.md)和[回归用例](../../backend/tests/test_root_baseline.py)。
+
 ### 默认轻量综合
 
-**生效位置。** 独立诊断和完整分析都由[诊断编排](../../backend/tracelens/diagnosis/orchestrator.py)在单路完成后、归因核验和持久化前调用 [lightweight.synthesize](../../backend/tracelens/diagnosis/lightweight.py)。仅处理失败轨迹。Standard 读取 AgentDebugX-S 和 CHIEF-S，Deep 增加 TrajDebug-S。缓存命中的引擎与新运行的引擎使用相同规则，Fast、单引擎、成功轨迹 TRACE-S 均不经过综合。
+**回退与历史兼容。** R107 未启用、基础报告不齐或补查失败时，标准和深度模式调用 [lightweight.synthesize](../../backend/tracelens/diagnosis/lightweight.py)。仅处理失败轨迹。Standard 读取 AgentDebugX-S 和 CHIEF-S，Deep 增加 TrajDebug-S。缓存命中的引擎与新运行的引擎使用相同规则，Fast、单引擎、成功轨迹 TRACE-S 均不经过综合。
 
 1. **固定位置。** [grounded.select](../../backend/tracelens/diagnosis/grounded.py)按明确的模式读取已完成报告。[choices](../../backend/tracelens/diagnosis/arbitration.py)只接受有正文、可归因、索引有效的助手步骤。[evidence_step](../../backend/tracelens/diagnosis/compact.py)以 CHIEF-S 和 TrajDebug-S 较早的有效首选为基准，无此首选时取现有首选。前序首选须有持续错误或同一份 CHIEF-S 内不低于基准的有效影响分。首选外的位置须同时得到活跃终局错误和来源关联的支持。三路在此定步，即使只剩两份报告也不切换到双路。双路额外沿用[终局错误的来源核对](#双路分歧与按证据补写实验)。只剩一个有效首选时标明来源。双路没有有效候选或三路不足两份报告时不强行归因。
 2. **列出双路辅助候选。** [upstream.shortlist](../../backend/tracelens/diagnosis/upstream.py)在两路首选均有效时，按[上游候选条件](#上游候选与解释验证实验)找出最多两处更早的疑点，保存步骤和结构化关联。它们不参与改选、置信度、免复核和下游归组，也不会触发独立请求。自动前移的两个实验入口仍只供离线对照。
@@ -165,6 +188,46 @@ flowchart LR
 [综合请求和结果投影回归](../../backend/tests/test_synthesis.py)覆盖中英文、一致与分歧、同分、缺少证据和原文回查。[分析详情](../../frontend/src/features/diagnosis/Inspector.test.tsx)和[概览](../../frontend/src/features/traces/TraceOverview.test.tsx)验证复核优先、证据跳转和旧报告兼容。
 
 任务改进建议读取本轮失败诊断与执行证据，按 Agent 分组生成。已确认或修正的人工结论优先，其他轨迹可使用有原文支持的 AI 诊断。已驳回的轨迹排除。历史单条建议随诊断保存并可供查阅。 [系统架构](../architecture.md) · [改进建议](../feedback.md)
+
+### 单路离线选步实验
+
+下一轮八组比较使用[根因定位实验方案与固定数据划分](../root-step-protocol.md)。训练、开发自验、历史回归和最终测试分开计分。旧 160 条与 R7 的 30 条盲测均为已看样本。
+
+该入口位于失败轨迹的单路计算之后、综合之前，独立于在线编排。只接受相同线性输入和对应的运行结果。[选择器](../../backend/tracelens/evaluation/step_selection.py)不读取评测标签。标注单独保留给评分程序。未完成的引擎不构造报告，失败轨迹在分母中保留。
+
+1. [TrajDebug-S](trajdebug-s.md#离线原文复查与改选)使用上游英文五阶段输出。`await review_trajdebug(trace, official_output, settings)` 返回位置、来源与复查响应。已归档相同请求的实验可以直接调用 `trajdebug(trace, official_output, reviews)`。最多两次模型复查，缓存复用前核对输入、模型配置及完整请求。
+2. [AgentDebugX-S](agentdebugx-s.md#离线全局候选对照)使用 `agentdebugx(trace, report)` 读取已保存全局候选，无模型请求。CHIEF-S 直接使用原有结果。任一单路均不借用其他引擎的结论。
+3. 只在单路冻结后，用 `selection_inputs(reports, selections)` 产生临时报告映射。若改选，去掉原步骤的解释和引文，只保留新位置以及 TrajDebug 独立的实例生命周期。用 [upstream.shortlist](../../backend/tracelens/diagnosis/upstream.py) 的 `pick.step` 分别核对标准双路和深度三路。此处不调用解释模型，不保存诊断，不参与人工确认和下游归组。
+4. 逐条对照精确命中、缺失、配对得失、实际请求和用量。复用报告时按独立运行所需组件还原成本，选步和解释分开计量。见[对照报告](../root-step-comparison.md)、[回归测试](../../backend/tests/test_step_selection.py)和[实验日志](../algorithm-optimization-log.md#exp-010-单路根因选步与最终综合)。
+
+### 原始动作核验实验
+
+[R14 评测入口](../../backend/tracelens/evaluation/root_review.py)在 R7 原始报告、复查与同一步解释投影之后执行。仅供离线开发。输入为失败轨迹、三个已完成引擎各自的报告、TrajDebug 的已有复查、R7 的步骤和解释。缺失引擎不补造输出。传入的 `complete(stage, body)` 按 [step_review.parse](../../backend/tracelens/evaluation/step_review.py) 返回状态与解析结果。模型只看执行时可见输入及可选业务偏差，评分键不进入请求、候选或缓存。
+
+| 顺序 | 运行条件与调用上限 | 处理方式 |
+| --- | --- | --- |
+| 1 · [动作与上下文](../../backend/tracelens/evaluation/event_review.py) | 超过 40 步时共用一次扫描 | 分开已收到的观察和实际发出的动作。过长时按时间分区留代表事件，保留首尾和核验窗口，最多展示 180 个事件。扫描最多给 3 项，只有动作引文时只能补充候选 |
+| 2 · [修改与转发核对](../../backend/tracelens/evaluation/action_contrast.py) | 长轨迹出现写入，或扫描指出的决定被紧接着原样转发时，额外一次 | 索引原始片段，比较修改、验证、返工和实际采纳。引文 ID 只在当前请求有效，必须反查为两个不同事件。错误角色、矛盾排除和伪造步号不生效 |
+| 3 · [定点核验](../../backend/tracelens/evaluation/event_selection.py) | 共享写入或多次工具查询后的回复尚未被覆盖时，核验一次。TrajDebug-S、AgentDebugX-S 的原位置缺解释时各最多再核验一次，相同目标去重 | 共享核验只用原文选目标。单路专用核验仅解释原选择。动作和旁证均需落回逐字原文，低置信、无旁证和传输失败降级到可用的原结果 |
+| 4 · 单路选步与综合 | 无模型调用 | 每个引擎至多保留 6 个位置，主选必须有本路报告。双路使用 AgentDebugX-S、CHIEF-S，三路再加入 TrajDebug-S。核对实际写入、确认后的执行、错误的来源与后果。没有新依据时沿用原轻量选择器。重复提及同一症状不自动推翻源动作 |
+| 5 · [同一步解释复用](../../backend/tracelens/evaluation/event_explanation.py) | 无模型调用 | 只保留所选动作本身的原文，优先使用有第二处证据的成对解释，再比较当前步引文和后果信息。综合同步核对本模式已有解释，保留整份理由，缺失时留空。原报告保持不变 |
+
+同一任务的五个候选结果共用原文检查，逻辑请求上界为 5 次。传输重试另记。评测按连接与参数、请求体和阶段校验缓存，阶段失败不会触发按评分重试。[实验与成本](../root-step-p0.md) · [合成边界测试](../../backend/tests/test_root_review.py)
+
+### 离线动作排序
+
+[R15 至 R27 入口](../../backend/tracelens/evaluation/intervention_policy.py)接在 R14 之后，仅对失败轨迹启用。每次传入本次执行的报告、R14 各路投影、共用的原文证据和分路权重。以下为 R27 路径。工作台未启用，历史任务不重新投影。
+
+| 步骤 | 输入与行为 | 新增模型请求 |
+| --- | --- | --- |
+| 训练期拟合 | [fit](../../backend/tracelens/evaluation/intervention_rank.py)对各引擎分别拟合有正则化的条件逻辑回归。每条轨迹内对各步归一化，同题只贡献一次损失。无可用主报告、金标不在可选动作中或只有一个动作的题不参与求梯度，仍全量计分 | 无 |
+| 原始动作识别 | [edits 与 stalled](../../backend/tracelens/evaluation/interventions.py)区分提议、实际写入、失败回执、整段重写和临时文件。连续翻页须有放弃反馈，分段读文件须存在范围重叠且连续读取占据过半记录。实际写入优先于停滞推断 | 无 |
+| 导航复查 | 有明确浏览动作时，用可见目标及事件复查。只有一次文件修改、无写入但有工具结果答复、可见动作不足或超出输入预算则跳过。复查不看单路首选。动作引文可参与导航选步，不能独自证明第二处旁证 | 每条最多 1 次，三路共用，输出上限 3,072 |
+| 单路判断 | [features 与 path](../../backend/tracelens/evaluation/intervention_rank.py)读取本路初选、本路候选及可见行为。区分汇总与提交、首次实现与经验证的重做、诊断信息与执行回执。无明确结构依据时用排序结果。每路至多保留 6 个位置。能判断实际动作时允许从已有报告中恢复空主选，缺少本路报告则保持缺失 | 无 |
+| 解释复用 | 只比较当前步原有解释、同路中间结论和引用可对齐的共用核验。缺失才调用 [explanation_request](../../backend/tracelens/evaluation/interventions.py)，限定同一步，允许弃答。双引文须对应不同事件。明确未提供第二引文时可保留本步单引文解释，标记为 action_only。错误的旁证不会降级成单引文。无可验证解释时留空 | 每个缺解释的主选至多 1 次，重复请求合并，输出上限 2,048 |
+| 综合 | 双路只接收 AgentDebugX-S 和 CHIEF-S，三路再加入 TrajDebug-S。只在仍然有效的成员主选间取舍。优先唯一的明确动作证据，存在竞争时保留仍受支持的原综合位置。摘要或再次浏览不能单独压过它 | 无 |
+
+R27 相对 R14 每题新增逻辑请求最多 4 次，传输重试另计。行为识别是启发式判断，代码写入量与交易交接都无法单独证明业务归责。当前规则主要覆盖中英文工具记录与英文导航叙述。[训练参数](../root-step-development-params.json) · [分轮验证](../root-step-development.md) · [隔离测试](../../backend/tests/test_interventions.py)
 
 ### 单步解释实验
 
@@ -272,3 +335,41 @@ TrajDebug-S、AgentDebugX-S、CHIEF-S 的有效失败诊断继续经同一证据
 [两份 GDEClaw ZIP 的四引擎取证核对](../gdeclaw-evidence-review.md)记录了字段取舍、可核对证据、剩余限制及回放边界。
 
 公共流程的回归覆盖 GDEClaw 三路取证、结果缓存、多引擎部分失败与综合选步。各引擎的准确率或功能验证记录见各自文档。 [GDEClaw 回归](../../backend/tests/test_gdeclaw_archive.py) · [结果缓存回归](../../backend/tests/test_engine_cache.py) · [多引擎回归](../../backend/tests/test_diagnosis_engines.py)
+
+### 离线证据复查与选步保护
+
+[R28 至 R50 入口](../../backend/tracelens/evaluation/causal_selection.py)沿用 R14 的原文核验与单路报告，另取同一引擎、同一输入的原版结果。各引擎的原版和工作台读法可相关，不能当作两张独立选票。调用者负责核对模型、轨迹和阶段产物摘要。仅用于失败轨迹的离线实验，不读参考标签、题目编号或数据来源。工作台不启用这套逻辑。
+
+| R50 插入点 | 可用信息及处理 | 模型调用条件 |
+| --- | --- | --- |
+| 候选拟合，在评测前独立运行 | [fit](../../backend/tracelens/evaluation/intervention_rank.py)只在训练组拟合，按引擎独立计权。特征包括原生与本路原有判断、动作类型、核验支持和修改规模。原生成功、本路成功或可核验的本路恢复结果至少需有一个提供合法动作 | 无 |
+| TrajDebug 运行未完成时 | 由调用方核对第一阶段与统一输入的对应关系。只在可见写入与对应归纳均匹配任务、回执确认且两者的最佳候选相容时直接恢复。保留原始技术失败记录 | 局部恢复不足且各步压缩记录可用才尝试 [from_compressions](../../backend/tracelens/evaluation/causal_replay.py)，最多 1 次。缺有效双引文则不产生该候选 |
+| 单路选步前 | AgentDebugX 和 CHIEF 有本路分歧且可能改变结论时，可共用一次 [packet](../../backend/tracelens/evaluation/causal_replay.py) 重放。按时间段保留最多 160 个事件，分摊 33,000 字符原文片段预算，区分收到的上下文与本人动作。只给模型目标、偏差和摘录，要求核对备选解释、错误机制、影响和可行修正 | 无分歧、有写入、已满足本路保护条件或原文不足时跳过。每轨迹至多 1 次，输出上限 2,304。只有触发的单路能读该响应 |
+| 单路改判 | 锚定本路原判断，另核实有效写入、多个结果后的汇总答复和后续提交。模型返回的动作键只提供候选，第二处证据必须原文可查且来自另一步。写入直接覆盖原判断时需有成功回执，词语覆盖只作相关性线索 | 无。R30 至 R34 的多次写入对照另有最多 1 次专门复查，R50 已关闭 |
+| 解释投影 | 只在同一步复用原有文本、同一路中间分析与原文复查。优先带可核对的动作引文和不同步旁证。缺解释，或两种本路读法均选中该步却缺原文时才定点补证。已有解释须获得双引文才能替换 | 每个不同的选中步骤最多 1 次，三路最多 3 次。使用 [explanation_request](../../backend/tracelens/evaluation/interventions.py)，失败保留原状态。补证不得改变位置 |
+| 双路与三路综合 | 只允许本模式成员的有效首选，优先唯一确认的写入，再检查原综合位置是否仍在成员中。其他分歧依次采用 TrajDebug、CHIEF、AgentDebugX 的有效结果。只可复用同模式原解释或所选步骤的成员解释 | 无。单路有条件调用的复查结果不再作为独立的综合票 |
+
+每个版本处理同一输入时先清除可选复查缓存的投影，再按该版条件决定能使用哪些响应。上表的请求数为已有两套单路证据时的增量，冷运行还必须计算原版及 R14 依赖的成本。长轨迹仍会抽片，工具回执只能证明执行情况，无法单独证明业务归因。[参数及摘要](../root-step-replay-params.json) · [逐轮结果](../root-step-replay.md) · [边界测试](../../backend/tests/test_causal_replay.py)
+
+### 动作归属修正
+
+[R51 至 R63](../../backend/tracelens/evaluation/action_owner.py)读取已对齐的 R50 投影和 R14 同模式综合位置，先修正单路，再做综合。三个引擎共用以下 R61 处理。
+
+1. 执行回执需要有紧邻的代码或工具调用。显式新动作、用户输入、单独的工具消息不按回执移位。若前一次返回成功却无输出，只有两个代码块的计算相同、差异限于输出形式时才允许继续前溯。返回失败或主体变化时保留本次发起动作。
+2. 没有写入时，工具调用之前的最近一个结果答复是唯一获得高置信双引文的提案，且提交本身无同等核验时，才允许回到该提案。多次写入只在有可核实回执的动作中比较。目标词覆盖相同时保留高置信核验，否则优先较早动作。候选保留主选和旧位置，再加入失败调用和其他可配对的发起动作，上限 6 个。
+3. 调整位置后先找同一步的原文核验。缺少可用解释才通过 [explanation_request](../../backend/tracelens/evaluation/interventions.py) 定点补证，每个不同的新位置最多一次。缺失、调用失败、引用错步都不能沿用旧步解释。输出和母版共用同一请求时可直接复用。
+4. 双路有分歧时优先已确认的写入。没有工具结果答复时优先获得核验的候选，再按时间取较早位置。有答复时按先后次序比较，避免重复转达把责任后移。三路沿用 R50 的组合逻辑。选步与综合均不新增模型调用。单路无位置时保持缺失。
+
+[训练内重排](../../backend/tracelens/evaluation/transfer_selection.py)只用于 R64 至 R71。按引擎扩展到全部合格动作，将执行关系、本路中间候选和既有复查特征交给分折拟合的排序器。R61 结果仅用于界定候选、保留首选与风险对照。模型不接收任务标识、数据来源和保留分区的评分键。实验没有进入自验或生产。[逐轮口径](../root-step-replay.md) · [边界测试](../../backend/tests/test_causal_replay.py)
+
+## 离线因果链与候选召回
+
+TrajDebug-S、AgentDebugX-S 和 CHIEF-S 共用以下实验接口。输入是同一条去标注失败轨迹、本路原始记录和此前的离线投影。每路一次只处理自己的候选，双路只读 AgentDebugX-S 和 CHIEF-S，三路再读 TrajDebug-S。上游和工作台默认策略保持原样。
+
+1. **建立索引。** [causal_chain.packet](../../backend/tracelens/evaluation/causal_chain.py) 在 R61 投影后按时间分区取样。保留首尾，兼顾各段的用户指令、错误、写入、搜索与程序。最多 144 个事件，原文片段共用 26,000 字符。任务和偏差另行限长。A 键标识责任动作，C 键只标识观察、用户输入和回执。模型看不到轨迹标识、评分键、其他引擎投票或答案。索引越界、同一步自证、已修复、虚构或重复引用均不能形成强证据。
+2. **按需复查。** [chain_recall.review_needed](../../backend/tracelens/evaluation/chain_recall.py) 对 R107 排除有写入记录或已识别工具汇总回复的轨迹。其余超过 40 步的轨迹，以及短轨迹里有委派、单一查询后访问且无程序的轨迹，在至少能索引两个动作时最多发一次时间线请求。按模型和请求内容复用。短轨迹仅核对有直接查询证据的访问，不让模型候选替代原有备选。返回至多六条关联，改判所需的强关联必须有跨步原文、高置信度和未消除的影响。解析失败时不采用该复查建议。
+3. **独立找回候选。** [chain_recall.evaluate](../../backend/tracelens/evaluation/chain_recall.py) 先保留原候选，再按执行顺序、委派与执行、重复操作及旁证补位。新首选置顶，按统一步号去重并截至六条。不同证据指向同一步只算一次。工具回执不能单独升为责任动作。对重复翻页后改换操作、委派与实际执行、重复查看同一资源、获取空结果后再次尝试或明确收到修订要求分别设条件。无法定位的本路仍缺席。
+4. **复核谁使用了结果。** [response_owner.adjust](../../backend/tracelens/evaluation/response_owner.py) 的 R124 在 R107 后、组合前进行，无新增选步请求。只在本路已列出唯一汇总最多回执的回复且至少有两份回执时才考虑换步。保护已交接的提案、被独立核验的动作及已确认的执行关系。有写入记录时保留原选。无汇总回复时，检查唯一程序附近有无执行回执，或唯一失败的程序是否在首选之前报告数据访问错误。这些条件仍可能误解已修复的故障，需要单独验证。
+5. **解释和综合。** R107 先复用本路同一步的原始报告、引文或强关联。改选而无解释时按轨迹和步号补查一次。R124 仅在当前步相对 R61 或 R107 改变且证据不成对时，使用 [response_owner.request](../../backend/tracelens/evaluation/response_owner.py) 限定动作键补证一次。动作不在索引内则跳过。无法核实的补证不覆盖原有同一步文本，缺失仍留空。两组均复用 R61 综合选步，仅从本模式历史和成员的相同步号选择解释，无独立综合请求。
+
+[实验与验收口径](../root-step-recall.md) · [训练内来源检查](../root-step-recall-transfer.csv) · [边界测试](../../backend/tests/test_chain_recall.py)

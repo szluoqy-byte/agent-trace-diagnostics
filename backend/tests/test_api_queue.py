@@ -84,10 +84,11 @@ def test_atomic_queue_claim_and_duplicate_enqueue(tmp_path):
 def test_manual_retry_preserves_failed_artifacts(tmp_path):
     app = create_app(Settings(data_dir=tmp_path, enable_validation_data=True))
     trace_id = app.state.store.add_trace(demo_trace())['id']
+    # Create the pre-existing failed job before the live queue can claim it.
+    store = app.state.store
+    old = store.enqueue(trace_id, 'demo')
+    store.update(old['id'], status='failed', error='interrupted', result={'partial': 'retained'})
     with TestClient(app) as client:
-        store = app.state.store
-        old = store.enqueue(trace_id, 'demo')
-        store.update(old['id'],status='failed',error='interrupted',result={'partial':'retained'})
         response = client.post(f"/api/jobs/{old['id']}/retry")
         assert response.status_code == 200
         assert response.json()['id'] != old['id']

@@ -62,6 +62,13 @@ def check_attribution(trace, report):
         root = messages[step]
         text, failed = observation(root)
         location = layer(root, text, failed)
+        if comparison.get('state') in {'aligned', 'same_step'}:
+            # Several members may share a single observation. This is not independent agreement.
+            selections = [report.get('root_selection') or {}]
+            selections.extend((run.get('report') or {}).get('root_selection') or {}
+                              for run in (report.get('engine_runs') or {}).values())
+            if any(s.get('changed') or s.get('original_cited') is False for s in selections):
+                warn('shared_review', '引擎经补充核对后指向同一步，请核实补充证据及原始定位。', step)
         if comparison.get('state') == 'same_step':
             warn('incomplete_evidence', '引擎定位一致，但部分引擎没有匹配到该步骤的原文。', step)
         if comparison.get('state') == 'aligned' and (report.get('synthesis') or {}).get('status') != 'completed':

@@ -418,6 +418,13 @@ it('keeps the primary independent of upstream hints and links to the exact reuse
   expect(screen.getByRole('button',{name:/综合关键步骤 #7/})).toBeTruthy()
 })
 
+it('requires a new explanation for a single-engine step without an aligned cause', () => {
+  const result:Report = {...report, synthesis:undefined, root_selection:{version:'r107', explanation_status:'step_only'}}
+  render(<ReviewDialog job={{...job,result}} onClose={vi.fn()} onDone={vi.fn()}/>)
+  expect(screen.queryByRole('option',{name:'确认模型结论'})).toBeNull()
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'诊断结论'}).value).toBe('')
+})
+
 it('does not fill an unexplained step with an engine summary or confirm a placeholder', () => {
   const result:Report = {...report,comparison:{state:'incomplete',primary:'trajdebug'},
     engine_runs:{trajdebug:{status:'completed'},chief:{status:'failed'}},

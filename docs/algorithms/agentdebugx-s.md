@@ -29,6 +29,26 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 | 归因完成后的模型响应可用性检查 | DeepDebug 返回回退结果且全程未收到可解析 JSON 时，提示可识别的模型失败原因。检查复用已收到的响应。 [运行校验](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py) |
 | 报告层的引文二次定位 | 先按事件 ID 回指轨迹步骤并匹配原文。首次未命中时，允许只在同一步用唯一的空白等价匹配恢复真实引文与字符偏移。 [引文定位与报告投影](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) |
 
+## 工作台根因核对
+
+在 Recover 完成并校验报告后、综合与复核前，[生产入口](../../backend/tracelens/diagnosis/root_baseline.py)核对全局判断的步号和事件标识，读取本路候选假设与对应原文。Fast、单路、标准和深度共用同一判断。首选分歧且缺少直接依据时可触发一次[原文复查](../../backend/tracelens/evaluation/causal_selection.py)，标准和深度与 CHIEF-S 共用。其他调用条件见[公共核对](shared.md#工作台根因定位-r107)。改选后清除旧修复建议，原件继续保留。见[单次运行回放](../root-step-production.md)。
+
+## 离线全局候选对照
+
+仅在[单路离线选步实验](shared.md#单路离线选步实验)中，归因完成后、综合选步前调用 [agentdebugx](../../backend/tracelens/evaluation/step_selection.py)。读取 `official_output.audit` 中的 `global_read`。要求步骤为原轨迹范围内的整数、`event_id` 与 `step-N` 一致、消息为非空且允许归责的助手动作。否则保留有效的原裁决。无可用位置时返回空。复用已有中间结果，不调用模型，不改变 Detect、Attribute、Recover 的运行或业务报告。
+
+按相同输入分别核对原版、原裁决和改选的精确命中率、纠正与丢失。事件不匹配、步骤 0 和不可归责动作见[单元测试](../../backend/tests/test_step_selection.py)。分组及成本见[对照报告](../root-step-comparison.md)。
+
+在后续 [R14 离线核验](shared.md#原始动作核验实验)中，先保留全局选择、原裁决和事件身份一致的结构探测。多次查工具后形成的回复若有定点核验支持，才检查是否应从后续动作回到该决定。有竞争证据或仅发现别的代码改动时保护全局选择。原位置缺解释可触发一次原文核验，不接收其他引擎的解释。[选步代码](../../backend/tracelens/evaluation/event_selection.py) · [逐轮得失](../root-step-p0.md)
+
+[R27 离线动作排序](shared.md#离线动作排序)接在上述 R14 投影之后。用本路全局分析、结构探测和裁决位置补充候选。区分检索、提案与有副作用的提交，避免将后续兑现重复判为新的错误。仅当本路假设同时满足步骤和事件身份要求时才复用理由。导航有歧义时可共用一次原文核验，新位置缺解释时按不同动作补查一次。原生阶段和线上投影保持原样。[选步与解释入口](../../backend/tracelens/evaluation/intervention_policy.py) · [统一步骤及严格解释评测](../root-step-development.md)
+
+[R50 离线证据复查与选步保护](shared.md#离线证据复查与选步保护)在本路 R14 投影后核对原版主选与全局阅读，后者必须同时匹配事件身份与步骤。两份本路报告都可用时，保护已获支持的原生判断。仅在有可改变结果的分歧时触发一次共用原文复查。假设解释必须能回到对应动作。选中步骤没有解释，或两次本路分析位置相同却缺引文时，可按步骤复用一次补证。线上阶段和历史投影不变。[选步与解释入口](../../backend/tracelens/evaluation/causal_selection.py) · [统一步号与解释验收](../root-step-replay.md)
+
+[R61 离线动作归属修正](shared.md#动作归属修正)从本路 R50 主选检查同一执行动作、受核验的最近一次提案与已确认的写入。改选时清空原解释，双路只在本路和 CHIEF-S 的有效主选中取舍。判步不请求模型，只在新步无可复用解释时按步补证。R64 至 R71 的离线重排仅用于训练内检验。[归属入口](../../backend/tracelens/evaluation/action_owner.py) · [分区验证](../root-step-replay.md)
+
+[离线因果链与候选召回](shared.md#离线因果链与候选召回)在 R61 单路投影后、综合前运行。本路沿用全局分析与原有辅助候选。独立核对调用后的回复是否首次解释了多份结果，避免把同一次使用结果的回复和执行分别当成两票。双路综合仍限本路与 CHIEF-S。[R107](../../backend/tracelens/evaluation/chain_recall.py) 仅在符合条件时按轨迹共享一次时间线复查，改判后缺少解释才定点补查。[R124](../../backend/tracelens/evaluation/response_owner.py) 以本地执行记录检查新位置，仅对已改判且缺成对引文的步骤尝试补证。按统一步号核算精确命中，候选覆盖和严格解释单列。[训练与自验](../root-step-recall.md)
+
 ## 轨迹输入适配
 
 **改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** Detect 前，`to_agentdebugx` 将本轮请求写入 `goal`。重复采集的回复生成一个事件，`metadata.source_refs` 同时保留模型与外层位置。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)

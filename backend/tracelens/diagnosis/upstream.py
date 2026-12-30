@@ -69,7 +69,8 @@ def _score(row):
     return value if type(value) in (int, float) and 0 <= value <= 1 else None
 
 
-def _alternatives(trace, reports, heads, incumbent):
+def alternatives(trace, reports, heads, incumbent):
+    """Collect display-only evidence upstream of the actual selected step."""
     issues = _issues(trace, reports["chief"])
     if incumbent not in issues:
         return ()
@@ -117,7 +118,7 @@ def shortlist(trace, reports, *, mode):
     unique = tuple(sorted(set(valid)))
     if mode != "standard" or len(valid) != 2 or base.step is None:
         return Decision(base, base.step, unique)
-    extra = _alternatives(trace, reports, unique, base.step)
+    extra = alternatives(trace, reports, unique, base.step)
     return Decision(base, base.step, unique, extra)
 
 

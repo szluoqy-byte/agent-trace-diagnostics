@@ -27,6 +27,10 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 三个步骤分别在 CHIEF-S 编排与报告投影中执行。 [校验与报告代码](../../backend/tracelens/diagnosis/engines/chief/runner.py)
 
+## 工作台根因核对
+
+在阶段 6 报告校验后、综合与复核前，[生产入口](../../backend/tracelens/diagnosis/root_baseline.py)利用候选错误、影响范围和来源边核对责任动作，复用该位置的数据问题说明前须检查来源。首选分歧且无充分直接证据时可与 AgentDebugX-S 共用一次[原文复查](../../backend/tracelens/evaluation/causal_selection.py)。其他调用和改选后的证据重绑定见[公共核对](shared.md#工作台根因定位-r107)。候选影响分保留在原报告。见[单次运行回放](../root-step-production.md)。
+
 ## 轨迹输入适配
 
 **改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** 子任务划分前，`to_chief` 将本轮请求写入 `question`。`history` 保留预加载对话及其 `judgable` 提示，回复只占一个步骤。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
@@ -43,6 +47,18 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 
 
 ## 运行、结果与验证
 
+[单路离线选步实验](shared.md#单路离线选步实验)直接沿用已完成报告的步骤。无有效步和失败记录计入分母，不借用其他单路补齐。没有增加阶段、提示或模型请求。原版基线的来源、仅双方均有效时的对照及长轨迹表现见[对照报告](../root-step-comparison.md)。
+
+后续 [R14 离线核验](shared.md#原始动作核验实验)接在第六阶段之后。保留本路有效的数据问题和影响分作为候选线索，共用原始轨迹的扫描、写入对照和交接核验。没有 CHIEF 专用的补写调用。若传递的是已确认的错误决定，可从执行结果回到有引文的来源动作。无有效主选时仍保留缺失。[选步代码](../../backend/tracelens/evaluation/event_selection.py) · [位置与解释评测](../root-step-p0.md)
+
+[R27 离线动作排序](shared.md#离线动作排序)接在上述 R14 投影之后。加入本路数据问题、影响评分和源步特征。仅在问题归属当前动作或来源为空时复用该步解释。有效报告的空主选可以由已识别的操作补回，缺失报告保持缺失。导航有歧义时可共用一次原文核验，新位置缺解释时按不同动作补查一次。原生阶段和线上投影保持原样。[选步与解释入口](../../backend/tracelens/evaluation/intervention_policy.py) · [统一步骤及严格解释评测](../root-step-development.md)
+
+[R50 离线证据复查与选步保护](shared.md#离线证据复查与选步保护)在本路 R14 投影后以可用原生判断为锚点，检查已核实的提议、后续执行与回执。存在有效分歧时可触发一次共用原文复查。不读取另两路选步。只允许责任源与所选步骤相容的数据问题补充解释。选中步骤没有解释，或两次本路分析位置相同却缺引文时，可按步骤复用一次补证。线上阶段和历史投影不变。[选步与解释入口](../../backend/tracelens/evaluation/causal_selection.py) · [统一步号与解释验收](../root-step-replay.md)
+
+[R61 离线动作归属修正](shared.md#动作归属修正)在本路 R50 主选上核对回执、提案与写入。没有可用首选时不引入其他引擎的提案，原数据问题的说明不能直接挪到改选步。判步不请求模型，只在新步无可复用解释时按步补证。R64 至 R71 的离线重排仅用于训练内检验。[归属入口](../../backend/tracelens/evaluation/action_owner.py) · [分区验证](../root-step-replay.md)
+
+[离线因果链与候选召回](shared.md#离线因果链与候选召回)在 R61 单路投影后、综合前运行。保留原有阶段和本路缺席条件。仅在本路可定位时引入原文时间线和执行关系，无法核对角色或位置时不借用另一引擎的说明。原版验证沿用归档六阶段核心的限制。[R107](../../backend/tracelens/evaluation/chain_recall.py) 仅在符合条件时按轨迹共享一次时间线复查，改判后缺少解释才定点补查。[R124](../../backend/tracelens/evaluation/response_owner.py) 以本地执行记录检查新位置，仅对已改判且缺成对引文的步骤尝试补证。按统一步号核算精确命中，候选覆盖和严格解释单列。[训练与自验](../root-step-recall.md)
+
 六阶段的[模型调用](../../backend/tracelens/diagnosis/engines/chief/runner.py)使用[公共请求层](shared.md#3-引擎运行)的等待与重试预算。网关明确拒绝上下文或输出预留时，保留本阶段全部消息和步骤，最多 3 次下调预留。出现 `length`、`max_tokens` 或 `max_output_tokens` 时停止解析该回答，保留阶段的失败原因。核对重发前后的输入与其他引擎结果，见[传输回归](../../backend/tests/test_model_resilience.py)和[CHIEF 回归](../../backend/tests/test_chief.py)。
 
 [公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
@@ -51,6 +67,6 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 
 
 - **阶段 6 后的详情展示。** [CHIEF-S 详情](../../frontend/src/features/diagnosis/ChiefDetails.tsx)按投影后的关键步骤匹配候选，命中时置顶并列出数据来源、数据使用、可恢复性和受影响步骤。未确定步骤时沿用原顺序。因果回溯按步骤区间打开对应子任务，只展示报告中的依赖和数据流，不按排列顺序补边。可逐段查看 `stage_output` 原文，无额外模型调用。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对候选顺序、无效步骤、空边、长任务列表与原文预览。
 - 服务端异步运行六个阶段。英文使用适配后的上游提示，中文有六阶段独立模板。报告保存各阶段原始回复、因果图、候选和最终结论。 [中英文提示](../../backend/tracelens/diagnosis/engines/chief/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)
-- 详情页显示候选分数，高为大于等于 0.8，中为大于等于 0.5 且小于 0.8，余下数值为低。工作台综合候选的置信度来自独立的跨引擎分析。 [候选展示](../../frontend/src/features/diagnosis/ChiefDetails.tsx) · [跨引擎综合](../../backend/tracelens/diagnosis/synthesis.py)
+- 详情页显示候选分数，高为大于等于 0.8，中为大于等于 0.5 且小于 0.8，余下数值为低。R107 不把影响分转换成综合置信度，历史模型综合保留当时的支持度。 [候选展示](../../frontend/src/features/diagnosis/ChiefDetails.tsx) · [跨引擎综合](../../backend/tracelens/diagnosis/synthesis.py)
 - 各阶段都带完整的 CHIEF 诊断历史。阶段 2、5、6 等还会带阶段中间产物，因此不同运行中后续报文可能大小不同。网关返回 HTTP 413 时该引擎结束，可从日志按 `job_id` 对比 `stage` 和 `request_bytes`。 [运行日志](../operational-logging.md)
 - 回归覆盖中英文六阶段、区间容错与二次失败、证据唯一命中、部分引擎失败以及多路综合。 [CHIEF 回归](../../backend/tests/test_chief.py)

@@ -1,0 +1,492 @@
+{
+  "final_test_inference": 0,
+  "inference_sources": {
+    "causal_chain.py": "9bfe82549871ee87387a68aeaa945714afbe27601c14cc9cffb3a0a7aa47530e",
+    "chain_recall.py": "0ccaecf46a655d142707fa889934f1f1997ef5a1688cc6a66c957c22b14e12d2",
+    "response_owner.py": "f6d10879e6631664b45666e13aafb0926ec3787a1e0dd95bff442f1c0dd74231"
+  },
+  "model": "gpt-6-luna",
+  "policy": {
+    "100": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "upstream",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "focused"
+    },
+    "101": {
+      "corroborate": false,
+      "direct_visit": true,
+      "ownership": "upstream",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "focused"
+    },
+    "102": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "focused"
+    },
+    "103": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "active"
+    },
+    "104": {
+      "corroborate": false,
+      "direct_visit": true,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "active"
+    },
+    "105": {
+      "corroborate": true,
+      "direct_visit": false,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "active"
+    },
+    "106": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "targeted"
+    },
+    "107": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "direct",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "single"
+    },
+    "108": {
+      "execution": "",
+      "response": ""
+    },
+    "109": {
+      "execution": "",
+      "response": "largest"
+    },
+    "110": {
+      "execution": "",
+      "response": "unique"
+    },
+    "111": {
+      "execution": "",
+      "response": "shortlist"
+    },
+    "112": {
+      "execution": "",
+      "response": "verified"
+    },
+    "113": {
+      "execution": "",
+      "response": "protected"
+    },
+    "114": {
+      "execution": "single",
+      "response": ""
+    },
+    "115": {
+      "execution": "access",
+      "response": ""
+    },
+    "116": {
+      "execution": "both",
+      "response": ""
+    },
+    "117": {
+      "execution": "both",
+      "response": "largest"
+    },
+    "118": {
+      "execution": "both",
+      "response": "unique"
+    },
+    "119": {
+      "execution": "both",
+      "response": "shortlist"
+    },
+    "120": {
+      "execution": "both",
+      "response": "verified"
+    },
+    "121": {
+      "execution": "both",
+      "response": "protected"
+    },
+    "122": {
+      "execution": "both",
+      "response": "handoff"
+    },
+    "123": {
+      "execution": "both",
+      "response": "independent"
+    },
+    "124": {
+      "execution": "both",
+      "response": "decision"
+    },
+    "125": {
+      "execution": "both",
+      "response": "prior"
+    },
+    "72": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "keep",
+      "program": "",
+      "retrieval": "restore",
+      "review": "none"
+    },
+    "73": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "keep",
+      "program": "",
+      "retrieval": "structure",
+      "review": "none"
+    },
+    "74": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "keep",
+      "program": "",
+      "retrieval": "timeline",
+      "review": "long"
+    },
+    "75": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "keep",
+      "program": "",
+      "retrieval": "fill",
+      "review": "long"
+    },
+    "76": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "keep",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "77": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "repeat",
+      "program": "",
+      "retrieval": "structure",
+      "review": "none"
+    },
+    "78": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "loop",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "79": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "model",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "80": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "assign",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "81": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "execute",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "82": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "handoff",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "83": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "",
+      "retrieval": "balanced",
+      "review": "long"
+    },
+    "84": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "",
+      "retrieval": "reserve",
+      "review": "long"
+    },
+    "85": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "",
+      "retrieval": "edges",
+      "review": "long"
+    },
+    "86": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "",
+      "retrieval": "compact",
+      "review": "long"
+    },
+    "87": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "",
+      "retrieval": "edges",
+      "review": "navigation"
+    },
+    "88": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "first",
+      "retrieval": "edges",
+      "review": "navigation"
+    },
+    "89": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "empty",
+      "retrieval": "edges",
+      "review": "navigation"
+    },
+    "90": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "persistent",
+      "retrieval": "edges",
+      "review": "navigation"
+    },
+    "91": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "persistent",
+      "retrieval": "edges",
+      "review": "long"
+    },
+    "92": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "empty",
+      "retrieval": "linked",
+      "review": "long"
+    },
+    "93": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "empty",
+      "retrieval": "linked",
+      "review": "navigation"
+    },
+    "94": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "supported",
+      "retrieval": "linked",
+      "review": "retry"
+    },
+    "95": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "unresolved",
+      "retrieval": "linked",
+      "review": "long"
+    },
+    "96": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "unresolved",
+      "retrieval": "linked",
+      "review": "navigation"
+    },
+    "97": {
+      "corroborate": false,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "long"
+    },
+    "98": {
+      "corroborate": true,
+      "direct_visit": false,
+      "ownership": "upstream",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "long"
+    },
+    "99": {
+      "corroborate": true,
+      "direct_visit": true,
+      "ownership": "upstream",
+      "program": "repair",
+      "retrieval": "linked",
+      "review": "delegated"
+    }
+  },
+  "previous": "654075e1730e66336459151cb186b41304d833d0cfac357b1d3c5ea9b2c75bdd",
+  "replay": "e07dfb366cf8d3564baa176fa927f8cacb6d3e056f8a73a607452a83e51d5680",
+  "split_sha256": "857c1bc9adda151ce94eaf7dcfa2f6b32f496ea65debce29599d7349d8a7fb51",
+  "stages": [
+    {
+      "base": 61,
+      "locked": "2026-12-30T03:55:59.477+00:00",
+      "model_key": "4c6f09a3978458b9ebef519c633ecb05d87c00ea0c9ff604e86019d8184957c6",
+      "receipts": {
+        "choice.json": "6ba6db1f925afb9d5fc2b83ac8a7e465c55ac8b3c77bef4e3222611b7daf1b90",
+        "judged-B.json": "3e98547251c49f858eb300dfa78da5ed5a26558bd9e2b889fc8ccf80800177b3",
+        "judged-K.json": "b7082e3afad44d00230e46c4143642a31c04ed01f307c86ae578e98fda491747",
+        "locked.json": "be1d11bd96cae2460d9d057cfb9b0473d85bb8c248b822976bba558ed579ba47",
+        "parityB.log": "f6d047789fc485f2d367913a3b4578bd3ff66f2c7e3214f6874a470f517a498e",
+        "parityK.log": "4801b3e9c444e60b733694e000d5088fa9357274d75236d2506acf9ce74ac928",
+        "plan.md": "1f2aa0ed0cddbbbec141919839a36d187c081665a92cd007d0d9fc43d6c04e13",
+        "predicted.json": "5742ee1a29482a5fb53ea8b0d234e01a38d04137521e53346210289af42cfcac"
+      },
+      "selected": 107,
+      "versions": [
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107
+      ]
+    },
+    {
+      "base": 107,
+      "locked": "2026-12-30T04:04:03.686+00:00",
+      "model_key": "4c6f09a3978458b9ebef519c633ecb05d87c00ea0c9ff604e86019d8184957c6",
+      "receipts": {
+        "choice.json": "b59ebcb6142a70b4719cd229132b8e38f17fff86964cb20e6ddd3eb4a21f8377",
+        "judged-B.json": "38f158f91e55e22319511e0ad421eaece7fd1ba53e1601f4c2ee13016d993a2b",
+        "judged-K.json": "7f8105128da7d30b91a91c2db09a417b58b84a5e81c94631bc53386d534e4b91",
+        "locked.json": "0dd2488b29d510b06af225ef6ebddb2c4228bc52dc438896801f64e6b3ed9e12",
+        "parityB.log": "001c46cfc5d0f0cc79ac5226208e1a4a10fd48028bc07a24920356bf41a13687",
+        "parityK.log": "ad44fd51fc422aeb6d50317e509bc791c5c09b7e136c999aed3e3b8e75bd0bba",
+        "plan.md": "db0652eddfb20c19023087ea5ca459bd0ff7b7dc1d9f5be033dd37db9f284823",
+        "predicted.json": "dcb58a6536d6bd26a7a0fc266776561a57b4035a9d3eb2b8b01fe040d543e5e7"
+      },
+      "selected": 124,
+      "versions": [
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125
+      ]
+    }
+  ],
+  "tables": {
+    "root-step-recall-cost.csv": "6198156c17f0c93aa572654b75d64ff29bec718b5056dd83956ccb4f259255e1",
+    "root-step-recall-requests.csv": "edc8de47ae9a2f780c61dd41a435df45f7f856a9d322558a2fe5e048b68ecbdc",
+    "root-step-recall-rounds.csv": "45cff8eb26ed119e96b10b100399e77ad02581540d3b2e3697ea7a7cf81a9321",
+    "root-step-recall-transfer.csv": "b7fe4099e5a7bcdf85c132a55f606318c3d716543e40cf6d43871500477fce54"
+  },
+  "train_only": {
+    "receipts": {
+      "transfer-plan.md": "08b504ff4943d8bf5b86c728e47a481294fa2da08050727ec2b495f4c2ab7b64",
+      "transfer.log": "493371ec964f79ff5909a6d3c6acf25a5e59aeeb8ab9408b58d383a165d7f60b",
+      "transfer126.py": "bacb1bb917e45ce5452ee4e70c5d9a3617aa073cc5c7d1ce4abf01020f27bd44"
+    },
+    "versions": [
+      126,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132,
+      133,
+      134,
+      135
+    ]
+  },
+  "validation_read_after_prediction": true
+}

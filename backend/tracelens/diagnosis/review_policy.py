@@ -16,6 +16,7 @@ REVIEW_REASONS = {
     "unresolved": "部分引擎未定位",
     "incomplete": "部分引擎未完成",
     "supplemental_origin": "补充定位的前序步骤需核实",
+    "shared_review": "补充核对后的定位需复核",
     "missing_step": "未定位关键步骤",
     "incomplete_evidence": "部分引擎缺少原文引用",
     "no_high_support": "没有高置信度候选",

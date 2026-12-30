@@ -77,9 +77,10 @@ def locate_quote(quote, trace, *, preferred=None, through=None, exact_step=False
     return evidence
 
 
-def summarize_evidence(triggers, instances):
-    records = [t[key] for t in triggers for key in ("commitment", "reference")]
-    records += [e for item in instances for e in item["lifecycle_evidence"]]
-    return {"total": len(records), "original": sum(e["original_matched"] for e in records),
-            "compressed": sum(e["source_kind"] == "compressed" for e in records),
-            "unlocated": sum(not e["matched"] for e in records)}
+def summarize_evidence(triggers, instances, evidence=()):
+    records = [t[key] for t in triggers for key in ("commitment", "reference") if t.get(key)]
+    records.extend(e for item in instances for e in item.get("lifecycle_evidence") or [])
+    records.extend(evidence)
+    return {"total": len(records), "original": sum(bool(e.get("original_matched")) for e in records),
+            "compressed": sum(e.get("source_kind") == "compressed" for e in records),
+            "unlocated": sum(not e.get("matched") for e in records)}

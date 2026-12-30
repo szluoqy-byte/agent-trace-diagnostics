@@ -15,7 +15,7 @@ from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_tr
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
 from .caching import run_cached_engine
 from .input import require_linear_diagnosis
-from . import lightweight
+from . import lightweight, root_runtime
 from .synthesis import synthesize
 
 
@@ -45,7 +45,15 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
     names = MODE_ENGINES[mode]
     if len(names) == 1:
         name = names[0]
-        report = await _run_engine(name, runners[name], trace, settings, progress, fresh_cache)
+
+        async def update(stage, percent, partial):
+            await progress(stage, min(percent, 94), partial)
+
+        report = await _run_engine(name, runners[name], trace, settings, update, fresh_cache)
+        if progress and report.get("official_output"):
+            await progress("核对根因与原文", 95, {key: report[key] for key in ("usage", "provenance") if key in report})
+        refined, _ = await root_runtime.refine(trace, settings, {name: report}, mode=mode, fresh_cache=fresh_cache)
+        report = refined[name]
     else:
         report = await _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cache)
     report = {**report, 'attribution_check': check_attribution(trace, report)}
@@ -84,7 +92,7 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
 
     async def publish():
         completed_percent = int(sum(progress_by_engine.values()) / len(names))
-        await progress("多引擎诊断" if len(names) > 2 else "双路诊断", min(completed_percent, 99), {
+        await progress("多引擎诊断" if len(names) > 2 else "双路诊断", min(completed_percent, 94), {
             "engine_runs": {name: {key: value for key, value in row.items() if key != "report"}
                             for name, row in latest.items()},
         })
@@ -124,6 +132,15 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
     if primary is None:
         await progress("诊断失败", 99, {"engine_runs": latest, "synthesis": {"status": "incomplete"}})
         raise ModelError("所有诊断引擎均失败，请检查模型连接后重试。")
+    fixed = mode in {"standard", "deep"}
+    selection = None
+    if fixed:
+        await progress("核对根因与原文", 95, {"engine_runs": {
+            name: {"status": row["status"]} for name, row in latest.items()
+        }})
+        reports, selection = await root_runtime.refine(trace, settings, reports, mode=mode, fresh_cache=fresh_cache)
+        for name, report in reports.items():
+            latest[name]["report"] = report
     result = dict(latest[primary]["report"])
     result.update(
         comparison={"state": compare_results(trace, latest), "primary": primary, "engines": list(reports)},
@@ -132,7 +149,6 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
     )
     log_event("engine.group_finished", engine_count=len(latest), completed_count=len(reports),
               failed_count=len(latest) - len(reports), outcome=result["comparison"]["state"])
-    fixed = mode in {"standard", "deep"}
     if len(reports) < 2 and not fixed:
         result["synthesis"] = {"status": "incomplete"}
     else:
@@ -143,7 +159,9 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
         started = monotonic()
         log_event("synthesis.started", engine_count=len(reports))
         try:
-            if fixed:
+            if selection is not None:
+                result["synthesis"] = selection
+            elif fixed:
                 result["synthesis"] = await lightweight.synthesize(trace, reports, settings, mode=mode)
             else:
                 result["synthesis"] = await synthesize(
@@ -159,5 +177,6 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
                   request_count=summary.get("requests"),
                   duration_ms=round((monotonic() - started) * 1000, 2))
         if trace.outcome == "failed":
-            result["synthesis"]["duration_seconds"] = round(monotonic() - started, 2)
+            review_time = (result.get("root_review") or {}).get("seconds", 0) if selection else 0
+            result["synthesis"]["duration_seconds"] = round(monotonic() - started + review_time, 2)
     return result

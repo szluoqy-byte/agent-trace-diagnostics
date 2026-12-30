@@ -385,5 +385,6 @@ def test_task_diagnosis_levels_dispatch_the_expected_engines(tmp_path, provider,
             assert synthesis["critical_step"] == 1 and synthesis["strategy"] == "lightweight_v1"
             assert synthesis["explanation_status"] == "reused" and synthesis["explanation_source"] in engines
             assert synthesis["requests"] == synthesis["calls"] == 0
-            assert synthesis["route"] == ("frozen" if mode == "deep" else "compact")
+            assert synthesis["selection_policy"] == "r107" and synthesis["route"] == "single"
+            assert report["root_review"]["status"] == "completed"
             assert job["review_status"] == "waived"

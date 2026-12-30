@@ -11,8 +11,9 @@ import AttributionCheck from './AttributionCheck'
 export function ReviewDialog({job, messages, onClose, onDone}: {job:Job; messages?:Message[]; onClose:()=>void; onDone:()=>void}) {
   const report = job.result!
   const synthesis = report.synthesis
-  const needsExplanation = synthesis?.strategy === 'lightweight_v1' &&
-    (synthesis.status !== 'completed' || !synthesis.diagnosis?.root_cause)
+  const needsExplanation = synthesis
+    ? synthesis.strategy === 'lightweight_v1' && (synthesis.status !== 'completed' || !synthesis.diagnosis?.root_cause)
+    : report.root_selection?.explanation_status === 'step_only'
   const preferred = synthesis?.preferred_engine
   const source = preferred && preferred !== report.comparison?.primary ? report.engine_runs?.[preferred]?.report : report
   const original = synthesis?.summary ? {

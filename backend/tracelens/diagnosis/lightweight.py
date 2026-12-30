@@ -20,6 +20,8 @@ def unresolved(status="insufficient"):
 def needs_explanation(report):
     """A pending message must never become a confirmed diagnosis or an input to grouping."""
     saved = report.get("synthesis") or {}
+    if not saved:
+        return (report.get("root_selection") or {}).get("explanation_status") == "step_only"
     return saved.get("strategy") == STRATEGY and not (saved.get("diagnosis") or {}).get("root_cause")
 
 
