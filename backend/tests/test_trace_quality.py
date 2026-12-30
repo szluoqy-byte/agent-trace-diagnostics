@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tracelens.config import Settings
-from tracelens.diagnosis.caching import cacheable
 from tracelens.diagnosis.engines.trace.assessment import Assessment, MAX_SUBJECTS, assessment_batches, validate_answer
 from tracelens.diagnosis.engines.trace.evidence import MAX_EVIDENCE_BYTES, build_evidence, evidence_bytes, tool_call_budget
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
@@ -288,7 +287,7 @@ async def test_long_trace_repairs_only_bad_subjects_and_reports_verified_results
     unassessed, = [row for row in recovery["assessments"] if row["verdict"] == "not_assessed"]
     assert unassessed["evidence"][0]["span_id"] == "tool1"
     assert report["process_quality"]["efficiency"]["assessed_calls"] == 512
-    assert report["usage"]["requests"] == len(calls) and not cacheable(report, "trace", trace)
+    assert report["usage"]["requests"] == len(calls)
 
 
 async def test_malformed_output_after_retry_preserves_no_unsupported_result(tmp_path, provider):

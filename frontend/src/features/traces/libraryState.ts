@@ -23,7 +23,7 @@ export interface LibraryPage {
   page_size: number
 }
 export interface LibraryDiagnosis {
-  job_id:string; task_id:string|null; run_id:string|null; task_name:string|null
+  job_id:string; task_id:string|null; run_id:string|null; run_cancelled?:boolean; task_name:string|null
   status:string; stage:string; progress:number; error:string|null; created_at:string
   model:string|null; diagnosis_mode:DiagnosisMode|null
 }
@@ -38,7 +38,7 @@ export interface LibraryTraceDetail {
 
 export const libraryLimit = 500
 export const libraryDiagnosis:Record<string,string> = {
-  pending:'待分析', queued:'排队中', running:'分析中', completed:'已分析', failed:'分析失败', outdated:'待重新分析',
+  pending:'待分析', queued:'排队中', running:'分析中', completed:'已分析', failed:'分析失败', cancelled:'已终止', outdated:'待重新分析',
 }
 export const isAnalyzing = (status?:string) => status === 'queued' || status === 'running'
 export const businessOutcomes = {failed: '业务失败', succeeded: '业务成功', unknown: '结果未知'} as const

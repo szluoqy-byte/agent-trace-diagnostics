@@ -50,7 +50,7 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       <div className="ws-heading-title"><h1>{taskKindNames.discovery}</h1>
         <a href={scope.agents.length===1&&scope.agents[0].tracking_agent?
           releaseLink('issues',scope.agents[0].tracking_agent,scope.agents[0].agent_version??''):'#/issues'}>查看版本总览</a></div>
-      <TaskActions kind="discovery" id={id} name={report.name} blocked={running?'归组完成后可删除。':undefined}
+      <TaskActions kind="discovery" task={report} blocked={running?'归组完成后可删除。':undefined}
         primary={<a href="#/issues/new" className="primary"><Plus size={16}/>新建共性挖掘任务</a>}
         exportUrl={draft?undefined:'/api/discovery-tasks/'+id}/>
     </div>
@@ -96,6 +96,8 @@ function Report({report,params,tasks}:{report:Improvement;params:URLSearchParams
       {tab==='traces'?<ScopeTable key={params.get('filter')??''} rows={scope.records??[]} report={report} params={params}/>:
         tab==='config'?<Config report={report}/>:running?<div className="ws-surface empty" role="status">
           <h3>正在提取证据并核对共性问题</h3><p>{scope.plan?'本次判断 '+scope.plan.model_count+' 条轨迹，沿用 '+scope.plan.retained+' 条结果。':'正在分析执行证据。'}离开页面后任务会继续运行。</p>
+        </div>:status==='cancelled'&&!issues.length?<div className="ws-surface empty">
+          <h3>共性挖掘已终止</h3><p>本次结果未发布，版本已有的共性问题保持不变。</p>
         </div>:<IssueBoard report={report} issues={issues} params={params} update={update}/>}
     </div>
   </div>

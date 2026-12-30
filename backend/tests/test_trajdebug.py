@@ -252,7 +252,7 @@ def pipeline_trace():
 
 
 @pytest.mark.parametrize("stream", [False, True])
-async def test_real_official_five_stages_transport_artifacts_and_cache(tmp_path, provider, monkeypatch, stream):
+async def test_real_official_five_stages_transport_artifacts_and_fresh_repeat(tmp_path, provider, monkeypatch, stream):
     monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
     url, calls, _ = provider
     settings = Settings(data_dir=tmp_path, base_url=url, model="fixture", api_key="test",
@@ -283,9 +283,11 @@ async def test_real_official_five_stages_transport_artifacts_and_cache(tmp_path,
     assert "X-Tenant" not in settings_text
     assert events[-1] == ("诊断完成", 100)
     again = await diagnose(trace, settings, progress)
-    assert len(calls) == 7
-    assert again["usage"]["requests"] == 0
-    assert again["usage"]["cache_hits"] == 7
+    assert len(calls) == 14
+    assert again["usage"]["requests"] == 7
+    assert again["usage"]["cache_hits"] == 0
+    assert "cache_dir" not in settings_text and not (tmp_path / "trajdebug/cache").exists()
+    assert report["provenance"]["run_id"] != again["provenance"]["run_id"]
     assert again["official_output"]["critical_error"]["unified_critical_step"] == 3
 
 

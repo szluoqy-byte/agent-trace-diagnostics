@@ -16,7 +16,7 @@ import type {Assessment,Diagnosis,FullTask,Step} from './types'
 type Props={data:FullTask;step:Step}
 const treatment:Record<string,string>={
   eligible:'可写回',adopted:'已采纳',modified:'已修正',deferred:'已暂缓',changed:'记录或标准已变更',
-  conflict:'与原标签冲突',uncertain:'证据不足',queued:'排队中',running:'质检中',failed:'质检失败',
+  conflict:'与原标签冲突',uncertain:'证据不足',queued:'排队中',running:'质检中',failed:'质检失败',cancelled:'已终止',
 }
 
 function PagedRows<T>({data,step,items,children}:Props&{items?:T[];children:(rows:T[])=>ReactNode}){
@@ -47,7 +47,7 @@ export function InspectionResults({data,step}:Props){
   const {busy,action}=useWorkspace()
   const [target,setTarget]=useState('')
   const adopted=new Map(data.adoptions.map(item=>[item.trace_id,item]))
-  const canUndo=data.status==='completed'||data.status==='failed'
+  const canUndo=['completed','failed','cancelled'].includes(data.status)
   return <>
     {data.adoptions.some(item=>!item.current)&&<p className="ws-warning">部分采纳记录已修改或撤销，报告保留分析时的业务结果。
       <a href={fullLink(data.agent,data.agent_version)}>按最新记录重新分析</a></p>}
@@ -58,10 +58,10 @@ export function InspectionResults({data,step}:Props){
         <tbody>{rows.map(row=>{
           const saved=adopted.get(row.trace_id)
           const status=saved?(saved.undone?'已撤销':!saved.current?'已修改':data.pauses.includes('inspection')?'批量采纳':'自动采纳'):
-            row.status==='eligible'&&step.status==='completed'?'未写回':treatment[row.status]??'已处理'
+            row.status==='eligible'&&['completed','cancelled'].includes(step.status)?'未写回':treatment[row.status]??'已处理'
           return <tr key={row.trace_id}>
             <td><a onClick={openChild} href={paths.inspection+row.task_id+'?trace='+encodeURIComponent(row.trace_id)}>{row.title}</a></td>
-            <td>{['running','queued','failed'].includes(row.status)?'—':<Outcome value={saved?.accepted??row.outcome}/>}</td>
+            <td>{['running','queued','failed','cancelled'].includes(row.status)?'—':<Outcome value={saved?.accepted??row.outcome}/>}</td>
             <td><Brief text={saved?.analysis||row.analysis||'—'} limit={105}/></td>
             <td><span className={['conflict','uncertain','failed'].includes(row.status)?'full-attention':''}>{status}</span>
               {canUndo&&saved?.current&&<button type="button" className="text-button" onClick={()=>setTarget(row.trace_id)}>撤销采纳</button>}</td>
@@ -117,7 +117,7 @@ export function IssueResults({data,step,keys,setKeys}:Props&{keys:string[];setKe
   const choose=step.status==='waiting'
   const task=step.children[0]
   if(!data.issues.length)return step.status==='failed'?null:<p className="full-empty">
-    {step.status==='running'?'正在从原始轨迹和诊断中归纳问题…':'本次没有足够证据形成问题。'}</p>
+    {step.status==='running'?'正在从原始轨迹和诊断中归纳问题…':step.status==='cancelled'?'本次共性挖掘已终止。':'本次没有足够证据形成问题。'}</p>
   const suggested=new Set(data.suggestions.map(s=>s.issue_key))
   return <PagedRows data={data} step={step} items={data.issues}>{rows=>
     <table aria-label="挖掘问题清单">
@@ -156,7 +156,7 @@ export function Suggestions({data,step}:Props){
           {suggestion&&<a onClick={openChild} href={paths.improvement+suggestion.task_id+'?issue='+encodeURIComponent(issue.issue_key)}>查看建议依据</a>}
         </header>
         {suggestion?<dl><dt>改进措施</dt><dd>{suggestion.change}</dd><dt>验证方法</dt><dd>{suggestion.verification}</dd></dl>:
-          <p>{step.status==='running'?'正在生成建议…':step.status==='failed'?'生成未完成':'建议证据不足'}</p>}
+          <p>{step.status==='running'?'正在生成建议…':step.status==='cancelled'?'已终止':step.status==='failed'?'生成未完成':'建议证据不足'}</p>}
       </article>
     })}
   </div>

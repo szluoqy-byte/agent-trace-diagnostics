@@ -6,7 +6,7 @@ export type Stage=Pause|'improvement'
 type Outcomes=Partial<Record<'failed'|'succeeded'|'unknown',number>>
 export type Preview={agent:string;agent_name:string;agent_version:string;count:number;assessed:number;outcomes:Outcomes;revision:string;active_id?:string}
 export type Step={key:Stage;status:string;children:{id:string;name?:string;run_id?:string;reused:boolean}[];
-  total:number;completed:number;skipped:number;failed:number;reused:number;note?:string;eligible?:number;adopted?:number;blocked?:number;
+  total:number;completed:number;cancelled?:number;skipped:number;failed:number;reused:number;note?:string;eligible?:number;adopted?:number;blocked?:number;
   assessments?:Record<string,number>;roots?:number;raw?:number;last_error?:string}
 export type Issue={issue_key:string;label:string;priority:'high'|'medium'|'low';member_count:number}
 export type Assessment={task_id:string;trace_id:string;title:string;status:string;outcome:string;analysis:string}

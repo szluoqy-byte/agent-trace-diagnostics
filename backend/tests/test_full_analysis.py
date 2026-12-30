@@ -283,6 +283,7 @@ def test_legacy_reuse_only_shows_unambiguous_attempts(work):
     _, run = store.create_task(fields, trace_ids=[trace], config={})
     job = store.run_rows(run)[0]['job_id']
     store.update(job, status='completed', result={'schema_version': 2})
+    store.add_review(job, {'decision': 'confirmed'})
     path, _ = create(c)
     for _ in range(3):
         store.advance_full_analyses()

@@ -69,7 +69,7 @@ export default function LibraryTraceDetail({id,params,onDeleted}: {
 
   return <><TraceDiagnosisDetail key={id + ':' + (jobId ?? (original?'original':'current'))} trace={trace} job={job} header={header} historyParams={listParams} initialSelection={initial}
     activity={jobId ? null : latest} readOnly={pinned || showingPrevious && running}
-    source={selected?.run_id && selected.task_id && !running && !showingPrevious
+    source={selected?.run_id && !selected.run_cancelled && selected.task_id && !running && !showingPrevious
       ? {taskName:selected.task_name ?? selected.task_id,model:selected.model,mode:selected.diagnosis_mode} : undefined}
     onReanalyzed={jobId ? () => go(libraryResultPath(id,listParams),true) : undefined}
     moreActions={<DeleteRecord id={id} name={trace.data.title} kind="trace" blocked={traceDeletionBlock(task_count,running)}

@@ -61,7 +61,7 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
       {action:'diagnose', trace_ids:[traceId]}), '本条轨迹已加入诊断队列')
   }
 
-  const canRun = !readOnly && trace.data.outcome !== 'unknown' && (!job || job.status === 'failed')
+  const canRun = task.status !== 'cancelled' && !readOnly && trace.data.outcome !== 'unknown' && (!job || job.status === 'failed')
   const header = (reportActions:ReactNode,jump:(evidence:Evidence)=>void) => <>
     <div className="ws-breadcrumb">
       <a href="#/tasks">分析任务</a><span>/</span>
@@ -88,7 +88,7 @@ export default function TrajectoryDetail({id,traceId,params}:{id:string;traceId:
   </>
 
   return <TraceDiagnosisDetail key={JSON.stringify([runId,traceId,evidenceStep,patternTask,patternRun,params.get('pattern_id')])} trace={trace} job={job}
-    header={header} source={taskAnalysisSource(task)} readOnly={readOnly} draft={draft} initialSelection={initialSelection}
+    header={header} source={task.status==='cancelled'?undefined:taskAnalysisSource(task)} readOnly={readOnly} draft={draft} initialSelection={initialSelection}
     actions={canRun ? <button type="button" className="primary small" disabled={busy} onClick={() => void diagnose()}>
       {job ? <RotateCcw size={14}/> : <Play size={14}/>} {job ? '重试诊断' : '诊断轨迹'}
     </button> : null}

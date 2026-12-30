@@ -88,7 +88,7 @@ export default function TraceDiagnosisDetail({trace,job,header,actions,moreActio
   const qualityJob = report?.analysis_kind === 'process_quality' ||
     (!report && job?.mode === 'live' && (analyzedOutcome ?? trace.data.outcome) === 'succeeded') ? job : null
   const review = job?.reviews?.[0]?.data
-  const critical = report?.schema_version !== 2 ? null : review
+  const critical = job?.status === 'cancelled' || report?.schema_version !== 2 ? null : review
     ? review.decision === 'rejected' ? null : review.critical_step : modelCriticalStep(report)
   const historical = readOnly || !!job?.read_only
   const state = activity ?? job

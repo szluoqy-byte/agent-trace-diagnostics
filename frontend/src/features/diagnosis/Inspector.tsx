@@ -26,13 +26,15 @@ function showSection(id:string, select:(id:string)=>void) {
   document.getElementById('inspection-tab-' + id)?.focus()
 }
 
-export default function Inspector({job, report: combined, onJump, stepCount, onReview, draft=false}: {
+export default function Inspector({job, report: savedReport, onJump, stepCount, onReview, draft=false}: {
   job:Job | null; report:Report | null; stepCount?:number; onJump:(e:Evidence)=>void; onReview:()=>void;
   draft?:boolean
 }) {
   const [view, setView] = useState('analysis')
   const [tab, setTab] = useState('conclusion')
   const [selectedEngine, setEngine] = useState<EngineName | 'overview'>('overview')
+  // In-flight snapshots can contain engines marked running after the task was stopped.
+  const combined = job?.status === 'cancelled' ? null : savedReport
   const dual = !!combined?.engine_runs
   const reportedEngine = engineForAlgorithm(combined?.algorithm)
   const activeEngines = dual ? engines.filter(id => !!combined?.engine_runs?.[id]) : reportedEngine ? [reportedEngine] : []
@@ -109,7 +111,9 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
       aria-labelledby={showDetailsTabs ? 'inspection-tab-' + activeTab : undefined}>
       {detailHeader}
       <div className="inspector-scroll engine-report" tabIndex={0} key={engine + ':' + activeTab}>
-        {run?.status === 'failed' ? <div className="empty inspector-empty">
+        {job?.status === 'cancelled' ? <div className="empty inspector-empty">
+          <ScanSearch size={36}/><h3>本次诊断已终止</h3>
+        </div> : run?.status === 'failed' ? <div className="empty inspector-empty">
           <ScanSearch size={36}/><h3>该引擎诊断失败</h3><p>{uiText(run.error)}</p>
         </div> : legacy ? <div className="empty inspector-empty">
           <GitBranch size={36}/><h3>历史版本诊断</h3><p>该结果保留在历史记录中。重新诊断后，可在这里查看错误实例与生命周期。</p>

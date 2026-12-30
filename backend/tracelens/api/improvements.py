@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
+from tracelens.storage.cancellation import with_parent
 from tracelens.contracts import Contract
 from tracelens.trajectories.models import AgentVersion
 from tracelens.api.diagnoses import job_detail
@@ -147,7 +148,7 @@ def register_reports(router, store, settings, checked, kind):
         result = store.improvement_detail(task_id)
         if not result or result['kind'] != kind:
             raise HTTPException(404, '任务不存在。')
-        return result
+        return with_parent(store, result)
 
     @router.post(path + '/{task_id}/start')
     def start(task_id: str, body: ImprovementStart):

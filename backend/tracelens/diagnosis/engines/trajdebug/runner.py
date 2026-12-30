@@ -17,7 +17,7 @@ from tracelens.diagnosis.engines.trajdebug.report import (
 from .input import to_unified
 
 
-async def diagnose(trace, settings, progress, *, fresh_cache=False):
+async def diagnose(trace, settings, progress):
     started = monotonic()
     verify_upstream()
     if not settings.ready:
@@ -36,15 +36,6 @@ async def diagnose(trace, settings, progress, *, fresh_cache=False):
         config.pop("request_parameters")
     if trace.outcome_deviation:
         config["outcome_deviation"] = trace.outcome_deviation
-    cache_config = {key: value for key, value in config.items() if key != "cluster_json_mode"}
-    if not settings.stream:
-        cache_config.pop("stream")
-    cache_config["headers"] = headers
-    cache_key = [unified, cache_config, UPSTREAM_COMMIT]
-    if fresh_cache:
-        cache_key.append(run_id)
-    namespace = hashlib.sha256(json.dumps(cache_key, sort_keys=True).encode()).hexdigest()
-    config["cache_dir"] = str(settings.data_dir / "trajdebug" / "cache" / namespace)
     (directory / "settings.json").write_text(json.dumps(config), encoding="utf-8")
     with log_scope(engine="trajdebug", engine_run_id=run_id):
         log_event("engine.artifacts_created")

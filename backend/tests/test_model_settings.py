@@ -456,19 +456,24 @@ async def test_lowering_diagnosis_workers_waits_for_running_work(tmp_path, monke
     store.model_connections.add(name='Diagnosis', base_url='https://provider.example/v1', model='diagnosis',
                                 api_key='', make_default=True, runtime={'concurrency': 3})
     queue = JobQueue(store, Settings(data_dir=tmp_path))
-    work = iter(range(1, 5))
+    jobs = {}
+    for number in range(1, 5):
+        trace = normalize({'outcome': 'failed', 'messages': [{'role': 'assistant', 'content': str(number)}]})
+        job = store.enqueue(store.add_trace(trace)['id'], 'live')
+        jobs[job['id']] = number
     started = asyncio.Queue()
     release = {job: asyncio.Event() for job in range(1, 5)}
 
-    async def handle(job):
-        started.put_nowait(job)
-        await release[job].wait()
+    async def handle(item):
+        number = jobs[item['id']]
+        started.put_nowait(number)
+        await release[number].wait()
+        store.update(item['id'], status='completed')
 
-    monkeypatch.setattr(store, 'claim', lambda: next(work, None))
     monkeypatch.setattr(queue, 'diagnose_job', handle)
     await queue.start()
     try:
-        assert [await asyncio.wait_for(started.get(), 1) for _ in range(3)] == [1, 2, 3]
+        assert {await asyncio.wait_for(started.get(), 1) for _ in range(3)} == {1, 2, 3}
         store.model_connections.update_default_runtime({'concurrency': 1})
         await queue.apply_settings()
         release[1].set()

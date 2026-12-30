@@ -4,12 +4,13 @@ import Tabs from '../../components/Tabs'
 import {Badge,useResource,useWorkspace} from '../../workspace'
 import {fullLink,releaseLink,unversioned} from '../traces/versions'
 import {diagnosisDepthLabel} from '../diagnosis/DiagnosisDepthField'
+import StopTask from '../tasks/StopTask'
 import {taskKindNames} from '../tasks/taskNames'
 import {openChild,paths,useReportView} from './stageLinks'
 import {DiagnosisResults,InspectionResults,IssueResults,Suggestions} from './StageResults'
 import type {FullTask,Step} from './types'
 
-const labels:Record<string,string>={pending:'未开始',running:'进行中',completed:'已完成',skipped:'已跳过',waiting:'等待确认',failed:'执行失败'}
+const labels:Record<string,string>={pending:'未开始',running:'进行中',completed:'已完成',skipped:'已跳过',waiting:'等待确认',failed:'执行失败',cancelled:'已终止'}
 const poll=(data:FullTask)=>data.status==='running'?2000:data.status==='waiting'?5000:0
 
 function summary(s:Step,data:FullTask){
@@ -20,6 +21,7 @@ function summary(s:Step,data:FullTask){
   if(s.key==='inspection'||s.key==='diagnosis'){
     const verb=s.key==='inspection'?'质检':'诊断'
     if(s.total)parts.push(s.status==='running'?(s.completed+s.failed)+' / '+s.total+' 条':verb+' '+s.completed+' 条')
+    if(s.cancelled)parts.push('已终止 '+s.cancelled+' 条')
     if(s.adopted)parts.push('写回 '+s.adopted+' 条')
     if(s.eligible)parts.push('可写回 '+s.eligible+' 条')
     if(s.reused)parts.push('复用 '+s.reused+' 条')
@@ -97,6 +99,8 @@ export default function FullReport({id}:{id:string}){
       <div className="ws-actions">
         <a className="secondary" href="#/tasks"><ArrowLeft size={15}/>分析任务</a>
         <a className="secondary" href={releaseLink('library',data.agent,data.agent_version)}>版本轨迹</a>
+        <StopTask task={data} full/>
+        {data.status==='cancelled'&&<a className="primary" href={fullLink(data.agent,data.agent_version)}>重新发起分析</a>}
         {data.status==='completed'&&<a className="primary" href={releaseLink('quality',data.agent,data.agent_version)}>查看质量看板</a>}
       </div>
     </div>
@@ -105,6 +109,7 @@ export default function FullReport({id}:{id:string}){
       <section className="ws-surface full-timeline">
         <header><h2>阶段进度</h2><Badge value={data.status}>{labels[data.status]}</Badge>
           <span className="muted" role="status">{data.status==='running'?'任务在后台运行，可稍后回来查看。':
+            data.status==='cancelled'?'已保留完成的结果，后续阶段不再执行。':
             data.status==='waiting'?taskKindNames[current.key]+'等待确认，关闭页面会保留进度。':''}</span>
           {!here&&data.status!=='completed'&&<button className="text-button" onClick={follow}>
             返回{taskKindNames[current.key]}{data.status==='waiting'?'确认':''}</button>}
@@ -131,7 +136,8 @@ export default function FullReport({id}:{id:string}){
         {step.failed>0&&step.status!=='failed'&&<p className="ws-warning">{step.failed} 条执行失败，已保留其他结果。{step.last_error}</p>}
         {step.status==='failed'&&<Retry data={data} follow={follow}/>}
         {waiting&&<Confirm data={data} keys={keys} follow={follow}/>}
-        {step.status==='pending'?<p className="full-empty">{here?'正在准备'+taskKindNames[key]+'…':'等待前序阶段完成后启动'+taskKindNames[key]+'。'}</p>:
+        {step.status==='cancelled'&&!step.children.length?<p className="full-empty">任务已终止，此阶段未执行。</p>:
+          step.status==='pending'?<p className="full-empty">{here?'正在准备'+taskKindNames[key]+'…':'等待前序阶段完成后启动'+taskKindNames[key]+'。'}</p>:
           step.status==='skipped'?<p className="full-empty">{step.note||'此阶段已跳过。'}</p>:
           key==='inspection'?<InspectionResults data={data} step={step}/>:
           key==='diagnosis'?<DiagnosisResults data={data} step={step}/>:

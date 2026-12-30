@@ -55,7 +55,7 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 **改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** Detect 前，`to_agentdebugx` 将本轮请求写入 `goal`。重复采集的回复生成一个事件，`metadata.source_refs` 同时保留模型与外层位置。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
 
-**新增 · 线性历史检查。** 在 Detect 前的[公共检查](../../backend/tracelens/diagnosis/input.py)拒绝将无法还原串行历史的调用索引生成事件。该检查发生在结果缓存查询之前，无模型调用。事件保留 `agent_framework_description` 提供的框架说明，不读取 TrajDebug-S 的压缩和候选过滤策略。[引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
+**新增 · 线性历史检查。** 在 Detect 前的[公共检查](../../backend/tracelens/diagnosis/input.py)拒绝将无法还原串行历史的调用索引生成事件。该检查不调用模型。每次诊断均按当前实现运行，重复输入通过[引擎回归](../../backend/tests/test_engine_cache.py)核对实际请求次数。事件保留 `agent_framework_description` 提供的框架说明，不读取 TrajDebug-S 的压缩和候选过滤策略。[引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
 **改造 · 原生事件转换。** Detect 前，[`to_agentdebugx`](../../backend/tracelens/diagnosis/engines/agentdebugx/runner.py) 从可见消息和[来源事实](../../backend/tracelens/trajectories/diagnosis_sources.py)直接生成事件，不再经过 TrajDebug 的 Unified 校验。来源声明的事件类别优先，缺失时按消息角色映射。转换不调用模型。[隔离与扩展验证](../../backend/tests/test_engine_inputs.py)
 
@@ -76,5 +76,5 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源�
 [共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)核对本引擎回指的步骤和原文。存在可核验且未解决的归因冲突时，复核原因列出相关步骤，归组仅采用能支持最终关键步骤的引文。[纳入回归](../../backend/tests/test_discovery.py)
 
 - **恢复推演后的详情展示。** [AgentDebugX-S 详情](../../frontend/src/features/diagnosis/AgentDebugXDetails.tsx)读取 `audit` 的全局判断、结构排查和交叉裁决。仅当裁决明确为一致且两路步骤和最终定位相符时合并显示。诊断发现与 `engine_detection` 的规则线索分列。恢复建议展示目标、指令、潜在副作用与审批要求，无额外模型调用，不执行重试。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对分歧、一致、缺少裁决、步骤 0 与单项恢复建议。
-- 隔离进程校验源码与模板补丁。英语使用上游模板。模型输出预算同时受任务设置和上游阶段约束。报告保留原生检测、诊断报告及证据定位结果。 [源码加载](../../backend/tracelens/diagnosis/engines/agentdebugx/source.py) · [公共模型与缓存](shared.md#3-引擎运行)
+- 隔离进程校验源码与模板补丁。英语使用上游模板。模型输出预算同时受任务设置和上游阶段约束。报告保留原生检测、诊断报告及证据定位结果。 [源码加载](../../backend/tracelens/diagnosis/engines/agentdebugx/source.py) · [公共模型与任务执行](shared.md#3-引擎运行)
 - 变更模板、IR 或上游版本时，核对阶段请求的语言、步骤映射、唯一引文及部分失败的结果。功能回归使用模型替身。 [引擎回归](../../backend/tests/test_diagnosis_engines.py) · [归档回归](../../backend/tests/test_gdeclaw_archive.py) · [依赖与接入参考](../agentdebugx.md)

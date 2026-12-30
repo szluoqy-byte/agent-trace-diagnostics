@@ -31,8 +31,7 @@ def test_fixed_weights_match_locked_training_export():
     assert root_baseline.VERSION == "r107"
 
 
-async def test_review_deduplication_and_cold_warm_fresh_usage(monkeypatch, tmp_path):
-    trace = pipeline_trace()
+async def test_review_deduplicates_only_within_one_diagnosis(monkeypatch, tmp_path):
     cfg = configured(tmp_path)
     sent = []
 
@@ -42,21 +41,17 @@ async def test_review_deduplication_and_cold_warm_fresh_usage(monkeypatch, tmp_p
 
     monkeypatch.setattr(arbitration, "complete_once", complete)
     body = {"messages": [{"role": "system", "content": "Use Chinese."}, {"role": "user", "content": "Chinese"}]}
-    for fresh, hit in ((False, 0), (False, 1), (True, 0)):
-        calls = root_runtime.Requests(trace, cfg, {"agentdebugx": {}, "chief": {}}, fresh)
+    for _ in range(2):
+        calls = root_runtime.Requests(cfg, {"agentdebugx": {}, "chief": {}})
         for _ in range(2):
             assert (await calls("explain", body))["status"] == "done"
-        assert calls.usage == dict(calls=1-hit, requests=2*(1-hit), prompt_tokens=8*(1-hit),
-                                   completion_tokens=3*(1-hit), cache_hits=hit)
+        assert calls.usage == dict(calls=1, requests=2, prompt_tokens=8, completion_tokens=3)
     assert len(sent) == 2
     for updated in (replace(cfg, model="other"), replace(cfg, prompt_language="en")):
-        await root_runtime.Requests(trace, updated, {"agentdebugx": {}}, False)("explain", body)
+        await root_runtime.Requests(updated, {"agentdebugx": {}})("explain", body)
     assert len(sent) == 4 and "English" in sent[-1]["messages"][0]["content"]
     assert sent[-1]["messages"][1] == body["messages"][1]
-    trace.outcome_deviation = "订单错发"
-    await root_runtime.Requests(trace, cfg, {"agentdebugx": {}}, False)("explain", body)
-    assert len(sent) == 5
-    assert all(cfg.api_key not in p.read_text() for p in tmp_path.rglob("*.json"))
+    assert not list(tmp_path.rglob("*.json"))
 
 
 @pytest.mark.parametrize("status", ["http", "length", "done"])

@@ -1,6 +1,7 @@
 import {useLayoutEffect, useRef, useState} from 'react'
 import {displayTaskName,taskKindLabel,taskKindNames,taskKinds} from './taskNames'
 import {CopyTask,NewTask} from './TaskControls'
+import StopTask from './StopTask'
 import ActionMenu from '../../components/ActionMenu'
 import DeleteRecord, {DeleteRecords} from '../../components/DeleteRecord'
 import Pagination from '../../components/Pagination'
@@ -19,6 +20,7 @@ function unresolvedInspections({counts}:AnalysisTask) {
 }
 
 function needsAttention(task:AnalysisTask) {
+  if(task.status==='cancelled')return false
   if(['waiting','partial','failed','insufficient','pending'].includes(task.status))return true
   const {counts}=task
   if(task.kind==='inspection')return counts.failed>0||unresolvedInspections(task)>0
@@ -34,7 +36,7 @@ function taskAgent(task:AnalysisTask){
 
 function taskLinks(task:AnalysisTask,href:string){
   const {counts,kind}=task
-  if(task.status==='draft')return []
+  if(task.status==='draft'||task.status==='cancelled')return []
   if(kind==='full'&&task.status==='waiting')return [{href,label:'继续分析',attention:true}]
   if(kind==='inspection'){
     const links=inspectionResultFilters(counts).map(([key,label,count])=>({
@@ -83,6 +85,7 @@ export default function TaskList(){
     {id:'all',label:'全部任务',items:matches},
     {id:'attention',label:'需处理',items:matches.filter(needsAttention)},
     {id:'completed',label:'已完成',items:matches.filter(t=>t.status==='completed')},
+    {id:'cancelled',label:'已终止',items:matches.filter(t=>t.status==='cancelled')},
     {id:'draft',label:'草稿',items:matches.filter(t=>t.status==='draft')},
   ]
   const filtered=filters.find(item=>item.id===status)?.items??matches
@@ -149,11 +152,11 @@ export default function TaskList(){
               {t.kind==='full'&&t.status==='completed'?<a href={href}>{t.issues} 个问题 · {t.suggestions} 条建议</a>:active?<TaskProgress task={t}/>:next?<a href={next.href}>{next.label}</a>:null}
             </div></td>
             <td className="muted" title={new Date(t.created_at).toLocaleString('zh-CN')}>{dateLabel(t.created_at)}</td>
-            <td><ActionMenu label={t.name+' 的更多操作'}>
+            <td><div className="ws-task-actions"><StopTask task={t} compact/><ActionMenu label={t.name+' 的更多操作'}>
               {links.filter(link=>link!==next).map(link=><a key={link.href} href={link.href}>{link.label}</a>)}
               {t.kind!=='failure_patterns'?<CopyTask id={t.id} kind={t.kind??'diagnosis'} name={t.name}/>:null}
-              <DeleteRecord id={t.id} name={t.name} kind={t.kind??'diagnosis'} onDeleted={()=>selectTasks([t.id],false)}/>
-            </ActionMenu></td>
+              <DeleteRecord id={t.id} name={t.name} blocked={active?'请先终止任务，再删除记录。':undefined} kind={t.kind??'diagnosis'} onDeleted={()=>selectTasks([t.id],false)}/>
+            </ActionMenu></div></td>
           </tr>
         })}</tbody>
       </table>

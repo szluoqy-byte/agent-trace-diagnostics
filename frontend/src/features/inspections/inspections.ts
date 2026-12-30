@@ -14,7 +14,7 @@ export const inspectionReviews = {
   confirmed:'已确认',rejected:'已驳回',modified:'编辑后采纳',adopted:'已采纳',deferred:'已暂缓',
 }
 export type Verdict = 'risk' | 'insufficient' | 'clear'
-type Status = 'draft' | 'queued' | 'running' | 'partial' | 'completed' | 'failed'
+type Status = 'draft' | 'queued' | 'running' | 'partial' | 'completed' | 'failed' | 'cancelled'
 export type InspectionSource = {
   trace_id:string; title:string; agent_name?:string|null; agent_version?:string; outcome:Outcome; business_analysis:string
   input_format:string; linear_error?:string|null; business_revision:number; diagnosis?:string
@@ -42,7 +42,7 @@ export type InspectionItem = InspectionSource & {
   skipped_business_analysis?:string; current_outcome:Outcome; current_business_analysis:string; current_business_revision:number; outdated:boolean
 }
 export type InspectionTask = {
-  id:string; name:string; status:Status; counts:Counts; input_count:number; items:InspectionItem[]
+  id:string; name:string; full_parent_id?:string; status:Status; counts:Counts; input_count:number; items:InspectionItem[]
   config?:{engine?:string}
   model:string; model_connection_id?:string|null; prompt_language:'zh'|'en'; created_at:string
 }
@@ -61,6 +61,7 @@ export function inspectionResultFilters(counts:Counts) {
     for(const [key,label] of Object.entries(verdicts))results.push([key,label,counts[key]])
   }
   if(counts.failed>0)results.push(['failed','质检失败',counts.failed])
+  if(counts.cancelled>0)results.push(['cancelled','已终止',counts.cancelled])
   return results.filter(([,,count])=>count>0)
 }
 export function adoptedCurrent(item:InspectionItem) {
@@ -68,7 +69,7 @@ export function adoptedCurrent(item:InspectionItem) {
   return !!saved&&saved.outcome===item.current_outcome&&saved.analysis===item.current_business_analysis&&
     saved.business_revision===item.current_business_revision
 }
-export const taskLabels = {draft:'草稿',queued:'排队中',running:'质检中',completed:'已完成',partial:'部分完成',failed:'质检失败'}
+export const taskLabels = {draft:'草稿',queued:'排队中',running:'质检中',completed:'已完成',partial:'部分完成',failed:'质检失败',cancelled:'已终止'}
 export const apiPath = (id:string) => '/inspection-tasks/'+encodeURIComponent(id)
 export const inspectionPath = (id:string,params?:URLSearchParams) =>
   '/tasks/inspections/'+encodeURIComponent(id)+(params?.size?'?'+params:'')

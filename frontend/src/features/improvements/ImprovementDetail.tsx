@@ -107,7 +107,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
     <div className="ws-heading">
       <div><div className="ws-heading-title ws-task-title"><h1 title={report.name}>{displayTaskName(report.name,true)}</h1><Badge value={report.status}>{statusLabels[report.status]}</Badge></div>
       </div>
-      <TaskActions kind="improvement" id={id} name={report.name} exportUrl={draft?undefined:'/api'+path}
+      <TaskActions kind="improvement" task={report} exportUrl={draft?undefined:'/api'+path}
         blocked={running?'生成中，完成后可删除。':undefined}/>
     </div>
     <div className="ws-run-row">
@@ -123,7 +123,7 @@ export default function ImprovementDetail({id,params}:{id:string;params:URLSearc
         {retry?<button className="secondary" disabled={busy} onClick={()=>void action(()=>post(path+'/retry'),'已提交重试，保留已完成的 Agent 结果')}>
           <RotateCcw size={15}/>重试未完成分组</button>:null}
         {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动改进建议</button>:
-          !report.run_id&&groups.length?<button className="secondary" disabled={busy||running} onClick={()=>setStarting(true)}>
+          report.status!=='cancelled'&&!report.run_id&&groups.length?<button className="secondary" disabled={busy||running} onClick={()=>setStarting(true)}>
             <RotateCcw size={15}/>重新生成建议</button>:null}
       </div>
     </div>

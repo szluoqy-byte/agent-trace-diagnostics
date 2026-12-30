@@ -1,4 +1,4 @@
-"""Execution facts, failure projections and result cache keys have distinct contracts."""
+"""Execution facts and failure projections have distinct contracts."""
 
 from pathlib import Path
 
@@ -6,7 +6,6 @@ import pytest
 
 from tracelens.config import Settings
 from tracelens.diagnosis import orchestrator
-from tracelens.diagnosis.caching import cache_path, evidence_digest
 from tracelens.diagnosis.engines.agentdebugx.runner import to_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import to_chief
 from tracelens.diagnosis.engines.trajdebug.input import to_unified
@@ -55,7 +54,7 @@ async def test_non_linear_history_rejected_before_failure_fanout_but_success_use
             project(trace)
 
     def unexpected(*args):
-        pytest.fail("Unavailable failure projections must never enter preparation or cache lookup")
+        pytest.fail("Unavailable failure projections must never enter preparation")
 
     async def quality(original, settings, progress):
         assert original is trace
@@ -72,32 +71,13 @@ async def test_non_linear_history_rejected_before_failure_fanout_but_success_use
     assert result["algorithm"] == "TRACE-S"
 
 
-def test_same_import_distinguishes_projection_acceptance_and_citation_address_in_cache(tmp_path):
+def test_changes_to_projection_acceptance_and_citation_address_preserve_import_identity():
     trace = template()
     identity = fingerprint(trace)
-    settings = Settings(data_dir=tmp_path, api_key="private-key")
-    original = cache_path("chief", trace, settings)
     trace.annotation["gold"] = "reference answer"
-    assert cache_path("chief", trace, settings) == original
 
     trace.outcome_deviation = "Missing business requirement"
-    after_review = cache_path("chief", trace, settings)
     trace.messages[1].content = "visible excerpt"
-    after_projection = cache_path("chief", trace, settings)
     trace.messages[1].evidence_fields = [{"field": "message.content", "source_start": 8, "start": 0, "end": 7}]
-    after_mapping = cache_path("chief", trace, settings)
     trace.messages[1].evidence_fields[0]["source_start"] = 37
-    after_offset = cache_path("chief", trace, settings)
     assert fingerprint(trace) == identity
-    assert len({original, after_review, after_projection, after_mapping, after_offset}) == 5
-    assert len(after_offset.stem) == 64 and int(after_offset.stem, 16)
-
-
-def test_cache_uses_archive_manifest_without_copying_body():
-    trace = template("gdeclaw-template.zip")
-    archive = trace.gdeclaw.archive
-    first = evidence_digest(trace)
-    archive.content_base64 = None
-    assert evidence_digest(trace) == first
-    archive.sha256 = "f" * 64
-    assert evidence_digest(trace) != first

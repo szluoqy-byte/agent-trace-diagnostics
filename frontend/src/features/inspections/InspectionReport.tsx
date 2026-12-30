@@ -169,7 +169,7 @@ export default function InspectionReport({item,onView,onResume,...report}:Report
         {showSummary?<p className="inspection-notice">{inspection.summary}</p>:null}
         {inspection.checks.map((check,index)=><Finding key={index} check={check} onView={onView}/>)}
       </>:item.status==='failed'?<p role="alert" className="error-inline">质检失败。{item.error}</p>:
-        <p className="muted">{item.status==='draft'?'启动任务后开始质检。':item.status==='running'?'正在检查轨迹…':'等待质检。'}</p>}
+        <p className="muted">{item.status==='cancelled'?'本条质检已终止。':item.status==='draft'?'启动任务后开始质检。':item.status==='running'?'正在检查轨迹…':'等待质检。'}</p>}
     </div>
     {!item.skipped&&inspection?(draft?<AdoptionActions item={item} draft={draft} diagnose={diagnose} onResume={onResume} {...report}/>:
       <Review item={item} {...report}/>):null}

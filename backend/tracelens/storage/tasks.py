@@ -71,6 +71,11 @@ LATEST_REVIEW = """
 """
 
 
+def run_cancelled(db, run_id):
+    return db.execute("""SELECT 1 FROM run_attempts a JOIN jobs j ON j.id=a.job_id
+        WHERE a.run_id=? AND j.status='cancelled' LIMIT 1""", (run_id,)).fetchone() is not None
+
+
 def review_input(db, job_id):
     # Only the evidence exceptions need the full sequence or native execution links.
     row = db.execute("""
@@ -98,7 +103,6 @@ CREATE TABLE IF NOT EXISTS run_items (
  PRIMARY KEY(run_id,trace_id));
 CREATE TABLE IF NOT EXISTS run_attempts (
  run_id TEXT, trace_id TEXT, job_id TEXT UNIQUE REFERENCES jobs(id), attempt INTEGER,
- fresh_cache INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(run_id,trace_id,attempt),
  FOREIGN KEY(run_id,trace_id) REFERENCES run_items(run_id,trace_id));
 CREATE TABLE IF NOT EXISTS import_previews (id TEXT PRIMARY KEY, data TEXT, created_at TEXT);
@@ -141,8 +145,6 @@ class TaskStore:
                 db.execute("ALTER TABLE analysis_tasks ADD COLUMN diagnosis_mode TEXT NOT NULL DEFAULT 'trajdebug'")
             if 'model_connection_id' not in task_columns:
                 db.execute('ALTER TABLE analysis_tasks ADD COLUMN model_connection_id TEXT')
-            if not any(row['name'] == 'fresh_cache' for row in db.execute('PRAGMA table_info(run_attempts)')):
-                db.execute('ALTER TABLE run_attempts ADD COLUMN fresh_cache INTEGER NOT NULL DEFAULT 0')
             if db.execute("SELECT 1 FROM workspace_meta WHERE key='task_migration_v1'").fetchone():
                 return
             traces = db.execute('SELECT id FROM traces ORDER BY created_at,id').fetchall()
@@ -339,6 +341,9 @@ class TaskStore:
             diagnoses = {item['job_id']: dict(item) for item in db.execute(
                 TRACE_HISTORY_ROWS + ' WHERE j.trace_id=? AND j.id IN (?,?)',
                 (trace_id, row['latest_id'], selected_id))}
+            selected = diagnoses.get(selected_id)
+            if selected and selected['run_id'] and run_cancelled(db, selected['run_id']):
+                selected['run_cancelled'] = True
             return {'latest':diagnoses.get(row['latest_id']), 'selected':diagnoses.get(selected_id),
                     'current_job_id':row['result_id'] or row['latest_id'], 'task_count':row['task_count']}
 
@@ -681,7 +686,7 @@ class TaskStore:
     @staticmethod
     def _enqueue_item(db, run_id, trace_id, *, regenerate=False):
         from tracelens.storage.sqlite import now
-        latest = db.execute('SELECT j.status,a.attempt,a.fresh_cache FROM run_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1', (run_id, trace_id)).fetchone()
+        latest = db.execute('SELECT j.status,a.attempt FROM run_attempts a JOIN jobs j ON j.id=a.job_id WHERE a.run_id=? AND a.trace_id=? ORDER BY a.attempt DESC LIMIT 1', (run_id, trace_id)).fetchone()
         if latest and latest['status'] != ('completed' if regenerate else 'failed'):
             return None
         job_id, stamp = uuid.uuid4().hex, now()
@@ -693,9 +698,8 @@ class TaskStore:
             # A pending item from a legacy run may only have been labeled after migration.
             db.execute('UPDATE run_items SET business_input=? WHERE run_id=? AND trace_id=?',
                        (item['business_input'], run_id, trace_id))
-        db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt,fresh_cache) VALUES (?,?,?,?,?)',
-                   (run_id, trace_id, job_id, latest['attempt']+1 if latest else 1,
-                    int(regenerate or bool(latest and latest['fresh_cache']))))
+        db.execute('INSERT INTO run_attempts (run_id,trace_id,job_id,attempt) VALUES (?,?,?,?)',
+                   (run_id, trace_id, job_id, latest['attempt'] + 1 if latest else 1))
         return job_id
 
     def regenerate_attempt(self, job_id):
@@ -706,18 +710,17 @@ class TaskStore:
                 JOIN jobs j ON j.id=a.job_id WHERE a.job_id=?''', (job_id,)).fetchone()
             if not attempt or attempt['status'] != 'completed' or attempt['mode'] != 'live':
                 raise ValueError('仅已完成的正式轨迹诊断可重新生成')
+            if run_cancelled(db, attempt['run_id']):
+                raise ValueError('本轮已终止，请发起新一轮分析。')
             return self._enqueue_item(db, attempt['run_id'], attempt['trace_id'], regenerate=True)
-
-    def uses_fresh_diagnosis_cache(self, job_id):
-        with self.connect() as db:
-            row = db.execute('SELECT fresh_cache FROM run_attempts WHERE job_id=?', (job_id,)).fetchone()
-            return bool(row and row['fresh_cache'])
 
     def enqueue_items(self, run_id, trace_ids, action):
         created = []
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             self._assert_latest(db, run_id)
+            if run_cancelled(db, run_id):
+                raise ValueError('本轮已终止，请发起新一轮分析。')
             members = {r['trace_id'] for r in db.execute('SELECT trace_id FROM run_items WHERE run_id=?', (run_id,))}
             if not set(trace_ids) <= members:
                 raise ValueError('所选轨迹不属于当前分析记录')

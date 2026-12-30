@@ -119,7 +119,7 @@ function Form({agents,params,original,onCreated}:{agents:AgentOption[];params:UR
         </dl>
         <ol className="full-path">
           <li>结果质检<small>判断成败，补充偏差分析</small></li>
-          <li>轨迹诊断<small>复用有效诊断，未知结果跳过</small></li>
+          <li>轨迹诊断<small>重新诊断，保留有效人工复核，跳过未知结果</small></li>
           <li>共性挖掘<small>结合原始轨迹和诊断证据</small></li>
           <li>改进建议<small>给出改进措施和验证方法</small></li>
         </ol>

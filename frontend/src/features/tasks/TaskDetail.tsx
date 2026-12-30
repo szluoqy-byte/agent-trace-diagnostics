@@ -32,6 +32,7 @@ function TaskStats({counts,id,successOnly}: {counts:Counts;id:string;successOnly
     <div><span>任务轨迹</span><strong>{c('total')}<small>条</small></strong>
       <p>业务失败 {c('business_failed')} · 业务成功 {c('business_succeeded')}</p></div>
     <div><span>分析完成</span><strong>{c('completed')}<small>/ {c('total')}</small></strong>
+      {c('cancelled')>0?<p><a href={'#/tasks/'+id+'?diagnosis=cancelled'}>已终止 {c('cancelled')} 条</a></p>:null}
       {remaining>0?<p>待分析 {c('pending')} · 排队 / 运行 {c('queued')+c('running')}</p>:null}</div>
     <div><span>分析失败</span><strong className={c('failed')?'ws-error':''}>{c('failed')}<small>条</small></strong>
       {c('failed')>0?<p><a href={'#/tasks/'+id+'?diagnosis=failed'}>查看失败轨迹</a></p>:null}</div>
@@ -101,10 +102,10 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
       {task.discovery?<a className="primary" title={task.discovery.name} href={'#/issues/'+task.discovery.id}>历史挖掘报告</a>:null}
       {run&&!successOnly&&run.counts.completed>0?<a className={task.discovery?'secondary':'primary'}
         title="选择此任务涉及的 Agent 版本，核对该版本全部有效诊断" href={'#/issues/new?task='+encodeURIComponent(id)}>{taskKindNames.discovery}</a>:null}
-      <TaskActions kind="diagnosis" id={id} name={task.name}
+      <TaskActions kind="diagnosis" task={task}
         exportUrl={run?`/api/tasks/${id}/runs/${run.id}/export`:undefined}
         blocked={active?'仍有任务在排队或运行，请等待完成后再删除。':undefined}
-        primary={run&&!run.read_only?<button type="button" className={successOnly||!run.counts.completed?'primary':'secondary'} disabled={busy||active} onClick={openStart}
+        primary={run&&!run.read_only&&task.status!=='running'?<button type="button" className={successOnly||!run.counts.completed?'primary':'secondary'} disabled={busy||active} onClick={openStart}
           title={active?'请等待当前分析和建议生成结束':undefined}>
           <RotateCcw size={16} aria-hidden="true"/>{rerunLabel}
         </button>:null}/>
@@ -190,6 +191,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
   useEffect(()=>setSearchValue(urlSearch),[urlSearch])
   const previousFilter=useRef(filters),restored=useRef('')
   const readonly=!run||data?.read_only||run.read_only,counts=data?.counts??run?.counts??task.counts
+  const canSubmit=!readonly&&task.status!=='cancelled'&&data?.status!=='cancelled'
   const pageIds=data?.items.map(r=>r.id)??[],selectedIds=new Set(selected)
   const selectionBusy=busy||allSelection.loading
   function select(ids:string[]){selections.set(scope,{filter:filters,ids});setSelected(ids)}
@@ -237,7 +239,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
   <button type="button" className="secondary small ws-table-tools-toggle" aria-expanded={showTools} aria-controls="task-table-controls"
     onClick={()=>setShowTools(!showTools)}>{run?'筛选与批量操作':'筛选轨迹'}{filters?' · 已筛选':''}{selected.length?` · 已选 ${selected.length} 条`:''}</button>
   <div id="task-table-controls">
-  {run&&(counts.pending>0||counts.failed>0)?<div className="ws-toolbar">
+  {canSubmit&&(counts.pending>0||counts.failed>0)?<div className="ws-toolbar">
     <div className="ws-actions">
       {counts.pending>0?<button className="primary" disabled={busy||readonly}
         onClick={()=>ask('pending','诊断待处理轨迹',counts.pending)}>诊断待处理轨迹（{counts.pending}）</button>:null}
@@ -259,7 +261,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
       disabled={selectionBusy||!data} onAll={checked=>checked?void allSelection.load<string>(select):select([])}>
       <div className="ws-actions">
         {showDiagnosis&&!readonly?<button className="primary small" disabled={selectionBusy} onClick={()=>setReviewTargets(selected)}>批量复核</button>:null}
-        {!readonly?<button className="secondary small" disabled={selectionBusy} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>:null}
+        {canSubmit?<button className="secondary small" disabled={selectionBusy} onClick={()=>ask('diagnose','诊断所选轨迹',selected.length,selected)}>诊断所选</button>:null}
         <a className="text-button" href={exportSelected} download>导出所选</a>
       </div>
     </TableSelection>:null}
@@ -286,7 +288,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
           <td>
             <div className="ws-diagnosis-state">
               <Badge value={r.diagnosis}>{r.analysis_kind==='process_quality'&&r.diagnosis==='completed'?'已评估':diagnosisStatus[r.diagnosis]}</Badge>
-              {!readonly&&task.input_count>1&&r.job_id&&r.mode==='live'&&r.diagnosis==='completed'&&r.outcome!=='unknown'
+              {canSubmit&&task.input_count>1&&r.job_id&&r.mode==='live'&&r.diagnosis==='completed'&&r.outcome!=='unknown'
                 ? <TraceReanalysis key={r.job_id} inline jobId={r.job_id} title={r.title} source={source}
                     quality={r.analysis_kind==='process_quality'}/>
                 : null}

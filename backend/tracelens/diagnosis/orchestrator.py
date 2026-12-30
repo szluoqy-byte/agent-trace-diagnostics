@@ -13,7 +13,6 @@ from tracelens.diagnosis.engines.agentdebugx.runner import diagnose_agentdebugx
 from tracelens.diagnosis.engines.chief.runner import diagnose_chief
 from tracelens.diagnosis.engines.trajdebug.runner import diagnose as diagnose_trajdebug
 from tracelens.diagnosis.engines.trace.runner import assess_process_quality
-from .caching import run_cached_engine
 from .input import require_linear_diagnosis
 from . import lightweight, root_runtime
 from .synthesis import synthesize
@@ -36,9 +35,9 @@ def compare_results(trace, runs):
     return "aligned" if all(root_evidence(report) for report in reports) else "same_step"
 
 
-async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
+async def diagnose_trace(trace, settings, progress, *, mode):
     if trace.outcome == "succeeded":
-        return await _run_engine("trace", assess_process_quality, trace, settings, progress, fresh_cache)
+        return await _run_engine("trace", assess_process_quality, trace, settings, progress)
     require_linear_diagnosis(trace)
     trace, snapshot = await asyncio.to_thread(prepare_failure_trace, trace)
     runners = {"trajdebug": diagnose_trajdebug, "agentdebugx": diagnose_agentdebugx, "chief": diagnose_chief}
@@ -49,28 +48,25 @@ async def diagnose_trace(trace, settings, progress, *, mode, fresh_cache=False):
         async def update(stage, percent, partial):
             await progress(stage, min(percent, 94), partial)
 
-        report = await _run_engine(name, runners[name], trace, settings, update, fresh_cache)
+        report = await _run_engine(name, runners[name], trace, settings, update)
         if progress and report.get("official_output"):
             await progress("核对根因与原文", 95, {key: report[key] for key in ("usage", "provenance") if key in report})
-        refined, _ = await root_runtime.refine(trace, settings, {name: report}, mode=mode, fresh_cache=fresh_cache)
+        refined, _ = await root_runtime.refine(trace, settings, {name: report}, mode=mode)
         report = refined[name]
     else:
-        report = await _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cache)
+        report = await _diagnose_multiple(trace, settings, progress, mode, runners)
     report = {**report, 'attribution_check': check_attribution(trace, report)}
     if trace.outcome_deviation:
         report = {**report, "outcome_deviation": trace.outcome_deviation}
     return {**report, "input_snapshot": snapshot} if snapshot else report
 
 
-async def _run_engine(name, run, trace, settings, progress, fresh_cache):
+async def _run_engine(name, run, trace, settings, progress):
     with log_scope(engine=name):
         started = monotonic()
         log_event("engine.started")
         try:
-            if name == "trajdebug":
-                report = await run(trace, settings, progress, **({"fresh_cache": True} if fresh_cache else {}))
-            else:
-                report = await run_cached_engine(name, run, trace, settings, progress, fresh_cache=fresh_cache)
+            report = await run(trace, settings, progress)
         except asyncio.CancelledError:
             log_event("engine.interrupted", level="WARNING", duration_ms=round((monotonic() - started) * 1000, 2))
             raise
@@ -85,7 +81,7 @@ async def _run_engine(name, run, trace, settings, progress, fresh_cache):
         return report
 
 
-async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cache):
+async def _diagnose_multiple(trace, settings, progress, mode, runners):
     names = MODE_ENGINES[mode]
     progress_by_engine = dict.fromkeys(names, 0)
     latest = {name: {"status": "running"} for name in names}
@@ -110,7 +106,7 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
             await publish()
 
         try:
-            report = await _run_engine(name, run, trace, settings, update, fresh_cache)
+            report = await _run_engine(name, run, trace, settings, update)
             latest[name].update(status="completed", report=report, progress=100)
             latest[name].pop("usage", None)
         except Exception as exc:
@@ -138,7 +134,7 @@ async def _diagnose_multiple(trace, settings, progress, mode, runners, fresh_cac
         await progress("核对根因与原文", 95, {"engine_runs": {
             name: {"status": row["status"]} for name, row in latest.items()
         }})
-        reports, selection = await root_runtime.refine(trace, settings, reports, mode=mode, fresh_cache=fresh_cache)
+        reports, selection = await root_runtime.refine(trace, settings, reports, mode=mode)
         for name, report in reports.items():
             latest[name]["report"] = report
     result = dict(latest[primary]["report"])

@@ -31,7 +31,7 @@ def eligible_step(trace: Trajectory, step: int | None) -> bool:
 
 
 def require_linear_diagnosis(trace: Trajectory) -> None:
-    """Reject an ambiguous history before projection, cache lookup or model use."""
+    """Reject an ambiguous history before projection or model use."""
     if trace.outcome == "unknown":
         raise ValueError("请先明确轨迹运行结果（失败或成功），再运行诊断")
     if trace.linear_error:

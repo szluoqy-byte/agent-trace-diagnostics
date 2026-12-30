@@ -12,6 +12,8 @@ from tracelens.api.quality import register_quality
 from tracelens.quality.standards import agent_key
 from tracelens.trajectories.models import AgentVersion, OutcomeDeviation, Trajectory, trajectory_format
 from tracelens.trajectories.sources import trace_with_source_summary
+from tracelens.storage.cancellation import cancel_task, with_parent
+from tracelens.workflows.queue_io import storage_call
 from tracelens.storage.deletion import DeleteSelection
 from tracelens.storage.versions import task_versions
 from tracelens.trajectories.ingest import (
@@ -91,6 +93,8 @@ def summary(rows):
                   review_pending=sum(r['diagnosis']=='completed' and not r.get('review_status') for r in rows))
     if counts['running'] or counts['queued']:
         status = 'running'
+    elif counts['cancelled']:
+        status = 'cancelled'
     elif counts['completed']==len(rows) and rows:
         status = 'completed'
     elif counts['completed']:
@@ -104,7 +108,7 @@ def summary(rows):
 
 
 def filter_rows(rows, search='', diagnosis='all', business='all', review='all', category='all'):
-    if diagnosis not in {'all','pending','queued','running','completed','failed'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','human','confirmed','modified','rejected','waived','not_applicable'}:
+    if diagnosis not in {'all','pending','queued','running','completed','failed','cancelled'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','human','confirmed','modified','rejected','waived','not_applicable'}:
         raise HTTPException(422, '无效筛选条件')
 
     def matches_review(row):
@@ -122,7 +126,7 @@ def filter_rows(rows, search='', diagnosis='all', business='all', review='all', 
             and (category=='all' or r.get('category')==category)]
 
 
-def attach_task_routes(app, store, settings, job_view):
+def attach_task_routes(app, store, settings, job_view, queue):
     router = APIRouter(prefix='/api')
 
     def require_task(task_id):
@@ -310,7 +314,19 @@ def attach_task_routes(app, store, settings, job_view):
             discovery = store.discovery_for_run(detail['latest_run_id'])
             if discovery:
                 detail['discovery'] = discovery
-        return detail
+        return with_parent(store, detail)
+
+    @router.post('/tasks/{task_id}/cancel')
+    async def cancel(task_id: str, run_id: str | None = None):
+        try:
+            result = await storage_call(cancel_task, store, task_id, run_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        queue.wake()
+        log_event('task.cancelled', task_id=task_id, run_id=run_id)
+        return result
 
     @router.delete('/tasks/{task_id}')
     def delete_task(task_id: str):

@@ -23,7 +23,7 @@ import {ConclusionStatus} from '../diagnosis/ConclusionStatus'
 import {Badge, useTrajectoryFormats, useResource, useWorkspace} from '../../workspace'
 
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
-const statusFilters = [['','全部分析状态'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
+const statusFilters = [['','全部分析状态'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败'], ['cancelled','已终止']]
 
 export default function TraceLibrary({params, selected, onSelect}: {
   params: URLSearchParams; selected: LibrarySelection[]; onSelect: (items: LibrarySelection[],filters?:string) => void

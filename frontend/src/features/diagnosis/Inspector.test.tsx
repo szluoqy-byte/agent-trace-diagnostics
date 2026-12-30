@@ -441,3 +441,11 @@ it('does not fill an unexplained step with an engine summary or confirm a placeh
   expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'诊断结论'}).value).toBe('')
   expect(screen.getByRole<HTMLInputElement>('spinbutton',{name:'关键步骤（可留空）'}).value).toBe('7')
 })
+
+it('hides unfinished multi-engine snapshots after the task is stopped',()=>{
+  const partial:Report={...report,engine_runs:{chief:{status:'running'},agentdebugx:{status:'completed',report}}}
+  render(<Inspector job={{...job,status:'cancelled',result:partial}} report={partial} onJump={vi.fn()} onReview={vi.fn()}/>)
+  expect(screen.getByText('本次诊断已终止')).toBeTruthy()
+  expect(screen.queryByText('运行中')).toBeNull()
+  expect(screen.queryByRole('tab',{name:'结论总览'})).toBeNull()
+})

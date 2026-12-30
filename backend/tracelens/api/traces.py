@@ -104,7 +104,7 @@ def attach_trace_routes(app, store, settings):
     def trace_library(
         page: int = Query(1, ge=1), page_size: Literal['10', '20', '50'] = '10',
         search: str = Query('', max_length=200),
-        diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed', 'outdated'] = 'all',
+        diagnosis: Literal['all', 'pending', 'active', 'queued', 'running', 'completed', 'failed', 'cancelled', 'outdated'] = 'all',
         business: Literal['all', 'failed', 'succeeded', 'unknown'] = 'all',
         input_format: str = 'all',
         review: Literal['all', 'human', 'confirmed', 'modified', 'rejected'] = 'all',

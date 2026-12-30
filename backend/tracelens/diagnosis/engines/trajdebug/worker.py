@@ -67,7 +67,7 @@ class Usage:
             slots.attach(model.http_client, operation=operation, model=config["model"], stage=stage,
                          max_retries=config["max_retries"])
         # The pinned generator catches all exceptions in a three-pass parse
-        # loop. Do not let it multiply exhausted HTTP retries or cache a prefix.
+        # loop. Do not let it multiply exhausted HTTP retries or accept a prefix.
         create = model._create_completion
 
         def guarded(messages, max_tokens, temperature, response_format):
@@ -85,13 +85,6 @@ class Usage:
             return completion
 
         model._create_completion = guarded
-        original = model.cache.check_prompt
-        def cache(key):
-            value = original(key)
-            if value is not None:
-                self.add(cache_hits=1)
-            return value
-        model.cache.check_prompt = cache
         for name in ("generate", "generate_chat"):
             def wrap(*args, _call=getattr(model, name), **kwargs):
                 with model_call():
@@ -104,9 +97,35 @@ class Usage:
             setattr(model, name, wrap)
 
 
+class _NoCache:
+    """The pinned APIModel requires a cache object even for fresh inference."""
+    add_n = 0
+
+    def __init__(self, path):
+        pass
+
+    def check_prompt(self, prompt):
+        return None
+
+    def save_prompt(self, prompt, response):
+        pass
+
+    def maybe_flush(self, threshold=None):
+        pass
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
 async def run(directory):
     verify_upstream()
     sys.path.insert(0, str(VENDOR / "detector"))
+    # This adapter only lives in our isolated worker. Never open legacy pickle files.
+    from utils import model as upstream_model
+    upstream_model.Cache = _NoCache
     from stage_a_diagnosis import StageACompressor
     from stage_b_per_step import StageBDetector
     from stage_c_phase1_cluster import Phase1Clusterer
@@ -114,8 +133,6 @@ async def run(directory):
     from stage_c_phase3_assemble import Phase3Assembler
     config = json.loads((directory / "settings.json").read_text(encoding="utf-8"))
     acceptance = acceptance_context(config.get("outcome_deviation"), config.get("prompt_language", "en"))
-    cache = Path(config["cache_dir"])
-    cache.mkdir(parents=True, exist_ok=True)
     usage = Usage()
     metrics, outputs = [], {}
     stream = sys.stdout
@@ -137,9 +154,8 @@ async def run(directory):
             current_progress = start
             log_event("engine.stage_started", stage=key)
             event(name, start)
-            cache_name = key + ("-json" if config.get("cluster_json_mode") else "-text") if key == "phase1" else key
             stage_config = {"base_url": config["base_url"], "model": config["model"], "api_key": os.environ["OPENAI_API_KEY"],
-                            "cache_url": str(cache / (cache_name + ".pkl")), "max_tokens": config["max_tokens"],
+                            "cache_url": "disabled", "max_tokens": config["max_tokens"],
                             "llm_concurrency": config["llm_concurrency"], "llm_timeout_seconds": config["timeout"]}
             if os.getenv(WORKSPACE_ENV):
                 # Upstream wall-clock timers include time spent waiting for an

@@ -1,4 +1,5 @@
 import type {ReactNode} from 'react'
+import StopTask,{type TaskTarget} from './StopTask'
 import ActionMenu from '../../components/ActionMenu'
 import {Workflow, ArrowLeft, Copy, Download, ListChecks, Plus, ScanSearch, Sparkles, Lightbulb} from 'lucide-react'
 import DeleteRecord from '../../components/DeleteRecord'
@@ -44,12 +45,14 @@ export function NewTask({fromSelection,diagnosisBlock,disabled}:{
   </ActionMenu>
 }
 
-export function TaskActions({kind,id,name,blocked,exportUrl,primary}:{
-  kind:TaskKind;id:string;name:string;blocked?:string;exportUrl?:string;primary?:ReactNode
+export function TaskActions({kind,task,blocked,exportUrl,primary}:{
+  kind:TaskKind;task:TaskTarget;blocked?:string;exportUrl?:string;primary?:ReactNode
 }) {
   const {go}=useWorkspace()
+  const {id,name}=task
   return <div className="ws-actions">
     {primary}
+    <StopTask task={task}/>
     <ActionMenu label="更多任务操作" caption="更多">
       <CopyTask kind={kind} id={id}/>
       {exportUrl?<a href={exportUrl} download={kind==='improvement'||kind==='discovery'?kind+'-'+id+'.json':true}>

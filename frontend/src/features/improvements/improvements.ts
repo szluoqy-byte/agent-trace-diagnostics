@@ -5,7 +5,7 @@ import type {Publication,Plan} from '../discovery/release'
 import type {AdviceRef} from '../discovery/navigation'
 import type {ReviewReason} from '../../types'
 
-export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
+export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled' | 'insufficient'
 export const sources = {raw:'原始轨迹', confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 建议复核'}
 export const pendingInScope = (row:ScopeRecord) => !row.reason && row.source!=='raw' && !!row.review_reasons?.length
 export const exclusions: Record<string,string> = {
@@ -15,7 +15,7 @@ export const exclusions: Record<string,string> = {
   business_outdated:'业务结果或偏差说明已更新，待重新分析',
 }
 export const statusLabels:Record<ImprovementStatus,string> = {
-  draft:'草稿', queued:'排队中', running:'生成中', completed:'已完成', partial:'部分完成', failed:'生成失败', insufficient:'可用证据不足',
+  draft:'草稿', queued:'排队中', running:'生成中', completed:'已完成', partial:'部分完成', failed:'生成失败', cancelled:'已终止', insufficient:'可用证据不足',
 }
 export const active = (status:ImprovementStatus) => status==='queued' || status==='running'
 
@@ -45,7 +45,7 @@ export type CallEvidence = {
 export type ProblemGroup = {call_evidence?:CallEvidence[];issue_key?:string; id:string; label:string; basis?:string; individual_check?:{reason:string}; verification?:{kind?:'behavior';control_count?:number;checked:number;trigger:string;behavior:string;intervention:string;reason:string}; priority:Priority; member_ids:string[]; representative_ids:string[]}
 type Suggestion = {group_id?:string; priority:Priority; problem:string; change:string; verification:string; evidence_ids:string[]; trace_count:number}
 type GroupResult = {
-  status:'completed'|'partial'|'failed'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean
+  status:'completed'|'partial'|'failed'|'cancelled'; suggestions?:Suggestion[]; error?:string; discarded?:number; retrying?:boolean
   objections?:{ids:string[];kind?:'individual';reason:string;conflict:boolean}[]
   groups?:ProblemGroup[]; unassigned_ids?:string[]; failed_ids?:string[]
   failed_group_ids?:string[]; insufficient_group_ids?:string[]
@@ -59,7 +59,7 @@ export type Preview = Counts & {
   agents:{key:string; name:string; agent_version?:string; versions?:string[]; count:number; human:number; sampled?:number}[]
 }
 export type Improvement = {
-  id:string; name:string; status:ImprovementStatus; model:string; created_at:string; error?:string
+  id:string; name:string; full_parent_id?:string; status:ImprovementStatus; model:string; created_at:string; error?:string
   run_id?:string|null; kind?:'discovery'|'improvement'; has_discovery?:boolean
   publication?:Publication;advice?:Record<string,AdviceRef>
   config:{model_connection_id?:string;prompt_language?:string; timeout?:number; max_tokens?:number; max_retries?:number}

@@ -112,3 +112,26 @@ it('explains missing historical evidence and preserves access to retry a failed 
   expect(panel().getByRole('alert').textContent).toContain('归组服务超时')
   expect(panel().getByRole('button',{name:'重试当前阶段'})).toBeTruthy()
 })
+
+it('ends a waiting full analysis without selecting issues or resuming the workflow',async()=>{
+  report.status=report.steps[2].status='waiting'
+  report.stage=2
+  report.selected=[]
+  report.suggestions=[]
+  report.steps[3].status='pending'
+  report.steps[3].children=[]
+  vi.mocked(post).mockImplementationOnce(async()=>{
+    report={...report,status:'cancelled',steps:report.steps.map((value,i)=>i<2?value:
+      {...value,status:i===2?'cancelled':'skipped'})}
+    return {status:'cancelled'}
+  })
+  render(<App/>)
+  fireEvent.click(await screen.findByRole('button',{name:'终止完整分析'}))
+  fireEvent.click(screen.getByRole('button',{name:'确认终止'}))
+  await screen.findByRole('link',{name:'重新发起分析'})
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledWith('/tasks/full-id/cancel')
+  expect(screen.queryByRole('button',{name:/终止|继续|重试|恢复/})).toBeNull()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(panel().getByText('重复提交')).toBeTruthy()
+})

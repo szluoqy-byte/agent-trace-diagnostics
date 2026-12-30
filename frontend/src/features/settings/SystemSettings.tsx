@@ -6,15 +6,12 @@ import {api, post, put} from '../../api'
 import {Dialog} from '../../components/Dialog'
 import Tabs from '../../components/Tabs'
 import {Badge, useResource, useWorkspace} from '../../workspace'
-import CacheSettings from './CacheSettings'
 
 const settingsTabs = [
   {id:'diagnosis', label:'诊断分析模型配置'},
   {id:'playground', label:'Playground 模型配置'},
-  {id:'cache', label:'缓存管理'},
 ] as const
 type SettingsTab = typeof settingsTabs[number]['id']
-type ModelPurpose = Exclude<SettingsTab, 'cache'>
 
 const runtimeFields = [
   {id:'concurrency', label:'轨迹并发上限', min:1, max:8, help:'同时处理的诊断作业数量。'},
@@ -46,7 +43,7 @@ interface TestResult {
   message: string
 }
 
-function modelPath(purpose: ModelPurpose, suffix = '') {
+function modelPath(purpose: SettingsTab, suffix = '') {
   return '/model-configurations' + suffix + (purpose === 'playground' ? '?purpose=playground' : '')
 }
 
@@ -68,7 +65,7 @@ function runtimePayload(value: RuntimeDraft) {
   }
 }
 
-export default function SystemSettings({onBack, initialPurpose = 'diagnosis'}: {onBack?: () => void; initialPurpose?: ModelPurpose}) {
+export default function SystemSettings({onBack, initialPurpose = 'diagnosis'}: {onBack?: () => void; initialPurpose?: SettingsTab}) {
   const [tab, setTab] = useState<SettingsTab>(initialPurpose)
   return <>
     <div className="ws-heading">
@@ -79,12 +76,12 @@ export default function SystemSettings({onBack, initialPurpose = 'diagnosis'}: {
       items={[...settingsTabs]} active={tab} onChange={id=>setTab(id as SettingsTab)}/>
     <div key={tab} className="ws-settings-body ws-content-scroll" role="tabpanel"
       id={`settings-model-panel-${tab}`} aria-labelledby={`settings-model-tab-${tab}`}>
-      {tab === 'cache' ? <CacheSettings/> : <ModelConfigurations purpose={tab}/>}
+      <ModelConfigurations purpose={tab}/>
     </div>
   </>
 }
 
-function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
+function ModelConfigurations({purpose}: {purpose:SettingsTab}) {
   const {version, busy, action, refresh} = useWorkspace()
   const {data, error} = useResource<{items:ModelConfiguration[]; runtime_defaults?:RuntimeSettings}>(modelPath(purpose), version)
   const [editing, setEditing] = useState<ModelConfiguration | 'new' | null>(null)
@@ -178,7 +175,7 @@ function ModelConfigurations({purpose}: {purpose:ModelPurpose}) {
 }
 
 function SavedModelForm({purpose, id, defaults, onClose}: {
-  purpose:ModelPurpose; id:string; defaults?:RuntimeSettings; onClose:()=>void
+  purpose:SettingsTab; id:string; defaults?:RuntimeSettings; onClose:()=>void
 }) {
   const [attempt, setAttempt] = useState(0)
   const {data, error} = useResource<ModelConfiguration>(modelPath(purpose, `/${id}`), attempt)
@@ -275,7 +272,7 @@ function parseRequestParameters(text:string): Record<string, unknown> {
 }
 
 function ModelConfigurationForm({purpose, first, configuration, defaults, onClose}: {
-  purpose:ModelPurpose; first:boolean; configuration?:ModelConfiguration; defaults?:RuntimeSettings; onClose:()=>void
+  purpose:SettingsTab; first:boolean; configuration?:ModelConfiguration; defaults?:RuntimeSettings; onClose:()=>void
 }) {
   const {busy, action, config} = useWorkspace()
   const diagnosis = purpose === 'diagnosis'

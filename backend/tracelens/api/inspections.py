@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from pydantic import Field, model_validator
 
 from tracelens.api.records import require_trace
+from tracelens.storage.cancellation import with_parent
 from tracelens.contracts import Contract
 from tracelens.diagnosis import inspection
 from tracelens.model_runtime.execution import run_settings, selected_execution, snapshot
@@ -95,7 +96,7 @@ def register_inspections(router, store, settings, checked):
         report = store.inspection_detail(task_id)
         if not report:
             raise HTTPException(404, '结果质检任务不存在。')
-        return report
+        return with_parent(store, report)
 
     @router.post('/inspection-tasks/{task_id}/start')
     def start(task_id: str, body: InspectionStart | None = None):

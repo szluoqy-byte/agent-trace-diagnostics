@@ -10,7 +10,7 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 | --- | --- | --- |
 | Stage A · 多粒度压缩 | 按步骤生成 `th1`、`th2` 和 `th3`。短消息和部分机器输出可按上游规则跳过模型压缩。 | **沿用。** 按原生 `compress_role` 进入压缩流程。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_a_diagnosis.py) |
 | Stage B · 错误触发 | 按 `judgable` 筛选，用当前步与不同粒度的历史识别错误承诺，输出错误引文及冲突依据。 | **沿用。** 当前步优先 `th1`，历史消息按压缩角色和距离选取。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_b_per_step.py) |
-| C Phase 1 · 错误实例聚类 | 按被违反的对象将多个触发归入错误实例，输出实例与触发的关联。 | **沿用。** 工作台默认用普通文本，可启用上游强制 JSON 开关。两种模式各自使用阶段缓存。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_c_phase1_cluster.py) |
+| C Phase 1 · 错误实例聚类 | 按被违反的对象将多个触发归入错误实例，输出实例与触发的关联。 | **沿用。** 工作台默认用普通文本，可启用上游强制 JSON 开关。两种模式都直接执行当前阶段。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_c_phase1_cluster.py) |
 | C Phase 2 · 错误生命周期 | 逐实例判断承诺强度、有效起点、修复状态和终局影响。 | **沿用。** 修复状态及引用交给后续组装和报告投影。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_c_phase2_state.py) |
 | C Phase 3 · 关键失败归因 | 组织终局相关候选，以 LLM 裁决和机械回退选出关键步骤，允许候选外的合法步骤。 | **沿用。** 上游最终结论随报告保存。 [阶段源码](../../backend/tracelens/_vendor/trajdebug/detector/stage_c_phase3_assemble.py) |
 
@@ -18,7 +18,7 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 ## 新增的事后验收上下文
 
-失败轨迹填写偏差说明后，运行器在 Stage B 触发检测与 C Phase 3 关键归因的已有模型请求中附加独立验收段落。说明用于确定需要解释的偏差，触发和归因仍依赖原有步骤及原文。压缩、聚类和生命周期阶段继续消费上游输入和产物。说明随正式报告保存并参与阶段缓存区分。 [TrajDebug 工作进程](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [公共输入](shared.md#2-任务分流与分析输入)
+失败轨迹填写偏差说明后，运行器在 Stage B 触发检测与 C Phase 3 关键归因的已有模型请求中附加独立验收段落。说明用于确定需要解释的偏差，触发和归因仍依赖原有步骤及原文。压缩、聚类和生命周期阶段继续消费上游输入和产物。说明随正式报告保存。 [TrajDebug 工作进程](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [公共输入](shared.md#2-任务分流与分析输入)
 
 ## 新增的报告后处理
 
@@ -64,11 +64,11 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 **改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** Stage A 前，`to_unified` 将本轮请求写入 `task_description`。预加载的历史助手消息保留原文并标记 `judgable=false`，避免把先前轮次当成本轮失败步骤。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)
 
-**新增 · 线性历史检查。** 进入失败分支后，[公共入口](../../backend/tracelens/diagnosis/input.py)在准备证据和查询缓存前检查能否还原串行历史。若来源只提供调用索引，直接说明限制，不把索引当作模型对话。检查不调用模型。
+**新增 · 线性历史检查。** 进入失败分支后，[公共入口](../../backend/tracelens/diagnosis/input.py)在准备证据前检查能否还原串行历史。若来源只提供调用索引，直接说明限制，不把索引当作模型对话。检查不调用模型。
 
 **改造 · 原生输入转换。** Stage A 前由 [TrajDebug-S 输入适配器](../../backend/tracelens/diagnosis/engines/trajdebug/input.py) 调用 `to_unified`，将可见任务和消息转为上游 Unified，按白名单保留步骤、角色、正文、名称及判定和压缩标记。仅本引擎构造 `reward` 与空 `annotation`，校验接入轨迹的原生格式。旧评测脚本可继续使用原导入路径。转换不调用模型。[隔离与兼容性验证](../../backend/tests/test_engine_inputs.py)
 
-**改造 · 压缩视图回查与关键步骤约束。** 兼容消息保留 `compress_role` 和 `judgable` 提示。Stage B 的引文回查在本引擎按焦点距离与压缩标记还原当时可见的视图，例如历史 OTel 工具结果优先使用 `th3`。报告投影和人工复核共用 `can_attribute`，排除用户消息及明确不可判定的步骤。规则仅用于本引擎，沿用原有模型输出和阶段缓存。[报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) · [引文回归](../../backend/tests/test_citation_views.py) · [引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
+**改造 · 压缩视图回查与关键步骤约束。** 兼容消息保留 `compress_role` 和 `judgable` 提示。Stage B 的引文回查在本引擎按焦点距离与压缩标记还原当时可见的视图，例如历史 OTel 工具结果优先使用 `th3`。报告投影和人工复核共用 `can_attribute`，排除用户消息及明确不可判定的步骤。规则仅用于本引擎，沿用本次运行的模型输出。[报告投影](../../backend/tracelens/diagnosis/engines/trajdebug/report.py) · [引文回归](../../backend/tests/test_citation_views.py) · [引擎边界验证](../../backend/tests/test_diagnosis_boundaries.py)
 
 Langfuse 复用[公共观测映射](shared.md#各来源的诊断正文)，无额外模型调用。Stage A 前通过 `to_unified` 核对消息数与步骤顺序。采集的历史消息只作上下文，工具执行结果单独成步。[回归验证](../../backend/tests/test_langfuse.py)
 
@@ -85,7 +85,7 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额�
 [复核原因](../../backend/tracelens/diagnosis/review_policy.py)读取已保存的触发点和实例生命周期证据，区分仅匹配压缩文本和缺少该步引用。当前综合结论只检查最终步骤的引文是否有效。旧版分级综合仍可查看各路引用缺口。其他引擎或综合分析在同一步有可核验原文时仍可参与共性问题归组。[纳入回归](../../backend/tests/test_discovery.py)
 
 - **Phase 3 后的详情展示。** [TrajDebug-S 详情](../../frontend/src/features/diagnosis/TrajDebugDetails.tsx)按归因结果的 `critical_instance_id` 关联错误实例，再按 `trigger_ids` 对照错误行为与约束，优先展示同一步的触发点。显示有效起点、修复、终局关联及状态证据。只有 `llm_pick` 步骤与投影结果一致时才补充原生失败模式和判断依据。未关联实例时保留未确定状态。中文类别保留原始分类码。此处只读已保存结果，无额外模型调用。[实例与引用回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx) · [复核与起点回归](../../frontend/src/features/diagnosis/Inspector.test.tsx)
-- 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。已保存的历史 TrajDebug 单路反馈可从原诊断报告查看及导出。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与缓存](shared.md#3-引擎运行) · [反馈流程](../feedback.md)
-- **改造 · 五阶段请求保护。** [隔离适配层](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在上游生成函数和模型接口之间接入[公共请求层](shared.md#3-引擎运行)。认证失败、网络重试耗尽或永久请求错误会阻止当前运行的后续传输，避免上游解析循环放大网络重试。明确拒绝上下文或输出预留时，可用较低预留重发同一份消息。输出预算受本次任务配置约束。截断、空内容、拒答和过滤结果不写入生成缓存。阶段最终仍有空结果时保留失败记录，其他独立引擎继续运行。[五阶段回归](../../backend/tests/test_trajdebug.py) · [认证失败回归](../../backend/tests/test_workflow_resilience.py)
+- 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。[工作进程](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在构造上游模型前禁用阶段缓存，保留官方源码和各阶段模型触发条件。重复执行使用新的运行目录。终止时运行器回收子进程。[重复执行和终止验证](../../backend/tests/test_trajdebug.py)已保存的历史 TrajDebug 单路反馈可从原诊断报告查看及导出。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与任务执行](shared.md#3-引擎运行) · [反馈流程](../feedback.md)
+- **改造 · 五阶段请求保护。** [隔离适配层](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在上游生成函数和模型接口之间接入[公共请求层](shared.md#3-引擎运行)。认证失败、网络重试耗尽或永久请求错误会阻止当前运行的后续传输，避免上游解析循环放大网络重试。明确拒绝上下文或输出预留时，可用较低预留重发同一份消息。输出预算受本次任务配置约束。截断、空内容、拒答和过滤结果不作为有效输出。阶段最终仍有空结果时保留失败记录，其他独立引擎继续运行。[五阶段回归](../../backend/tests/test_trajdebug.py) · [认证失败回归](../../backend/tests/test_workflow_resilience.py)
 - **改造 · 模型超时边界。** 工作台的 Phase 1–3 由 HTTP 客户端控制请求超时，公共层的并发排队和临时限流等候可以跨过原先的阶段计时器，随后继续同一次模型调用。 [阶段执行](../../backend/tracelens/diagnosis/engines/trajdebug/worker.py) · [跨引擎限流回归](../../backend/tests/test_model_rate_limit.py)
 - 无效关键步回指在 200 条 RSI 精简版记录中改善了训练集和开发集命中，留出集、跨域集命中持平。GDEClaw 输入压缩与去重有本地回归记录，尚无对应的真实模型准确率复测结果。离线试验和未采用项见维护日志。 [优化与回滚记录](../algorithm-optimization-log.md) · [RSI 评分口径](../rsi-evaluation.md) · [阶段回归](../../backend/tests/test_trajdebug.py) · [归档回归](../../backend/tests/test_gdeclaw_archive.py)

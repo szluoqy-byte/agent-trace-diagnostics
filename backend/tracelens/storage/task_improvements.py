@@ -174,7 +174,7 @@ class TaskImprovementStore:
             if result['kind'] == 'discovery':
                 for outcome in result['results'].values():
                     outcome.pop('_discovery', None)
-                if result['status'] in ('failed', 'partial', 'running'):
+                if result['status'] in ('failed', 'partial', 'running', 'cancelled'):
                     discovery_raw.materialize(result['snapshot'], result['results'], partial=True)
                 result['publication'] = releases.publication(db, task_id, result['snapshot'], result['results'])
                 from tracelens.quality.call_evidence import for_report
@@ -320,6 +320,7 @@ class TaskImprovementStore:
                             db.execute('UPDATE task_improvements SET snapshot=?,results=? WHERE id=?',
                                        (json.dumps(scope, ensure_ascii=False), json.dumps(results, ensure_ascii=False), report_id))
                         releases.finish(db, report_id, scope, results)
+            return bool(updated.rowcount)
 
     @staticmethod
     def _improvement_record(row):
@@ -327,4 +328,9 @@ class TaskImprovementStore:
         for field in ('snapshot', 'results', 'config'):
             if field in record:
                 record[field] = json.loads(record[field])
+        if record.get('status') == 'cancelled':
+            for result in record.get('results', {}).values():
+                result.pop('retrying', None)
+                if result.get('status') == 'pending':
+                    result['status'] = 'cancelled'
         return record

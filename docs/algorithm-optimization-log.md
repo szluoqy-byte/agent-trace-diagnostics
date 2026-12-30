@@ -17,6 +17,12 @@
 
 ## 已采用的修改
 
+### 五阶段按本轮输入独立执行（2026-12-30）
+
+- [运行器](../backend/tracelens/diagnosis/engines/trajdebug/runner.py)保留每轮输入和产物。[隔离适配层](../backend/tracelens/diagnosis/engines/trajdebug/worker.py)在 Stage A 前关闭各阶段上游响应缓存。[根因核对](../backend/tracelens/diagnosis/root_runtime.py)仅合并单次诊断内完全相同的请求。官方代码、提示词和根因选择规则保持原样。
+- [本地协议替身验证](../backend/tests/test_trajdebug.py)中，流式和非流式均对同一轨迹连续运行两次。每次经过五阶段、发出 7 个请求，均定位到步骤 3，未生成阶段缓存。另验证终止会回收隔离进程。该验证不衡量真实模型准确率。
+- 重复诊断会增加模型用量。若阶段缺失、产物不完整或真实请求计数异常，可回退运行器与隔离适配层，使用独立测试目录复验，避免旧响应影响结果。
+
 ### 2026-12-30　诊断结论状态与复核建议
 
 - **范围。** TrajDebug-S 与另外两路共用[结论投影](../backend/tracelens/diagnosis/review_policy.py)。不改五阶段、提示词、R107 选步及模型请求。单路和补查结果可用执行证据佐证，实际冲突仍提示复核。

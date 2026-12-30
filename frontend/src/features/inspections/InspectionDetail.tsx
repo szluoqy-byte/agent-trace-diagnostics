@@ -88,7 +88,7 @@ function matches(item:InspectionItem, filter:string) {
   const draft=item.result?.inspection.assessment
   if(filter==='conflicts')return draft?.conflict
   if(filter.startsWith('suggested_'))return draft&&!draft.conflict&&filter==='suggested_'+draft.outcome
-  if(filter==='failed')return item.status==='failed'
+  if(filter==='failed'||filter==='cancelled')return item.status===filter
   return filter==='all'||item.result?.inspection.status===filter
 }
 
@@ -149,10 +149,10 @@ function InspectionQueue({task,params}:{task:InspectionTask;params:URLSearchPara
             onClick={()=>openLibraryTask(new URLSearchParams(),accepted.map(outcomeTarget),location.hash.slice(1),id)}>
             {accepted.length===adopted.length?'诊断已采纳的':'诊断剩余'} {accepted.length} 条</button>:null}
           {draft?<button className="primary" disabled={busy} onClick={()=>setStarting(true)}><Play size={15}/>启动结果质检</button>:null}
-          {counts.failed>0&&!active?<button className="secondary" disabled={busy}
+          {counts.failed>0&&!active&&status!=='cancelled'?<button className="secondary" disabled={busy}
             onClick={()=>void action(()=>post(apiPath(id)+'/retry'),'已重新检查失败项的质检范围')}>
             <RotateCcw size={15}/>重试失败项</button>:null}
-          <TaskActions kind="inspection" id={id} name={name} blocked={active?'质检正在处理，结束后可删除。':undefined}
+          <TaskActions kind="inspection" task={task} blocked={active?'质检正在处理，结束后可删除。':undefined}
             exportUrl={draft?undefined:'/api'+apiPath(id)+'/export'}/>
         </div>
       </div>

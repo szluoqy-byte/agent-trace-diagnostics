@@ -225,13 +225,14 @@ def test_segment_checkpoint_is_private_and_durable_before_completion(work, monke
     save = store.update_task_improvement
 
     def record(task_id, results, **options):
-        save(task_id, results, **options)
+        updated = save(task_id, results, **options)
         if options.get('status', 'running') == 'running':
             with store.connect() as db:
                 row = db.execute('SELECT results FROM task_improvements WHERE id=?', (task_id,)).fetchone()
                 value = next(iter(json.loads(row[0]).values()))
                 if '_discovery' in value:
                     marks.append(value)
+        return updated
 
     monkeypatch.setattr(store, 'update_task_improvement', record)
     state['extra_request_reply'] = lambda *_: {'traces': [{'id': 'T1', 'findings': []}]}

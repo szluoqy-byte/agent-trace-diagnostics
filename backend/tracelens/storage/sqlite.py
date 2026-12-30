@@ -270,7 +270,9 @@ class Store(FullAnalysisStore, VersionStore, TaskStore, TaskImprovementStore, In
             fields["result"] = json.dumps(fields["result"], ensure_ascii=False)
         fields["updated_at"] = now()
         with self.connect() as db:
-            db.execute("UPDATE jobs SET " + ", ".join(f"{key}=?" for key in fields) + " WHERE id=?", (*fields.values(), job_id))
+            changed = db.execute("UPDATE jobs SET " + ", ".join(f"{key}=?" for key in fields)
+                                 + " WHERE id=? AND status!='cancelled'", (*fields.values(), job_id))
+            return bool(changed.rowcount)
 
     def recover(self, *, resume=False):
         # Only the queue holding the workspace lock may automatically re-enqueue.

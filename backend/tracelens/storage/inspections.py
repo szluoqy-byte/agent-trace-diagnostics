@@ -144,12 +144,14 @@ def _summary(rows):
         status = 'draft'
     elif counts['running'] or counts['queued']:
         status = 'queued' if counts['queued'] == counts['included'] else 'running'
+    elif counts['cancelled']:
+        status = 'cancelled'
     elif counts['failed']:
         status = 'partial' if counts['completed'] else 'failed'
     else:
         status = 'completed'
     agents = dict.fromkeys(r['agent_name'] for r in rows if r['agent_name'])
-    keys = ('draft', 'queued', 'running', 'failed', 'completed', 'total', 'included', 'skipped', 'reviewed', 'review_pending',
+    keys = ('draft', 'queued', 'running', 'failed', 'cancelled', 'completed', 'total', 'included', 'skipped', 'reviewed', 'review_pending',
             'confirmed', 'rejected', 'risk', 'clear', 'insufficient', 'assessed', 'suggested_succeeded',
             'suggested_failed', 'suggested_unknown', 'conflicts', 'ready_to_adopt', 'adopted', 'modified', 'deferred')
     return {'counts': {k: counts[k] for k in keys}, 'status': status, 'input_count': len(rows),

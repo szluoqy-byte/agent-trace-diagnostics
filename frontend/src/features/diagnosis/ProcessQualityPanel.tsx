@@ -114,7 +114,7 @@ function RecoveryResults({recovery,onJump}: {recovery:ProcessQuality['recovery']
 export default function ProcessQualityPanel({job,onJump}: {
   job:Job; onJump:(e:Evidence)=>void
 }) {
-  const quality = job.result?.process_quality
+  const quality = job.status === 'cancelled' ? undefined : job.result?.process_quality
   const efficiency = quality?.efficiency
   const recovery = quality?.recovery
   const candidates = efficiency?.candidate_calls ?? (efficiency?.model_unassessed != null
@@ -151,8 +151,8 @@ export default function ProcessQualityPanel({job,onJump}: {
           <RecoveryResults key={job.id} recovery={recovery} onJump={onJump}/>
         </section>
       </> : <div className="empty inspector-empty">
-        <h3>{job.status === 'failed' ? '过程评估失败' : job.status === 'queued' ? '等待过程评估' : '正在进行过程评估'}</h3>
-        <p>{job.error || (job.status === 'queued' ? '评估开始后将核对已采集的工具调用。' : '正在核对已采集的工具调用。')}</p>
+        <h3>{job.status === 'cancelled' ? '本次过程评估已终止' : job.status === 'failed' ? '过程评估失败' : job.status === 'queued' ? '等待过程评估' : '正在进行过程评估'}</h3>
+        {job.status !== 'cancelled' && <p>{job.error || (job.status === 'queued' ? '评估开始后将核对已采集的工具调用。' : '正在核对已采集的工具调用。')}</p>}
       </div>}
     </div>
   </section>

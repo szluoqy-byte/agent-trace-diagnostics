@@ -17,11 +17,11 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 在生成评估批次之前，`gdeclaw-tool-evidence-v6` 优先保留异常和同一 Agent 的后续动作。其余名额按入参和结果是否齐备分组，先取完整组。每组约一半名额保留连续的早期调用，便于核对相邻重试，其余沿剩余序列等距取样，兼顾收尾动作。若异常已占满预算，尾部覆盖不作保证。采样本身不调用模型，实际评估请求数取决于可用正文和组批结果。
 
-工具结果去掉已识别的采集时间和文本块 ID，保留工具调用 ID、业务字段和执行信号。未读取、超长、不可用及模型未核验仍分别统计。工具证据版本参与缓存键。 [工具选择与证据](../../backend/tracelens/diagnosis/engines/trace/evidence.py) · [实测与限制](../gdeclaw-evidence-review.md)
+工具结果去掉已识别的采集时间和文本块 ID，保留工具调用 ID、业务字段和执行信号。未读取、超长、不可用及模型未核验仍分别统计。每次运行按当前规则准备工具证据。 [工具选择与证据](../../backend/tracelens/diagnosis/engines/trace/evidence.py) · [实测与限制](../gdeclaw-evidence-review.md)
 
 ## 新增的交付与评估核验
 
-**新增 · 动态拆分。** [批次评估](../../backend/tracelens/diagnosis/engines/trace/assessment.py)在初次评估或纠正收到上下文超限，或多对象结果被截断时，对剩余候选二分重发。单个异常与其后续参考调用作为同一对象保留。单对象输入仍超限时跳过该对象并继续其他批次。未评估数量继续写入 `model_unassessed`，受影响的维度不生成完整分数，报告不进入结果缓存。一项有效结论也未获得时明确失败。[拆分和覆盖回归](../../backend/tests/test_workflow_resilience.py)
+**新增 · 动态拆分。** [批次评估](../../backend/tracelens/diagnosis/engines/trace/assessment.py)在初次评估或纠正收到上下文超限，或多对象结果被截断时，对剩余候选二分重发。单个异常与其后续参考调用作为同一对象保留。单对象输入仍超限时跳过该对象并继续其他批次。未评估数量继续写入 `model_unassessed`，受影响的维度不生成完整分数。一项有效结论也未获得时明确失败。[拆分和覆盖回归](../../backend/tests/test_workflow_resilience.py)
 
 | 新增步骤 | 处理方式 | 模型调用 |
 | --- | --- | --- |
@@ -46,11 +46,12 @@ TRACE-S 对业务成功轨迹评估执行效率与异常恢复，独立于 Fast�
 
 **新增 · 非线性来源核验。** 在[选取交付和构建恢复候选](../../backend/tracelens/trajectories/span_quality.py)前读取[统一执行模型](../trajectory-dsl.md)。OTel 出现并发分支、历史改写、多个输出候选或缺失对话时，交付只接受能覆盖本次相关调用且输出唯一的根 Agent。独立分支或多个未选定输出分别标为 `ambiguous_scope` 和 `ambiguous_output`。缺少可核验交付时不评估冗余，仍保留工具异常。恢复只关联有相同直接父调用且时间不重叠的后续工具。DeepAgent 使用带有两处来源的观察事件，不增加虚构的工具 span。GDEClaw 使用事件序号与调用生命周期关联。上述步骤在请求模型前完成，不增加模型请求。
 
-原有串行样本的提示词、计分方法和调用引用保持兼容。三个平台引擎共用的结果缓存版本见[公共运行层](shared.md#3-引擎运行)。验证覆盖工具报文与执行信号分离、回复所属轮次、交付回退限制、恢复候选、引用位置，以及新格式无时间戳时的步骤排序。 [来源扩展回归](../../backend/tests/test_adapter_registry.py) · [过程证据回归](../../backend/tests/test_trace_quality.py) · [DeepAgent 回归](../../backend/tests/test_deepagent.py) · [OTel 回归](../../backend/tests/test_otel_genai.py) · [样本验证](../diagnostic-content-review.md)
+原有串行样本的提示词、计分方法和调用引用保持兼容。每轮独立执行的规则见[公共运行层](shared.md#3-引擎运行)。验证覆盖工具报文与执行信号分离、回复所属轮次、交付回退限制、恢复候选、引用位置，以及新格式无时间戳时的步骤排序。 [来源扩展回归](../../backend/tests/test_adapter_registry.py) · [过程证据回归](../../backend/tests/test_trace_quality.py) · [DeepAgent 回归](../../backend/tests/test_deepagent.py) · [OTel 回归](../../backend/tests/test_otel_genai.py) · [样本验证](../diagnostic-content-review.md)
 
 ## 运行、结果与验证
 
 [质量看板](../../backend/tracelens/quality/projection.py)在读取报告时仅汇总已完成且有得分的工具效率和异常恢复维度，分别显示覆盖数。缺少评估不补零，不改变 TRACE-S 的判分或模型请求。[覆盖口径测试](../../backend/tests/test_quality.py)
 
-- `trace-s-v8` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。模型失败造成的部分报告不复用结果缓存，采样覆盖不足且计划内评估完成的报告仍可缓存。交付回归覆盖累积快照、外置消息块、受控模型回退、跨轮和后续工具活动。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
+- `trace-s-v8` 使用中英文 v3 提示词，要求模型按可见片段取证。小批证据可一次评估两个维度。模型每次生成的输出上限取任务上限与 4096 的较小值。每次评估按本轮输入和覆盖范围独立生成报告。[重复执行回归](../../backend/tests/test_engine_cache.py)
+- 交付回归覆盖累积快照、外置消息块、受控模型回退、跨轮和后续工具活动。 [评估提示词](../../backend/tracelens/diagnosis/engines/trace/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行) · [输入回归](../../backend/tests/test_gdeclaw_archive.py)
 - 回归覆盖档位边界、1021 步合成长轨迹的定向补评，以及 114 次调用的 GDEClaw 归档。归档测试核对读取 64 次正文、完整保留可装入批次的长报文、解析有效引用，以及区分缺失引用和超预算正文。 [过程评估回归](../../backend/tests/test_trace_quality.py) · [GDEClaw ZIP 回归](../../backend/tests/test_gdeclaw_archive.py)

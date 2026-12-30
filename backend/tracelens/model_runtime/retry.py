@@ -24,7 +24,7 @@ def retryable_error(exc):
 
 
 def check_completion(response):
-    """Reject broken HTTP 200 envelopes before SDK decoding or caching.
+    """Reject broken HTTP 200 envelopes before SDK decoding.
 
     Empty answers, refusals and output truncation inside a valid completion
     belong to the individual stages, which have their own repair rules.

@@ -1,6 +1,5 @@
-"""Bounded review requests, cache accounting and publication of the R107 decision."""
+"""Bounded review requests, usage accounting and publication of the R107 decision."""
 
-import asyncio
 import hashlib
 import json
 from dataclasses import asdict
@@ -8,9 +7,8 @@ from time import monotonic
 
 from tracelens.evaluation import event_explanation, event_review, step_review
 from tracelens.observability import log_event, log_exception, log_scope
-from tracelens.storage.engine_cache import cache_directory, read_engine_report, write_engine_report
 
-from . import arbitration, caching, lightweight, root_baseline, upstream
+from . import arbitration, lightweight, root_baseline, upstream
 from .evidence import evidence_field, locate_quote, root_evidence, summarize_evidence
 from .modes import MODE_ENGINES
 from .root_input import action_reference, requires_action_quote, review_trace
@@ -47,45 +45,31 @@ def _valid(stage, data):
 class Requests:
     """One response per distinct input, including when several engines need the same explanation."""
 
-    def __init__(self, trace, settings, reports, fresh):
+    def __init__(self, settings, reports):
         self.settings = settings
-        self.fresh = fresh
         self.owner = "agentdebugx" if "agentdebugx" in reports else next(iter(reports))
-        config = {field: getattr(settings, field) for field in (*caching.MODEL_FIELDS, "stream")}
-        self.scope = [root_baseline.VERSION, caching.evidence_digest(trace), config]
         self.answers = {}
         self.failures = []
-        self.usage = dict.fromkeys((*_FIELDS, "calls", "cache_hits"), 0)
+        self.usage = dict.fromkeys((*_FIELDS, "calls"), 0)
 
     async def __call__(self, stage, body):
         body = _localized(self.settings, stage, body)
         owner = "trajdebug" if stage in {"chain", "neutral"} else self.owner
-        key = json.dumps([self.scope, stage, body], ensure_ascii=False, sort_keys=True)
+        key = json.dumps([stage, body], ensure_ascii=False, sort_keys=True)
         digest = hashlib.sha256(key.encode()).hexdigest()
         if digest in self.answers:
             return self.answers[digest]
 
-        path = cache_directory(self.settings.data_dir, owner) / "root-review" / (digest + ".json")
-        cached = None if self.fresh else await asyncio.to_thread(read_engine_report, path)
-        if cached and cached.get("key") == digest and _valid(stage, cached.get("output")):
-            answer = {"status": "done", "output": cached["output"]}
-            self.usage["cache_hits"] += 1
-        else:
-            with log_scope(engine=owner, stage="root_" + stage):
-                answer = await arbitration.complete_once(self.settings, body, step_review.parse)
-            for field in (*_FIELDS, "calls"):
-                self.usage[field] += answer.get(field) or 0
-            if answer.get("status") == "done" and _valid(stage, answer.get("output")):
-                try:
-                    await asyncio.to_thread(write_engine_report, path, {"key": digest, "output": answer["output"]})
-                except (OSError, TypeError, ValueError) as exc:
-                    log_exception("root_review.cache_failed", exc, level="WARNING", stage=stage)
-            else:
-                status = answer.get("status")
-                error = status if status in lightweight.MODEL_FAILURES else "format"
-                self.failures.append({"stage": stage, "error": error})
-                log_event("root_review.rejected", level="WARNING", stage=stage, error_code=error)
-                raise _StopReview
+        with log_scope(engine=owner, stage="root_" + stage):
+            answer = await arbitration.complete_once(self.settings, body, step_review.parse)
+        for field in (*_FIELDS, "calls"):
+            self.usage[field] += answer.get(field) or 0
+        if answer.get("status") != "done" or not _valid(stage, answer.get("output")):
+            status = answer.get("status")
+            error = status if status in lightweight.MODEL_FAILURES else "format"
+            self.failures.append({"stage": stage, "error": error})
+            log_event("root_review.rejected", level="WARNING", stage=stage, error_code=error)
+            raise _StopReview
         self.answers[digest] = answer
         return answer
 
@@ -182,14 +166,14 @@ def _synthesis(trace, settings, mode, result, reports):
     return saved
 
 
-async def refine(trace, settings, reports, *, mode, fresh_cache=False):
+async def refine(trace, settings, reports, *, mode):
     """Return new member views and an optional fixed synthesis. Preserve original reports on failure."""
     if (trace.outcome != "failed" or mode in {"dual", "dual_chief"} or not settings or not settings.ready
             or set(reports) != set(MODE_ENGINES[mode])
             or not all(r.get("official_output") and r.get("attribution") for r in reports.values())):
         return reports, None
     started = monotonic()
-    requests = Requests(trace, settings, reports, fresh_cache)
+    requests = Requests(settings, reports)
     summary = None
     try:
         trace = review_trace(trace)
@@ -214,7 +198,7 @@ async def refine(trace, settings, reports, *, mode, fresh_cache=False):
         summary.update(selection_policy=root_baseline.VERSION, **requests.usage)
     else:
         usage = dict(report.get("usage") or {})
-        for field in (*_FIELDS, "cache_hits"):
+        for field in _FIELDS:
             usage[field] = (usage.get(field) or 0) + requests.usage[field]
         report.update(usage=usage, duration_seconds=(report.get("duration_seconds") or 0) + duration)
     return {**reports, primary: report}, summary

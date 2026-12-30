@@ -97,15 +97,15 @@
 .ws-menu-page .model-settings-heading {align-items:center}
 .ws-menu-page .model-settings-heading p {font-size:var(--ws-body);color:var(--ws-muted);margin:0}
 .ws-menu-page .model-settings-empty {padding:42px 20px;text-align:center;font-size:var(--ws-body);color:var(--ws-muted)}
-.ws-menu-page .model-connection-title h2,.ws-menu-page .cache-settings h2 {font-size:var(--ws-section)}
+.ws-menu-page .model-connection-title h2 {font-size:var(--ws-section)}
 .ws-menu-page .model-connection-details {flex:1}
 .ws-menu-page .model-connection dl {
   grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:8px 18px;margin-top:14px;
   font-size:var(--ws-body);line-height:1.55;
 }
-.ws-menu-page .ws-settings-body :is(dt,.model-connection-details>p,.cache-settings-intro) {
+.ws-menu-page .ws-settings-body :is(dt,.model-connection-details>p) {
   font-size:var(--ws-compact);color:var(--ws-muted);
 }
-.ws-menu-page :is(.model-runtime-summary summary,.model-connection-actions button,.cache-settings button) {
+.ws-menu-page :is(.model-runtime-summary summary,.model-connection-actions button) {
   font-size:var(--ws-compact);
 }

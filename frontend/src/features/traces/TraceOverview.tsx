@@ -129,7 +129,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
           : summary ? <div className="trace-overview-verdict">{rejected&&review?.summary?<strong>已驳回</strong>:null}<p><Brief text={summary} limit={145}/></p></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>
-            <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
+            <p>{job?.status==='cancelled' ? '本次分析已终止。' : job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
               : complete ? '本次分析没有可展示的结论。' : job ? '分析完成后将在这里展示结果。' : '该轨迹尚未分析。'}</p>
           </div>}
         {complete&&!review&&!job.business_outdated&&!job.review_status?

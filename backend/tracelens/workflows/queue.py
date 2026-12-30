@@ -5,6 +5,7 @@ from time import monotonic
 from filelock import FileLock, Timeout
 
 from tracelens.model_runtime import activity
+from tracelens.storage.cancellation import cancelled_items
 from tracelens.storage.recovery import busy, fail_running
 from tracelens.workflows.queue_io import storage_call
 from tracelens.evaluation.demo import demo_report
@@ -26,6 +27,7 @@ class JobQueue:
         self.store, self.settings = store, settings
         self.tasks = {}
         self.active_slots = set()
+        self.in_flight = {}
         self.pending_failures = {}
         self.worker_limit = settings.concurrency
         self.started = False
@@ -33,6 +35,7 @@ class JobQueue:
 
     async def start(self):
         self.worker_context = copy_context()
+        self.wakeup = asyncio.Event()
         self.started = True
         self.coordinator = None
         await self.take_ownership()
@@ -63,11 +66,29 @@ class JobQueue:
                 elif any(task.done() for task in self.tasks.values()):
                     await self.apply_settings()
                 if self.owner.is_locked:
+                    await self.interrupt_cancelled()
                     await self.flush_failures()
                     await storage_call(self.store.advance_full_analyses)
             except Exception as exc:
                 log_exception('analysis.coordinator_failed', exc)
-            await asyncio.sleep(0.6)
+            try:
+                await asyncio.wait_for(self.wakeup.wait(), timeout=0.6)
+            except TimeoutError:
+                pass
+            self.wakeup.clear()
+
+    def wake(self):
+        if self.started:
+            self.wakeup.set()
+
+    async def interrupt_cancelled(self):
+        # Snapshot task identities before yielding. Never cancel a replacement worker.
+        active = self.in_flight.copy()
+        if active:
+            for key in await storage_call(cancelled_items, self.store, tuple(active)):
+                item = active[key]
+                if not item.done() and not item.cancelling():
+                    item.cancel()
 
     async def stop(self):
         self.started = False
@@ -126,14 +147,23 @@ class JobQueue:
                     await asyncio.sleep(0.3)
 
     async def execute(self, operation, handle, item):
+        key = (operation, item["id"])
         try:
             async with activity.watch_job(self.settings.data_dir):
-                await self.run_item(operation, handle, item)
+                # Stop only this item. The slot remains available for other tasks.
+                running = asyncio.create_task(self.run_item(operation, handle, item))
+                self.in_flight[key] = running
+                try:
+                    await running
+                finally:
+                    self.in_flight.pop(key, None)
             return
         except asyncio.CancelledError:
             # Leave interrupted rows recoverable until the next owner takes over.
             if not self.started:
                 raise
+            if await storage_call(cancelled_items, self.store, [key]):
+                return
             message = "执行意外中断，请重试。"
         except TimeoutError as exc:
             log_exception("queue.job_stalled", exc, operation=operation, job_id=item["id"])
@@ -160,6 +190,9 @@ class JobQueue:
                 await self.record_failure(operation, ref, message)
 
     async def run_item(self, operation, handle, item):
+        # A stop can commit between the worker claim and registration in in_flight.
+        if await storage_call(cancelled_items, self.store, [(operation, item["id"])]):
+            return
         if CURRENT.get() is None:
             await handle(item)
             return
@@ -212,7 +245,8 @@ class JobQueue:
             activity.progress()
             async with progress_lock:
                 try:
-                    await storage_call(self.store.update, job["id"], stage=stage, progress=value, result=partial)
+                    if not await storage_call(self.store.update, job["id"], stage=stage, progress=value, result=partial):
+                        raise asyncio.CancelledError
                 except Exception as exc:
                     if not busy(exc):
                         raise
@@ -234,13 +268,14 @@ class JobQueue:
                 config = self.store.job_config(job['id']) or {}
                 execution = run_settings(self.store, self.settings, config)
                 mode = config.get("diagnosis_mode", LEGACY_DEFAULT_MODE)
-                fresh = self.store.uses_fresh_diagnosis_cache(job['id'])
                 with log_scope(connection_id=config.get("model_connection_id"), diagnosis_mode=mode,
                                prompt_language=execution.prompt_language):
                     log_event("job.input_ready", step_count=len(trace.messages), outcome=trace.outcome)
-                    report = await diagnose_trace(trace, execution, progress, mode=mode, fresh_cache=fresh)
+                    report = await diagnose_trace(trace, execution, progress, mode=mode)
             stage = "过程评估完成" if report.get("analysis_kind") == PROCESS_QUALITY else "诊断完成"
-            await storage_call(self.store.update, job["id"], status="completed", stage=stage, progress=100, result=report)
+            if not await storage_call(self.store.update, job["id"], status="completed", stage=stage,
+                                      progress=100, result=report):
+                return "cancelled"
         except Exception as exc:
             # Never persist provider payloads, authorization headers, or unknown exception text.
             message = str(exc) if isinstance(exc, ModelError) else "诊断运行失败，请检查服务日志后重试"
@@ -297,7 +332,8 @@ class JobQueue:
                         return
                     results[key] = {'status': 'pending', **progress, 'retrying': True,
                                     'usage': cumulative(progress['usage'])}
-                    await storage_call(self.store.update_task_improvement, report_id, results)
+                    if not await storage_call(self.store.update_task_improvement, report_id, results):
+                        raise asyncio.CancelledError
                     saved_requests, saved_at = current, monotonic()
 
                 try:
@@ -326,11 +362,13 @@ class JobQueue:
                         result = {**result, 'status': 'partial'}
                 result.pop('retrying', None)
                 results[key] = result
-                await storage_call(self.store.update_task_improvement, report_id, results)
+                if not await storage_call(self.store.update_task_improvement, report_id, results):
+                    return 'cancelled'
             completed = sum(result['status'] == 'completed' for result in results.values())
             partial = sum(result['status'] == 'partial' for result in results.values())
             status = 'completed' if completed == len(results) else 'partial' if completed or partial else 'failed'
-            await storage_call(self.store.update_task_improvement, report_id, results, status=status)
+            if not await storage_call(self.store.update_task_improvement, report_id, results, status=status):
+                return 'cancelled'
             log_event("improvement.groups_finished",
                       completed_count=completed, partial_count=partial,
                       failed_count=sum(result['status'] == 'failed' for result in results.values()))

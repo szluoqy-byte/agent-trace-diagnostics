@@ -176,3 +176,10 @@ it('allows the environment model to change mode independently',async()=>{
   fireEvent.click(button('保存配置'))
   await waitFor(()=>expect(put).toHaveBeenCalledWith('/runtime-settings?scope=environment',{...runtime,stream:false}))
 })
+
+it('only exposes model configuration for diagnosis and Playground',async()=>{
+  page('diagnosis',[])
+  await screen.findByRole('button',{name:'添加模型配置'})
+  expect(screen.getAllByRole('tab').map(item=>item.textContent)).toEqual(['诊断分析模型配置','Playground 模型配置'])
+  expect(vi.mocked(api).mock.calls.some(([path])=>path.includes('/cache'))).toBe(false)
+})

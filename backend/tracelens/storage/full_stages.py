@@ -147,10 +147,12 @@ def undo(store, db, parent, trace_id):
 def diagnose(store, db, state, step, name, config, ids):
     rows = list(db.execute(f"""SELECT t.id,json_extract(t.data,'$.outcome') outcome,
         json_extract(t.data,'$.linear_error') unsupported,j.id job_id,j.mode,r.task_id,r.id run_id,
+        json_extract(v.data,'$.decision') decision,
         {outdated_business_sql('j.business_input', 't.data')} outdated
         FROM json_each(?) x JOIN traces t ON t.id=x.value
         LEFT JOIN jobs j ON j.id=({tasks.LATEST_TRACE_RESULT})
-        LEFT JOIN run_attempts a ON a.job_id=j.id LEFT JOIN analysis_runs r ON r.id=a.run_id""", (json.dumps(ids),)))
+        LEFT JOIN run_attempts a ON a.job_id=j.id LEFT JOIN analysis_runs r ON r.id=a.run_id
+        {tasks.LATEST_REVIEW}""", (json.dumps(ids),)))
     state['outcomes'] = dict(Counter(r['outcome'] for r in rows))
     # A reused task can cover other versions, or the result may not belong to any task.
     step['reused_jobs'] = []
@@ -158,7 +160,9 @@ def diagnose(store, db, state, step, name, config, ids):
     for row in rows:
         if row['outcome'] == 'unknown' or (row['unsupported'] and row['outcome'] == 'failed'):
             step['skipped'] += 1
-        elif row['job_id'] and row['mode'] == 'live' and not row['outdated']:
+        elif (row['decision'] in ('confirmed', 'modified', 'rejected') and row['mode'] == 'live'
+              and not row['outdated']):
+            # Keep explicit human decisions. Automatic diagnoses always run on the current engines.
             step['reused'] += 1
             step['reused_jobs'].append(row['job_id'])
             if row['task_id']:
