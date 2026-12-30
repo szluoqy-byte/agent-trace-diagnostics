@@ -11,6 +11,7 @@ from tracelens.model_runtime.chat import chat_completions
 from tracelens.model_runtime.errors import LENGTH_REASONS
 from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from .evidence import evidence_field, root_evidence
+from .input import eligible_step
 
 # These two backends trace data dependencies or an error's lifecycle through the final outcome.
 PROCESS_ENGINES = frozenset({"chief", "trajdebug"})
@@ -60,10 +61,7 @@ def choices(trace, reports):
         return None
 
     def eligible(step):
-        if type(step) is not int or not 0 <= step < len(trace.messages):
-            return False
-        msg = trace.messages[step]
-        return msg.role == "assistant" and msg.judgable is not False and bool(msg.content.strip())
+        return eligible_step(trace, step)
 
     heads = {name: step for name, report in reports.items()
              if eligible(step := (report.get("attribution") or {}).get("critical_step"))}

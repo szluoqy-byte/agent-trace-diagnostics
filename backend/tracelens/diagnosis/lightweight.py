@@ -4,17 +4,27 @@ from dataclasses import asdict
 
 from . import explanation, guarded, upstream
 from .arbitration import complete_once
+from .input import is_root_action
 from .modes import MODE_ENGINES
+from .root_input import action_reference, requires_action_quote, review_trace
 
 
 STRATEGY = "lightweight_v1"
 MODEL_FAILURES = {"empty", "length", "filtered", "http", "connection", "format"}
 
 
-def unresolved(status="insufficient"):
+def unresolved(status="insufficient", *, trace=None):
     """Never let the legacy projector substitute a different engine on read."""
+    summary = "本次综合未定位到有效的关键步骤。"
+    if status == "incomplete":
+        summary = "完成诊断的引擎不足，无法综合定位。请查看各引擎的运行状态。"
+    elif trace is not None:
+        if any(is_root_action(m) for m in trace.messages):
+            summary = "各引擎未给出可核对的关键步骤，请结合单项报告和执行原文确认。"
+        else:
+            summary = "轨迹中没有可供定位的 Agent 动作或执行事件，请检查是否采集了调用过程和返回结果。"
     return dict(strategy=STRATEGY, status=status, preferred_engine=None, critical_step=None,
-                summary="本次综合未定位到有效的关键步骤。", evidence=[])
+                summary=summary, evidence=[])
 
 
 def needs_explanation(report):
@@ -39,17 +49,23 @@ async def synthesize(trace, reports, settings, *, mode):
     """Selection is local. Only a missing, supportable explanation can request a completion."""
     if trace.outcome != "failed":
         return {"status": "not_needed"}
+    trace = review_trace(trace)
     scoped = {name: reports[name] for name in MODE_ENGINES[mode] if name in reports}
     decision = upstream.shortlist(trace, scoped, mode=mode)
     step = decision.pick.step
     if step is None:
-        return unresolved("incomplete" if len(scoped) < 2 else "insufficient")
+        return unresolved("incomplete" if len(scoped) < 2 else "insufficient", trace=trace)
 
     base, pending = guarded.prepare_fixed(trace, scoped, settings, decision.pick)
     if pending:
         body, refs = pending
         answer = await complete_once(settings, body, lambda text: explanation.checked(text, step, refs))
         base.update(answer)
+
+    message = trace.messages[step]
+    if base.get("cause") and requires_action_quote(message):
+        if not any(action_reference(message, r) for r in base.get("evidence") or []):
+            base.update(status="step_only", cause=None, source=None, evidence=[])
 
     # A selected non-head step has no matching engine category. Do not borrow the primary's.
     source = base.get("source")

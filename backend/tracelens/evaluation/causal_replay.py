@@ -88,7 +88,7 @@ def _records(trace, visible):
     rows = []
     for m in visible.messages:
         own = event_review.action(trace, m.step)
-        ctx = event_review.split(m.content)[0] if own else m.content
+        ctx = event_review.parts(m)[0] if own else m.content
         score = 1 + 3 * bool(own and event_review.change(own)) + int(m.role == "user")
         rows.append((m, own, ctx, score))
     if len(rows) > _MAX_EVENTS:
@@ -231,7 +231,7 @@ def _compact(trace, settings, entries, system, *, schema=None):
     spans, records = {}, []
     for m, context, size in entries:
         own = event_review.action(trace, m.step)
-        observed = event_review.split(m.content)[0] if own else m.content
+        observed = event_review.parts(m)[0] if own else m.content
         entry = {"step": m.step}
         if context:
             entry["summary"] = context

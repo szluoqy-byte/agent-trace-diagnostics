@@ -13,6 +13,7 @@ from tracelens.storage.engine_cache import cache_directory, read_engine_report, 
 from . import arbitration, caching, lightweight, root_baseline, upstream
 from .evidence import evidence_field, locate_quote, root_evidence, summarize_evidence
 from .modes import MODE_ENGINES
+from .root_input import action_reference, requires_action_quote, review_trace
 
 
 _FIELDS = ("requests", "prompt_tokens", "completion_tokens")
@@ -100,7 +101,7 @@ def _refs(trace, reason):
             if role == "candidate":
                 # The same text can occur in an observation before it is repeated by the actor.
                 message = trace.messages[step]
-                observed, _ = event_review.split(message.content)
+                observed, _ = event_review.parts(message)
                 start = message.content.find(quote, len(observed))
                 if start == -1:
                     continue
@@ -111,19 +112,29 @@ def _refs(trace, reason):
     return refs
 
 
+def _bound_reason(trace, reason):
+    """A copied input or a neighboring quote alone cannot support an execution diagnosis."""
+    refs = _refs(trace, reason)
+    if (reason.step is not None and requires_action_quote(trace.messages[reason.step])
+            and not any(r["role"] == "candidate" for r in refs)):
+        return event_explanation.Reason(reason.step), []
+    return reason, refs
+
+
 def _project(trace, report, decision, reason):
     step = decision.step
     old = report["attribution"]
     changed = step != old.get("critical_step")
+    reason, refs = _bound_reason(trace, reason)
     selection = dict(version=root_baseline.VERSION, route=decision.route, candidates=list(decision.candidates),
                      original_step=old.get("critical_step"), original_cited=bool(root_evidence(report)),
                      changed=changed, source=reason.source)
-    if step is None or (not reason.cause and (changed or not old.get("summary"))):
+    scoped = step is not None and requires_action_quote(trace.messages[step])
+    if step is None or (not reason.cause and (changed or scoped or not old.get("summary"))):
         selection["explanation_status"] = "step_only"
     result = {**report, "root_selection": selection}
-    if not changed and not reason.cause:
+    if not changed and not reason.cause and not scoped:
         return result
-    refs = _refs(trace, reason)
     summary = reason.cause or (_UNBOUND if step is not None else "本次诊断未定位到有效的关键步骤。")
     if changed:
         # Expose the original engine output unchanged, but never carry annotations to a new owner.
@@ -138,6 +149,9 @@ def _project(trace, report, decision, reason):
     else:
         result["attribution"] = {**old, "summary": summary, "reasoning": summary}
         evidence = list(report.get("evidence") or [])
+        if scoped:
+            # Rebind at the action's offset even if the same quote occurred in the request.
+            evidence = [r for r in evidence if r.get("step") != step or action_reference(trace.messages[step], r)]
         seen = {(r.get("step"), r.get("quote")) for r in evidence}
         result["evidence"] = evidence + [r for r in refs if (r["step"], r["quote"]) not in seen]
     result["evidence_summary"] = summarize_evidence(report.get("triggers") or [], report.get("instances") or [],
@@ -148,11 +162,11 @@ def _project(trace, report, decision, reason):
 def _synthesis(trace, settings, mode, result, reports):
     pick = result.combined
     if pick.step is None:
-        return lightweight.unresolved()
+        return lightweight.unresolved(trace=trace)
     names = [e for e in MODE_ENGINES[mode] if result.decisions[e].step == pick.step]
     source = max(names, key=lambda name: (bool(result.reasons[name].cause), event_explanation.rank(result.reasons[name])))
-    reason = result.reasons[source]
-    refs = [{**ref, "engine": source} for ref in _refs(trace, reason)]
+    reason, bound = _bound_reason(trace, result.reasons[source])
+    refs = [{**ref, "engine": source} for ref in bound]
     saved = dict(strategy=lightweight.STRATEGY, status="completed", critical_step=pick.step, route=pick.route,
                  preferred_engine=source, summary=reason.cause or _UNBOUND, evidence=refs, model=settings.model,
                  explanation_status="reused" if reason.cause else "step_only")
@@ -178,6 +192,7 @@ async def refine(trace, settings, reports, *, mode, fresh_cache=False):
     requests = Requests(trace, settings, reports, fresh_cache)
     summary = None
     try:
+        trace = review_trace(trace)
         result = await root_baseline.select(trace, settings, reports, mode, requests)
         projected = {e: _project(trace, r, result.decisions[e], result.reasons[e]) for e, r in reports.items()}
         if result.combined:

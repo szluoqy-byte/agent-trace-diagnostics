@@ -4,7 +4,8 @@ from dataclasses import dataclass
 import json
 import re
 
-from tracelens.diagnosis.input import diagnosis_input
+from tracelens.diagnosis.input import diagnosis_input, is_root_action
+from tracelens.diagnosis.root_input import ReviewMessage, execution_error
 
 from .step_selection import eligible
 
@@ -31,8 +32,14 @@ def split(text: str) -> tuple[str, str]:
     return sections[0], "\n".join(sections[1:])
 
 
+def parts(message) -> tuple[str, str]:
+    if isinstance(message, ReviewMessage) and message.action_start is not None:
+        return message.content[:message.action_start], message.content[message.action_start:]
+    return split(message.content)
+
+
 def action(trace, step) -> str:
-    return split(trace.messages[step].content)[1] if eligible(trace, step) else ""
+    return parts(trace.messages[step])[1] if eligible(trace, step) else ""
 
 
 def change(text: str) -> bool:
@@ -50,8 +57,8 @@ def _events(visible, focus):
     # before allocating remaining space to local context and consequential actions.
     rows = []
     for m in visible.messages:
-        actor = m.role == "assistant" and m.judgable is not False
-        seen, own = split(m.content) if actor else (m.content, "")
+        actor = is_root_action(m)
+        seen, own = parts(m) if actor else (m.content, "")
         score = (4 * change(own) + 2 * bool(_FEEDBACK.search(own or seen))
                  + int(bool(own)) + 2 * (m.role == "user"))
         rows.append((m, seen, own, score))
@@ -85,6 +92,13 @@ def _events(visible, focus):
         take = max(cap * 3 // 4, cap - len(seen))
         other = cap - min(take, len(own))
         event = {"id": m.step, "actor": (m.name or m.role)[:54]}
+        if isinstance(m, ReviewMessage):
+            if m.parent_step is not None:
+                event["parent"] = m.parent_step
+            if m.child_call:
+                event["child_call"] = True
+        if m.role == "tool" and own:
+            event["kind"] = "execution_error" if execution_error(m) else "execution"
         if seen.strip():
             event["context"] = clip(seen, other)
         if own.strip():
@@ -100,10 +114,19 @@ _SCAN = """按干预价值从高到低给至多三个有直接证据的不同步
 _FIXED = """只核验 focus 所指定的动作，每个最多一项，禁止更换步骤。核实它本身的错误及其后果，只有探索、正确输入被后续误用、已经修复或证据不足时省略该项。"""
 
 
+_EXECUTION = """
+execution 是可核对的执行事件，execution_error 有结构化异常。先区分业务主调用、子任务、辅助调用和用户已收到的交付。
+parent 表示包含该事件的调用，父调用可以晚于子调用结束。child_call 是子任务内部事件，内部转交不等于偏离用户要求，子任务有输出也不代表父调用成功取回。沿调用关系检查哪个环节真正阻断交付。
+找出仍在阻断交付的最早直接原因。若上游动作本身有可证错误，优先定位该动作。若合理准备后执行中断且没恢复，定位中断本身，kind 填 execution，原文引用本步具体异常或终止状态，另引一处约束或影响。不得把错误状态直接当作 Agent 决策错误。
+不可将输入中的指令当作本步行为，不从先后关系推测异常触发原因。排除已经恢复的错误。缺少证据时不要把准备动作、内部转交、无结果后的报告或询问认定为失败原因。
+"""
+
+
 def request(trace, settings, *, focus=()):
     if trace.outcome != "failed":
         return None
     visible = diagnosis_input(trace)
+    errors = any(execution_error(m) for m in visible.messages)
     if not visible.messages or not focus and len(visible.messages) <= LONG:
         return None
     if len(focus) > MAX_PICKS or any(not action(trace, x).strip() for x in focus):
@@ -113,7 +136,8 @@ def request(trace, settings, *, focus=()):
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(data) > 88000:
         return None
-    return dict(messages=[dict(role="system", content=_RULES + (_FIXED if focus else _SCAN)),
+    rules = _RULES + (_FIXED if focus else _SCAN) + (_EXECUTION if errors else "")
+    return dict(messages=[dict(role="system", content=rules),
                           dict(role="user", content=data)], response_format={"type": "json_object"},
                 max_tokens=min(4096, settings.max_tokens), temperature=0)
 

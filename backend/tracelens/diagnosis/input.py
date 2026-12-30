@@ -11,6 +11,25 @@ class DiagnosisInput:
     messages: tuple[Message, ...]
 
 
+def has_action_role(message: Message) -> bool:
+    """Only adapters can opt an execution event into root-step selection.
+
+    A plain tool reply is context. Some adapters also use the tool role for
+    first-class executions, including calls that fail before an assistant turn.
+    """
+    return ((message.role == "assistant" and message.judgable is not False)
+            or (message.role == "tool" and message.judgable is True))
+
+
+def is_root_action(message: Message) -> bool:
+    return has_action_role(message) and bool(message.content.strip())
+
+
+def eligible_step(trace: Trajectory, step: int | None) -> bool:
+    return (type(step) is int and 0 <= step < len(trace.messages)
+            and is_root_action(trace.messages[step]))
+
+
 def require_linear_diagnosis(trace: Trajectory) -> None:
     """Reject an ambiguous history before projection, cache lookup or model use."""
     if trace.outcome == "unknown":

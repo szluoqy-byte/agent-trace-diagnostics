@@ -11,6 +11,7 @@ from tracelens.evaluation import causal_selection, chain_recall, event_explanati
 from tracelens.evaluation import event_selection, interventions, step_review, step_selection
 
 from .evidence import root_evidence
+from .root_input import ReviewMessage, enclosed_by, execution_error
 from .root_weights import WEIGHTS
 
 VERSION = "r107"
@@ -106,6 +107,26 @@ async def _expanded(trace, settings, shared, complete):
     return replace(shared, replay=causal_selection.Review(first, other, lead))
 
 
+def _execution_owner(trace, pick, shared):
+    """Distinguish issuing a request from the failure of its execution."""
+    if pick.step is None or shared.changes:
+        return pick
+    selected = trace.messages[pick.step]
+    if not isinstance(selected, ReviewMessage) or not selected.tool_request:
+        return pick
+    # Only the independent, two-quote review can disambiguate. A status code
+    # alone cannot displace a decision or a competing causal explanation.
+    if len(shared.checks) != 1:
+        return pick
+    proof = shared.checks[0]
+    if (proof.confidence == "high" and proof.kind == "execution"
+            and proof.step in pick.candidates and proof.step > pick.step
+            and (proof.basis == pick.step or enclosed_by(trace, pick.step, proof.step))
+            and execution_error(trace.messages[proof.step])):
+        return event_selection.Decision(proof.step, "verified_execution", pick.candidates)
+    return pick
+
+
 def _choose(trace, record, shared, view, path, links, pairs):
     name = record.engine
     features = causal_selection.signals(trace, record, view)
@@ -115,7 +136,7 @@ def _choose(trace, record, shared, view, path, links, pairs):
                                     shared, path, links)
     pick = chain_recall.select(evidence, shared, path, links, RECALL,
                                long=len(trace.messages) > event_review.LONG)
-    return pick
+    return _execution_owner(trace, pick, shared)
 
 
 async def _explain(trace, settings, record, view, reviews, links, step, complete):
@@ -133,6 +154,16 @@ async def _explain(trace, settings, record, view, reviews, links, step, complete
             answer = await complete("explain", body)
             reason = causal_selection.reason(trace, step, record, view, RANKING, reviews=reviews, extra=answer)
     return reason
+
+
+def _combine(trace, shared, decisions, reasons, earlier, mode):
+    # The transcript ranking predates execution events. A claim supported only
+    # by the incoming request must not displace a cited execution failure.
+    cited = {name for name, reason in reasons.items() if reason.step is not None
+             and reason.step == decisions[name].step and reason.cause and reason.quotes}
+    if any(execution_error(trace.messages[decisions[name].step]) for name in cited):
+        decisions = {name: d if name in cited else replace(d, step=None) for name, d in decisions.items()}
+    return chain_recall.combine(trace, shared, decisions, earlier, mode)
 
 
 async def select(trace, settings, reports, mode, complete):
@@ -155,5 +186,5 @@ async def select(trace, settings, reports, mode, complete):
     combined = None
     if mode in ("standard", "deep"):
         earlier = event_selection.combine(trace, reports, previous, shared.anchors, shared.checks, mode=mode)
-        combined = chain_recall.combine(trace, shared, decisions, earlier.step, mode)
+        combined = _combine(trace, shared, decisions, reasons, earlier.step, mode)
     return Result(decisions, reasons, combined)

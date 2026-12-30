@@ -31,6 +31,8 @@ CHIEF-S 在 Standard 和 Deep 等级定位业务失败的关键步骤。CHIEF �
 
 在阶段 6 报告校验后、综合与复核前，[生产入口](../../backend/tracelens/diagnosis/root_baseline.py)利用候选错误、影响范围和来源边核对责任动作，复用该位置的数据问题说明前须检查来源。首选分歧且无充分直接证据时可与 AgentDebugX-S 共用一次[原文复查](../../backend/tracelens/evaluation/causal_selection.py)。其他调用和改选后的证据重绑定见[公共核对](shared.md#工作台根因定位-r107)。候选影响分保留在原报告。见[单次运行回放](../root-step-production.md)。
 
+阶段 6 后，[步骤视图](../../backend/tracelens/diagnosis/root_input.py)让明确可定位的执行事件进入本路候选。调用请求和后续中断有分歧时，[本路核对](../../backend/tracelens/diagnosis/root_baseline.py)检查原文双引文和父子调用关系，沿用现有扫描，不追加专用模型请求。六阶段的依赖分析和影响分保持不变。见[执行事件与归责边界](shared.md#执行事件与归责边界)及[业务回放](../root-step-execution-review.md)。
+
 ## 轨迹输入适配
 
 **改造 · [OTel 消息核验](shared.md#各来源的诊断正文)。** 子任务划分前，`to_chief` 将本轮请求写入 `question`。`history` 保留预加载对话及其 `judgable` 提示，回复只占一个步骤。无额外模型调用。[输入回归](../../backend/tests/test_otel_projection.py)

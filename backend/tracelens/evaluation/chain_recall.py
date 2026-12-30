@@ -74,6 +74,10 @@ def index(trace):
         elif _EMPTY.search(events.action(trace, step)):
             empty.append(producer)
     for m in trace.messages:
+        if m.role == "tool":
+            # Retain explicit executions in the index, outside the assistant's
+            # sequences of assignments, commands, retries and replies.
+            continue
         if m.role == "user":
             pending, key, repeat, executed = None, None, [], None
             confirmed = last_reply is not None

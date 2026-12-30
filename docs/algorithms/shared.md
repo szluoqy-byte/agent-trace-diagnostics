@@ -150,6 +150,19 @@ flowchart LR
 
 原始引擎不齐时直接沿用原处理。补查传输或结构错误时停止新增核对，整条回到原报告。主报告的 `root_review` 记录结果、失败阶段、耗时及用量。单路或回退计入主引擎，正常组合计入综合用量，只累计一次。见[生产基线评测](../root-step-production.md)和[回归用例](../../backend/tests/test_root_baseline.py)。
 
+#### 执行事件与归责边界
+
+适用于 TrajDebug-S、AgentDebugX-S 和 CHIEF-S。部分采集器在助手还没生成回复时就记录了调用中断。角色为 `tool` 的消息里既有普通回执，也有能独立核对的执行事件。工作台在引擎完成后用[临时视图](../../backend/tracelens/diagnosis/root_input.py)复用质检的[步骤映射](../../backend/tracelens/diagnosis/inspection/layout.py)，保留原文、步号和父子调用关系。此处只读结构信息，不读取质检结论。三个引擎的原始请求、报告和历史任务均保持原样。
+
+| 位置 | 证据规则 |
+| --- | --- |
+| 候选、核对和轻量回退 | 统一使用[步骤资格](../../backend/tracelens/diagnosis/input.py)。助手动作默认可选，显式排除的动作不可选。只有明确标为 `judgable=true` 的工具事件才可能入选。系统、用户、空正文、仅供观察的记录及标明为辅助的调用均不能成为首选。越界、布尔和非整数步号无效。 |
+| 输入与动作分离 | 对有字段边界的调用，输入中的历史、系统提示和工具定义只提供背景。模型核对与[原文定位](../../backend/tracelens/diagnosis/root_runtime.py)共用本次输出或终止状态所在的范围。工具事件不参与助手写入、回复、委派和相邻回执前移等判断。 |
+| 本路定步 | 原有[扫描](../../backend/tracelens/evaluation/event_review.py)可看到执行异常和调用关系。只有本路选中工具请求、没有写入候选、核验结果仅有一项且为高置信度的双引文执行异常，才可能在本路候选中改选后续执行。还要求异常所在调用包含该请求，或核验旁证直接指向该请求。互相竞争的原因保留原有排序。 |
+| 本地综合与保存 | 当至少一个成员首选为有解释和本步引文的执行异常，[组合](../../backend/tracelens/diagnosis/root_baseline.py)只在有解释和引文的成员首选之间沿用 R107 规则。不会仅凭状态码改选。执行事件或已划分输入边界的步骤缺少本步原文时，仅保留位置，不作为已解释根因进入共性分析。 |
+
+以上规则沿用原有模型阶段和触发上限。候选恢复后，原本跳过的时间线核验或缺引文补查可能触发。未定位时区分引擎未完成、没有可选事件和未给出有效定位。读取历史结论时不重新选步。见[业务轨迹回放](../root-step-execution-review.md)与[回归用例](../../backend/tests/test_execution_roots.py)。
+
 ### 默认轻量综合
 
 **回退与历史兼容。** R107 未启用、基础报告不齐或补查失败时，标准和深度模式调用 [lightweight.synthesize](../../backend/tracelens/diagnosis/lightweight.py)。仅处理失败轨迹。Standard 读取 AgentDebugX-S 和 CHIEF-S，Deep 增加 TrajDebug-S。缓存命中的引擎与新运行的引擎使用相同规则，Fast、单引擎、成功轨迹 TRACE-S 均不经过综合。

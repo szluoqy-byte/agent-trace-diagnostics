@@ -34,6 +34,8 @@ Stage A 前，来源适配器按需准备证据，共享层将运行时输入加
 
 在 Phase 3 报告生成后、综合与复核前，[生产入口](../../backend/tracelens/diagnosis/root_baseline.py)读取本次五阶段输出。保留上游统一步号，区分工具回执与显示时前移的动作。[复查计划](../../backend/tracelens/evaluation/step_selection.py)按写入、工具回复、实例触发与原判断的一致性，选择跳过、仅复查因果链或再加一次独立复查。[提示和输入](../../backend/tracelens/evaluation/step_review.py)限制在可见执行记录和事后偏差内。通用原文核对和解释请求见[工作台根因定位 R107](shared.md#工作台根因定位-r107)。改选后保留五阶段原件、触发和生命周期，重置失效的实例关联。用[工作台回放](../root-step-production.md)核查真实报告、改选和原文定位。
 
+五阶段完成后，[因果链与独立复查](../../backend/tracelens/evaluation/step_review.py)会标出适配器允许定位的执行事件，提示模型区分主调用、辅助调用和已经恢复的尝试。[提案校验](../../backend/tracelens/evaluation/step_selection.py)只接受本步有效范围内的引文，工具日志中的代码不计作助手写入。沿用原复查计划和调用上限，五阶段提示不变。见[执行事件与归责边界](shared.md#执行事件与归责边界)及[业务回放](../root-step-execution-review.md)。
+
 ## 离线原文复查与改选
 
 在[单路离线选步实验](shared.md#单路离线选步实验)中单独使用上游英文五阶段的 `official_output`。在 Phase 3 完成后、工作台综合选步前调用 [review_trajdebug](../../backend/tracelens/evaluation/step_selection.py)。以原生 `unified_critical_step` 为初始位置，读取 Agent 起点、触发点和可归责的原始动作。没有上游位置则放弃。此路径不修改五阶段、工作台中文模板或已有诊断。

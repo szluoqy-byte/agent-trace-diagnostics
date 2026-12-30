@@ -33,6 +33,8 @@ AgentDebugX-S 用于业务失败轨迹的检测、根因定位与恢复建议，
 
 在 Recover 完成并校验报告后、综合与复核前，[生产入口](../../backend/tracelens/diagnosis/root_baseline.py)核对全局判断的步号和事件标识，读取本路候选假设与对应原文。Fast、单路、标准和深度共用同一判断。首选分歧且缺少直接依据时可触发一次[原文复查](../../backend/tracelens/evaluation/causal_selection.py)，标准和深度与 CHIEF-S 共用。其他调用条件见[公共核对](shared.md#工作台根因定位-r107)。改选后清除旧修复建议，原件继续保留。见[单次运行回放](../root-step-production.md)。
 
+[候选读取](../../backend/tracelens/evaluation/step_selection.py)在 Recover 后检查本路最终裁定的执行异常。若有匹配该步输出或错误状态的原文，保留最终裁定作为前序位置，避免把同一次初读同时当作前序位置和辅助依据。缺少匹配时沿用原有全局读取判断。此处无模型调用。见[执行事件与归责边界](shared.md#执行事件与归责边界)及[业务回放](../root-step-execution-review.md)。
+
 ## 离线全局候选对照
 
 仅在[单路离线选步实验](shared.md#单路离线选步实验)中，归因完成后、综合选步前调用 [agentdebugx](../../backend/tracelens/evaluation/step_selection.py)。读取 `official_output.audit` 中的 `global_read`。要求步骤为原轨迹范围内的整数、`event_id` 与 `step-N` 一致、消息为非空且允许归责的助手动作。否则保留有效的原裁决。无可用位置时返回空。复用已有中间结果，不调用模型，不改变 Detect、Attribute、Recover 的运行或业务报告。

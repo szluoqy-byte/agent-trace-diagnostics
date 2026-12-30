@@ -103,6 +103,10 @@ def describe(trace, step):
     text = events.action(trace, step).strip()
     if not text or _OUTPUT.search(text):
         return None
+    if trace.messages[step].role == "tool":
+        # A logged execution can embed arbitrary code and earlier instructions.
+        # It does not author a program, a reply or a delegation.
+        return Action(step, text, "tool")
     nav = _NAV.match(text)
     if nav:
         return Action(step, _SCREEN.split(text, 1)[0].strip(), "browse", nav[1].lower())
@@ -155,7 +159,7 @@ def packet(trace, settings, *, requested=False):
     priority = []
     for m in visible.messages:
         a = items.get(m.step)
-        ctx = events.split(m.content)[0] if a else m.content
+        ctx = events.parts(m)[0] if a else m.content
         if a and a.kind == "browse" and (screen := _SCREEN.search(m.content)):
             ctx = m.content[screen.start():]
         # Runtime attachments are context, not submissions by this actor.

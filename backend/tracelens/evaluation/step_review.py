@@ -7,7 +7,7 @@ upstream detector's hypotheses. No attribution labels or other engines enter her
 import json
 import re
 
-from tracelens.diagnosis.input import diagnosis_input
+from tracelens.diagnosis.input import diagnosis_input, has_action_role, is_root_action
 
 
 INDEPENDENT = (
@@ -108,7 +108,7 @@ def _independent(visible, deviation):
     limit = max(50, _budget(texts, 62_000))
     events = [
         {"step": m.step, "role": m.role, "actor": (m.name or "")[:100],
-         "can_blame": m.role == "assistant" and m.judgable is not False, "text": _clip(m.content, limit)}
+         "can_blame": has_action_role(m), "text": _clip(m.content, limit)}
         for m in visible.messages
     ]
     payload = {"goal": _clip(visible.task_description, 4500), "observed_failure": deviation, "history": events}
@@ -124,7 +124,7 @@ def _chain(visible, deviation, upstream):
     limit = _budget(texts, 42_000)
     events = []
     for msg, text in zip(visible.messages, texts):
-        kind = "action" if msg.role == "assistant" and msg.judgable is not False else "context"
+        kind = "action" if has_action_role(msg) else "context"
         events.append(f"[{msg.step}] {kind} | {msg.role} | {(msg.name or '')[:70]}\n{_clip(text, limit)}")
 
     facts = [
@@ -158,6 +158,13 @@ def request(trace, upstream: dict, settings, view: str) -> dict | None:
         raise ValueError("Unsupported review view")
     if not content:
         return None
+    if any(m.role == "tool" and is_root_action(m) for m in visible.messages):
+        system += (
+            " Eligible tool events can record execution failures even without an assistant reply. "
+            "Distinguish the main operation from auxiliary calls. If execution blocks delivery, cite "
+            "the actual error or termination. Do not infer that a preceding request caused it without "
+            "evidence. Exclude recovered attempts and never quote a copied prompt as the action."
+        )
     return dict(messages=[dict(role="system", content=system), dict(role="user", content=content)],
                 response_format={"type": "json_object"}, max_tokens=min(settings.max_tokens, 4096), temperature=0)
 

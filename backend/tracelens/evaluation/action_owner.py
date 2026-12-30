@@ -58,8 +58,10 @@ def pairs(t):
     if t.outcome != "failed":
         return links
     for m in t.messages:
+        if m.role != "assistant" or not m.step or t.messages[m.step - 1].role != "assistant":
+            continue
         status = _frame(t, m.step)
-        if not status or not m.step:
+        if not status:
             continue
         action = event_review.action(t, m.step - 1).strip()
         if _PROGRAM.search(action) or event_selection.is_call(action):

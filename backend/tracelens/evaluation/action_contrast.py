@@ -88,7 +88,7 @@ def packet(trace, settings, marks, scan):
             continue
         m = visible.messages[i]
         own = review.action(trace, i)
-        seen = review.split(m.content)[0] if own else m.content
+        seen = review.parts(m)[0] if own else m.content
         count = min(8, max(2, 56 // len(targets))) if i in targets else 1
         for actor, part, size in [(True, own, count), (False, seen, 1)]:
             for q in _pieces(part, size):

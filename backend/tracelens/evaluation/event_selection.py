@@ -62,8 +62,10 @@ def landmarks(trace) -> Landmarks:
         if m.role == "user":
             user, pending = True, 0
             previous, count = "", 0
-        if m.role == "tool" and user:
-            pending += 1
+        if m.role == "tool":
+            if user:
+                pending += 1
+            continue
         text = review.action(trace, m.step).strip()
         if not text:
             continue

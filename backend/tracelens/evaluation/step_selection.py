@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 import re
 
-from tracelens.diagnosis.input import require_linear_diagnosis
+from tracelens.diagnosis.evidence import root_evidence
+from tracelens.diagnosis.input import eligible_step as eligible, require_linear_diagnosis
+from tracelens.diagnosis.root_input import current_text, execution_error
 from tracelens.trajectories.models import Trajectory
 
 from . import step_review
@@ -15,18 +17,19 @@ class Selection:
     source: str
 
 
-def eligible(trace: Trajectory, step: int | None) -> bool:
-    if type(step) is not int or not 0 <= step < len(trace.messages):
-        return False
-    msg = trace.messages[step]
-    return msg.role == "assistant" and msg.judgable is not False and bool(msg.content.strip())
-
-
 def agentdebugx(trace: Trajectory, report: dict) -> Selection:
     """Use the full-context reading only when both event identities are consistent."""
     if trace.outcome != "failed":
         return Selection(None, "not_failed")
     require_linear_diagnosis(trace)
+    head = (report.get("attribution") or {}).get("critical_step")
+    if eligible(trace, head) and execution_error(trace.messages[head]):
+        # Do not count the preliminary reading twice (previous and auxiliary)
+        # against a final adjudication citing the failed execution itself.
+        body = current_text(trace.messages[head])
+        if any(q.strip() and q in body for ref in root_evidence(report)
+               if isinstance(q := ref.get("quote"), str)):
+            return Selection(head, "cited_execution")
     for stage in (report.get("official_output") or {}).get("audit") or []:
         if stage.get("stage") != "global_read":
             continue
@@ -34,7 +37,6 @@ def agentdebugx(trace: Trajectory, report: dict) -> Selection:
         step = candidate.get("step_index")
         if eligible(trace, step) and candidate.get("event_id") == f"step-{step}":
             return Selection(step, "global_read")
-    head = (report.get("attribution") or {}).get("critical_step")
     return Selection(head if eligible(trace, head) else None, "adjudication")
 
 
@@ -105,18 +107,19 @@ def plan(trace: Trajectory, upstream: dict) -> Plan | None:
     for m in trace.messages:
         if m.role == "user":
             user_seen, pending = True, 0
-        elif m.role == "tool" and user_seen:
-            pending += 1
+        elif m.role == "tool":
+            if user_seen:
+                pending += 1
         elif eligible(trace, m.step):
-            if _is_call(m.content):
-                target = _write_target(m.content)
+            if _is_call(current_text(m)):
+                target = _write_target(current_text(m))
                 if target is not None:
                     writes.append((m.step, target))
             elif pending:
                 replies.append((m.step, pending))
                 pending = 0
     preceding_reply = None
-    if (not writes and head >= 2 and head in triggers and _is_call(trace.messages[head].content)
+    if (not writes and head >= 2 and head in triggers and _is_call(current_text(trace.messages[head]))
             and trace.messages[head - 1].role == "user" and head - 2 in dict(replies)):
         # A user turn alone is not proof of consent or of an earlier mistake.
         preceding_reply = head - 2
@@ -179,7 +182,7 @@ def _proposal(trace, review):
                                              for key in ("fault", "impact", "quote")):
         return None
     step, quote = data.get("step"), data["quote"]
-    if eligible(trace, step) and len(quote.strip()) >= 4 and quote in trace.messages[step].content:
+    if eligible(trace, step) and len(quote.strip()) >= 4 and quote in current_text(trace.messages[step]):
         return step
     return None
 

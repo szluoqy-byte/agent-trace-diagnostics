@@ -10,6 +10,7 @@ from tracelens.model_runtime.prompt_language import normalize_prompt_language
 from . import explanation
 from .arbitration import choices, complete_once
 from .compact import evidence_step
+from .input import eligible_step as _eligible
 from .modes import MODE_ENGINES
 
 
@@ -18,13 +19,6 @@ class Pick:
     step: int | None
     route: str
     single_engine: str | None = None
-
-
-def _eligible(trace, step):
-    if type(step) is not int or not 0 <= step < len(trace.messages):
-        return False
-    msg = trace.messages[step]
-    return msg.role == "assistant" and msg.judgable is not False and bool(msg.content.strip())
 
 
 def _upstream(trace, reports, options):

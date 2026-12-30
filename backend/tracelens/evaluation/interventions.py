@@ -62,13 +62,15 @@ def _return(trace, step):
     if nxt.role == "tool":
         return nxt.content
     if nxt.role == "assistant":
-        return events.split(nxt.content)[0]
+        return events.parts(nxt)[0]
     return ""
 
 
 def edits(trace):
     result = []
     for m in trace.messages:
+        if m.role != "assistant":
+            continue
         raw = events.action(trace, m.step)
         if not raw.strip():
             continue
@@ -107,7 +109,7 @@ def _outline(trace, changes):
     for i in indices:
         m = visible.messages[i]
         raw = events.action(trace, i)
-        obs = events.split(m.content)[0] if raw else m.content
+        obs = events.parts(m)[0] if raw else m.content
         if not raw and not obs.strip():
             continue
         # "observed" text can include the previous call's stdout and copied messages.
@@ -251,7 +253,7 @@ def explanation_request(trace, settings, step):
     for i in sorted(idx):
         entry = visible.messages[i]
         action = events.action(trace, i)
-        obs = events.split(entry.content)[0] if action else entry.content
+        obs = events.parts(entry)[0] if action else entry.content
         n = 1000 if abs(i - step) <= 2 else 245
         context.append(dict(id=i, actor=(entry.name or entry.role)[:64],
                             observed=events.clip(obs, n), action=events.clip(action, 7200 if i == step else n)))
