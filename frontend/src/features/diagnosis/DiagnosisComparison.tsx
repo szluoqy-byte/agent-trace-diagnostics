@@ -1,3 +1,4 @@
+import {ConclusionStatus} from './ConclusionStatus'
 import {ArrowUpRight, CircleCheck} from 'lucide-react'
 import {engineLabel,engines,uiText} from '../../branding'
 import type {DiagnosisSynthesis, EngineName, Evidence, EvidenceSupport, Report, ReviewData, ReviewReason} from '../../types'
@@ -68,10 +69,8 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
   return <div className="diagnosis-comparison">
     <section className="diagnosis-summary">
     <div className="section-title"><h2>综合结论</h2>
-      {review ? <span className={review.decision === 'rejected' ? 'status-tag' : 'status-tag green'}>
-        {review.decision === 'rejected' ? '已驳回' : '已复核'}
-      </span> : reviewWaived ? <span className="status-tag green">免复核</span>
-        : showStep && comparison ? <span className="status-tag">{outdated ? '历史结论' : '待人工复核'}</span> : null}
+      {outdated ? <span className="muted">历史结论</span> : showStep && comparison ?
+        <ConclusionStatus status={review?.decision??(reviewWaived?'waived':null)} step={review?reviewedStep:modelStep}/> : null}
     </div>
     {showStep && (finalStep != null ? <button type="button" className="synthesis-step" onClick={() => onJump({step:finalStep, quote:''})}>
       <span className="synthesis-step-label">{stepLabel} <strong>#{finalStep}</strong></span>
@@ -80,7 +79,7 @@ export default function DiagnosisComparison({report, onJump, onEngine, reviewWai
     <div className="diagnosis-summary-text" role="region" aria-label="综合结论正文" tabIndex={0}>
     {!review&&!reviewWaived&&!outdated?<AttributionCheck check={report.attribution_check} reasons={reviewReasons} onJump={onJump}/>:null}
     {diagnosis ? <FailureSummary diagnosis={diagnosis} step={modelStep} onJump={onJump}/>
-      : review ? <div className="review-note"><CircleCheck size={15}/><div>人工复核结论<p>{review.summary}</p></div></div>
+      : review ? <div className="review-note"><CircleCheck size={15}/><div>{review.decision==='rejected'?'已驳回':'人工复核结论'}<p>{review.summary}</p></div></div>
       : summary ? <p className="synthesis-text">{summary}</p> : null}
     {diagnosis && <ExplanationSources synthesis={synthesis} onJump={onJump}/>}
     {showOriginal && synthesis?.summary ? <details className="original-synthesis">

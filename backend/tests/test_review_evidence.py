@@ -190,7 +190,7 @@ def test_review_evidence_is_shared_across_surfaces_and_uses_the_original_snapsho
     exported = client.get(path + "/export").json()["job"]
     assert exported["review_status"] == "waived" and exported["result"] == detail["result"]
     markdown = client.get(path + "/export?format=md").text
-    assert "人工复核：免复核" in markdown
+    assert "结论状态：推荐采用" in markdown
     release = {"agent": store.agent_catalog()[0]["key"], "agent_version": ""}
     preview = client.post("/api/discovery-tasks/preview", json=release).json()
     record, = preview["records"]

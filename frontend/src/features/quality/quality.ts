@@ -168,8 +168,8 @@ export function summaryText(report:TrackingReport){
   }
   const remaining=current.rows.filter(r=>r.eligible&&!r.discovery_id).length
   const checks=current.rows.filter(r=>r.notes.length).length
-  if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'待复核的诊断只要有关键步骤原文支持，也可纳入。':'完成共性挖掘后，可生成改进建议或与历史问题对照。')
-  if(checks)return '有 '+checks+' 条归因待复核，可查看具体原因并核对步骤原文。'
+  if(remaining)return '有 '+remaining+' 条失败诊断可参与归组。'+(checks?'建议复核的诊断只要有关键步骤原文支持，也可纳入。':'完成共性挖掘后，可生成改进建议或与历史问题对照。')
+  if(checks)return '有 '+checks+' 条归因建议复核，可查看具体原因并核对步骤原文。'
   if(!current.agent_version)return '在轨迹库标注版本后，即可对比不同版本的表现。'
   const versions=report.agents.find(a=>a.key===report.agent)?.versions??[]
   return report.agent!=='unknown'&&versions.some(v=>v.name&&v.name!==current.agent_version)?

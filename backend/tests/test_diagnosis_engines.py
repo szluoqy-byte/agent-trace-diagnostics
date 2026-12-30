@@ -375,7 +375,7 @@ def test_saved_step_agreement_shows_key_step_and_waives_review(tmp_path, synthes
     assert client.get(route, params={"review":"waived"}).json()["items"][0]["critical_step"] == 1
     assert client.get(route, params={"review":"pending"}).json()["total"] == 0
     markdown = client.get(f"/api/jobs/{job_id}/export?format=md").text
-    assert "人工复核：免复核" in markdown and "关键步骤：#1" in markdown
+    assert "结论状态：推荐采用" in markdown and "关键步骤：#1" in markdown
 
 
 @pytest.mark.parametrize("synthesis_status, candidates, expected", [
@@ -412,7 +412,9 @@ def test_saved_reports_show_valid_candidate_in_every_synthesis_state(tmp_path, s
     row = client.get(route).json()["items"][0]
     detail = client.get(f"{route}/{trace_id}").json()["job"]
     assert row["critical_step"] == detail["result"]["synthesis"]["critical_step"] == expected
-    assert row["review_status"] is None and detail["review_status"] is None
+    assert row["review_status"] == detail["review_status"] == ("not_applicable" if expected is None else None)
+    if expected is None:
+        assert client.get(route + "?review=pending").json()["total"] == 0
     markdown = client.get(f"/api/jobs/{job_id}/export?format=md").text
     assert (f"关键步骤：#{expected}" if expected is not None else "暂无有效候选步骤") in markdown
     if synthesis_status == "completed":
@@ -602,7 +604,7 @@ def test_dual_task_reuses_saved_model_and_keeps_native_export(tmp_path, provider
         assert native.status_code == 200 and native.json()["diagnosis"]["root_cause_event_id"] == "step-1"
         markdown = client.get(f"/api/jobs/{job['id']}/export?format=md").text
         assert "综合分析" in markdown and "双路诊断对照" in markdown
-        assert "人工复核：免复核" in markdown
+        assert "结论状态：推荐采用" in markdown
         selected = job["result"]["attribution"]
         review = client.post(f"/api/jobs/{job['id']}/reviews", json={
             "decision": "confirmed", "summary": synthesis["summary"], "critical_step": synthesis["critical_step"],

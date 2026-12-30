@@ -17,11 +17,11 @@ export default function Range({preview}:{preview:Preview}) {
       <button type="button" className={view==='agents'?'active':''} aria-pressed={view==='agents'} onClick={()=>setView('agents')}>{release?'范围概览':'按 Agent'}</button>
       <button type="button" className={view==='all'?'active':''} aria-pressed={view==='all'} onClick={()=>setView('all')}>轨迹明细</button>
       {pending?<button type="button" className={view==='pending'?'active':''} aria-pressed={view==='pending'}
-        onClick={()=>setView('pending')}>待复核 {pending}</button>:null}
+        onClick={()=>setView('pending')}>建议复核 {pending}</button>:null}
       <button type="button" className={view==='excluded'?'active':''} aria-pressed={view==='excluded'} onClick={()=>setView('excluded')}>未纳入 {preview.total-preview.included}</button>
     </div>
     {!preview.included?<p role="status" className="improvement-warning">暂无可用证据。请核对轨迹是否包含执行步骤。</p>:null}
-    {pending&&view!=='excluded'?<p className="ws-info">已纳入的轨迹中有 {pending} 条待人工复核。关键步骤有原文支持，可参与归组。
+    {pending&&view!=='excluded'?<p className="ws-info">已纳入的轨迹中有 {pending} 条建议复核。关键步骤有原文支持，可参与归组。
       {view!=='pending'?<button type="button" className="text-button" onClick={()=>setView('pending')}>查看复核原因</button>:null}</p>:null}
     {view==='agents'?<>
       {release?<p className="muted">本版本纳入 {preview.included} 条轨迹。{both?'其中 '+both+' 条同时使用诊断和原文，':''}{raw} 条仅使用原文。复用的诊断中有 {preview.agents[0]?.human??0} 条人工结论。每个问题按不同轨迹计数。</p>:

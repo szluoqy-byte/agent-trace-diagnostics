@@ -56,7 +56,7 @@ function Evidence({sample,report,issue,index}:{sample:Sample;report:Improvement;
     <p className="discovery-diagnosis">{sample.outcome?<strong>{businessOutcomes[sample.outcome]} · </strong>:null}{sample.summary}</p>
     {primary?<p className="discovery-goal">同一轨迹的主诊断 · {primary.summary}{' '}
       {diagnosis?<a href={diagnosis}>查看诊断步骤 #{primary.step}</a>:null}</p>:null}
-    {sample.review_reasons?.map(note=><p key={note.code} className="discovery-goal">待复核原因 · {note.message}</p>)}
+    {sample.review_reasons?.map(note=><p key={note.code} className="discovery-goal">建议复核原因 · {note.message}</p>)}
     {sample.supplement_check&&issue.cases.length>1?<p className="discovery-goal">补充依据 · {sample.supplement_check.reason}</p>:null}
     {sample.diagnosis_path?<p className="discovery-goal">诊断事件链 · {sample.diagnosis_path}</p>:null}
     <details>

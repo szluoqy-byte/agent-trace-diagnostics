@@ -54,7 +54,7 @@ it('switches the single panel in place and separates batch navigation from the p
   fireEvent.keyDown(tab('结果质检'),{key:'ArrowRight'})
   await panel().findByText('遗漏审批校验')
   expect(panel().getByText('#0')).toBeTruthy()
-  expect(panel().getByText('已修改')).toBeTruthy()
+  expect(panel().getByText('人工确认')).toBeTruthy()
   expect(panel().getByRole('link',{name:'退款'}).getAttribute('href')).toBe('#/library/t?analysis=pinned')
   expect(child()).toBe('#/tasks/diagnosis-task')
   fireEvent.change(panel().getByRole('combobox'),{target:{value:'previous'}})

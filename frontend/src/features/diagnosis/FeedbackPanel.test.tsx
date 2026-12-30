@@ -41,7 +41,7 @@ it('shows the trace-level recommendations and links to the evidence from the ado
     model:'fixture',provenance:{diagnosis_job_id:'job',feedback_run_id:'feedback'}}
   const jump = vi.fn()
   render(<FeedbackPanel jobId={job.id} data={result} onJump={jump}/>)
-  expect(screen.getByText('暂定结论 · 待复核')).toBeTruthy()
+  expect(screen.getByText('暂定结论 · 建议复核')).toBeTruthy()
   expect(screen.getByText('提交前检查审批状态')).toBeTruthy()
   expect(screen.getByText('回放无审批轨迹')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'关键步骤 #2'}))

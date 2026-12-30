@@ -114,6 +114,10 @@ def test_bulk_review_updates_across_pages_and_reset_preserves_history(tmp_path):
             report['comparison'] = {'state': 'aligned', 'primary': 'trajdebug', 'engines': ['trajdebug', 'chief']}
             report['engine_runs'] = {'trajdebug': {'status': 'completed'}, 'chief': {'status': 'completed',
                                      'report': {'attribution': dict(report['attribution'])}}}
+        elif index in (1, 10):
+            report['evidence'] = []
+            report['instances'] = []
+            report['triggers'] = []
         store.update(row['job_id'], status='completed', result=report)
     def library_result():
         row, = client.get('/api/trace-library', params={'search':'CASE-001'}).json()['items']
@@ -148,8 +152,9 @@ def test_bulk_review_updates_across_pages_and_reset_preserves_history(tmp_path):
     reset = client.post(scope+'/reviews', json={'decision': 'reset', 'trace_ids': select[:11]}).json()
     assert reset['updated'] == 11
     assert library_result() == (None, 4)
-    assert client.get(scope+'/traces?review=waived').json()['total'] == 1
-    assert client.get(scope+'/traces?review=pending').json()['total'] == 10
+    assert client.get(scope+'/traces?review=waived').json()['total'] == 9
+    pending = client.get(scope+'/traces?review=pending').json()
+    assert pending['total'] == 2 and [item['id'] for item in pending['items']] == [ids[1], ids[10]]
     assert store.reviews(first_job) == []
     exported = client.get(f'/api/jobs/{first_job}/export').json()
     assert exported['job']['review_status'] == 'waived' and exported['reviews'] == []

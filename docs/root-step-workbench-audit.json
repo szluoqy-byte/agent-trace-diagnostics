@@ -1,0 +1,889 @@
+{
+  "language_pairs": [
+    {
+      "common": 92,
+      "full_archive": 74,
+      "full_common_archive": 71,
+      "full_common_zh": 64,
+      "full_gained": 10,
+      "full_lost": 17,
+      "full_zh": 67,
+      "hit_archive": 58,
+      "hit_common_archive": 55,
+      "hit_common_zh": 45,
+      "hit_gained": 6,
+      "hit_lost": 16,
+      "hit_zh": 48,
+      "mode": "TrajDebug-S",
+      "n": 100,
+      "semantic_archive": 24,
+      "semantic_common_archive": 24,
+      "semantic_common_zh": 22,
+      "semantic_gained": 5,
+      "semantic_lost": 7,
+      "semantic_zh": 22,
+      "split": "训练",
+      "strict_archive": 14,
+      "strict_common_archive": 14,
+      "strict_common_zh": 8,
+      "strict_gained": 2,
+      "strict_lost": 8,
+      "strict_zh": 8,
+      "version": "R47"
+    },
+    {
+      "common": 88,
+      "full_archive": 75,
+      "full_common_archive": 68,
+      "full_common_zh": 63,
+      "full_gained": 9,
+      "full_lost": 15,
+      "full_zh": 69,
+      "hit_archive": 59,
+      "hit_common_archive": 55,
+      "hit_common_zh": 47,
+      "hit_gained": 6,
+      "hit_lost": 13,
+      "hit_zh": 52,
+      "mode": "深度三路",
+      "n": 100,
+      "semantic_archive": 23,
+      "semantic_common_archive": 22,
+      "semantic_common_zh": 20,
+      "semantic_gained": 7,
+      "semantic_lost": 7,
+      "semantic_zh": 23,
+      "split": "训练",
+      "strict_archive": 15,
+      "strict_common_archive": 14,
+      "strict_common_zh": 10,
+      "strict_gained": 3,
+      "strict_lost": 7,
+      "strict_zh": 11,
+      "version": "R47"
+    },
+    {
+      "common": 92,
+      "full_archive": 71,
+      "full_common_archive": 68,
+      "full_common_zh": 64,
+      "full_gained": 11,
+      "full_lost": 15,
+      "full_zh": 67,
+      "hit_archive": 59,
+      "hit_common_archive": 56,
+      "hit_common_zh": 45,
+      "hit_gained": 5,
+      "hit_lost": 16,
+      "hit_zh": 48,
+      "mode": "TrajDebug-S",
+      "n": 100,
+      "semantic_archive": 23,
+      "semantic_common_archive": 23,
+      "semantic_common_zh": 20,
+      "semantic_gained": 4,
+      "semantic_lost": 7,
+      "semantic_zh": 20,
+      "split": "训练",
+      "strict_archive": 13,
+      "strict_common_archive": 13,
+      "strict_common_zh": 8,
+      "strict_gained": 2,
+      "strict_lost": 7,
+      "strict_zh": 8,
+      "version": "R54"
+    },
+    {
+      "common": 88,
+      "full_archive": 73,
+      "full_common_archive": 66,
+      "full_common_zh": 65,
+      "full_gained": 10,
+      "full_lost": 12,
+      "full_zh": 71,
+      "hit_archive": 60,
+      "hit_common_archive": 56,
+      "hit_common_zh": 47,
+      "hit_gained": 5,
+      "hit_lost": 13,
+      "hit_zh": 52,
+      "mode": "深度三路",
+      "n": 100,
+      "semantic_archive": 24,
+      "semantic_common_archive": 23,
+      "semantic_common_zh": 17,
+      "semantic_gained": 5,
+      "semantic_lost": 9,
+      "semantic_zh": 20,
+      "split": "训练",
+      "strict_archive": 16,
+      "strict_common_archive": 15,
+      "strict_common_zh": 8,
+      "strict_gained": 2,
+      "strict_lost": 9,
+      "strict_zh": 9,
+      "version": "R54"
+    },
+    {
+      "common": 92,
+      "full_archive": 70,
+      "full_common_archive": 67,
+      "full_common_zh": 64,
+      "full_gained": 11,
+      "full_lost": 14,
+      "full_zh": 67,
+      "hit_archive": 69,
+      "hit_common_archive": 66,
+      "hit_common_zh": 54,
+      "hit_gained": 3,
+      "hit_lost": 15,
+      "hit_zh": 57,
+      "mode": "TrajDebug-S",
+      "n": 100,
+      "semantic_archive": 25,
+      "semantic_common_archive": 25,
+      "semantic_common_zh": 19,
+      "semantic_gained": 1,
+      "semantic_lost": 7,
+      "semantic_zh": 19,
+      "split": "训练",
+      "strict_archive": 17,
+      "strict_common_archive": 17,
+      "strict_common_zh": 11,
+      "strict_gained": 1,
+      "strict_lost": 7,
+      "strict_zh": 11,
+      "version": "R107"
+    },
+    {
+      "common": 88,
+      "full_archive": 72,
+      "full_common_archive": 65,
+      "full_common_zh": 66,
+      "full_gained": 11,
+      "full_lost": 11,
+      "full_zh": 72,
+      "hit_archive": 70,
+      "hit_common_archive": 66,
+      "hit_common_zh": 56,
+      "hit_gained": 3,
+      "hit_lost": 12,
+      "hit_zh": 61,
+      "mode": "深度三路",
+      "n": 100,
+      "semantic_archive": 26,
+      "semantic_common_archive": 25,
+      "semantic_common_zh": 17,
+      "semantic_gained": 3,
+      "semantic_lost": 9,
+      "semantic_zh": 20,
+      "split": "训练",
+      "strict_archive": 20,
+      "strict_common_archive": 19,
+      "strict_common_zh": 11,
+      "strict_gained": 1,
+      "strict_lost": 9,
+      "strict_zh": 12,
+      "version": "R107"
+    },
+    {
+      "common": 26,
+      "full_archive": 19,
+      "full_common_archive": 18,
+      "full_common_zh": 17,
+      "full_gained": 3,
+      "full_lost": 5,
+      "full_zh": 17,
+      "hit_archive": 13,
+      "hit_common_archive": 13,
+      "hit_common_zh": 12,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "TrajDebug-S",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 6,
+      "semantic_gained": 2,
+      "semantic_lost": 2,
+      "semantic_zh": 6,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 4,
+      "strict_gained": 1,
+      "strict_lost": 2,
+      "strict_zh": 4,
+      "version": "R47"
+    },
+    {
+      "common": 25,
+      "full_archive": 20,
+      "full_common_archive": 17,
+      "full_common_zh": 18,
+      "full_gained": 3,
+      "full_lost": 3,
+      "full_zh": 20,
+      "hit_archive": 13,
+      "hit_common_archive": 12,
+      "hit_common_zh": 11,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "深度三路",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 7,
+      "semantic_gained": 3,
+      "semantic_lost": 2,
+      "semantic_zh": 7,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 5,
+      "strict_gained": 1,
+      "strict_lost": 1,
+      "strict_zh": 5,
+      "version": "R47"
+    },
+    {
+      "common": 26,
+      "full_archive": 19,
+      "full_common_archive": 18,
+      "full_common_zh": 18,
+      "full_gained": 4,
+      "full_lost": 4,
+      "full_zh": 19,
+      "hit_archive": 13,
+      "hit_common_archive": 13,
+      "hit_common_zh": 12,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "TrajDebug-S",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 8,
+      "semantic_gained": 4,
+      "semantic_lost": 2,
+      "semantic_zh": 8,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 5,
+      "strict_gained": 2,
+      "strict_lost": 2,
+      "strict_zh": 5,
+      "version": "R54"
+    },
+    {
+      "common": 25,
+      "full_archive": 20,
+      "full_common_archive": 17,
+      "full_common_zh": 18,
+      "full_gained": 3,
+      "full_lost": 3,
+      "full_zh": 20,
+      "hit_archive": 13,
+      "hit_common_archive": 12,
+      "hit_common_zh": 11,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "深度三路",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 8,
+      "semantic_gained": 4,
+      "semantic_lost": 2,
+      "semantic_zh": 8,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 6,
+      "strict_gained": 2,
+      "strict_lost": 1,
+      "strict_zh": 6,
+      "version": "R54"
+    },
+    {
+      "common": 26,
+      "full_archive": 19,
+      "full_common_archive": 18,
+      "full_common_zh": 18,
+      "full_gained": 4,
+      "full_lost": 4,
+      "full_zh": 19,
+      "hit_archive": 13,
+      "hit_common_archive": 13,
+      "hit_common_zh": 12,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "TrajDebug-S",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 8,
+      "semantic_gained": 4,
+      "semantic_lost": 2,
+      "semantic_zh": 8,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 5,
+      "strict_gained": 2,
+      "strict_lost": 2,
+      "strict_zh": 5,
+      "version": "R107"
+    },
+    {
+      "common": 25,
+      "full_archive": 20,
+      "full_common_archive": 17,
+      "full_common_zh": 18,
+      "full_gained": 3,
+      "full_lost": 3,
+      "full_zh": 20,
+      "hit_archive": 13,
+      "hit_common_archive": 12,
+      "hit_common_zh": 11,
+      "hit_gained": 0,
+      "hit_lost": 1,
+      "hit_zh": 12,
+      "mode": "深度三路",
+      "n": 30,
+      "semantic_archive": 6,
+      "semantic_common_archive": 5,
+      "semantic_common_zh": 8,
+      "semantic_gained": 4,
+      "semantic_lost": 2,
+      "semantic_zh": 8,
+      "split": "自验",
+      "strict_archive": 5,
+      "strict_common_archive": 5,
+      "strict_common_zh": 6,
+      "strict_gained": 2,
+      "strict_lost": 1,
+      "strict_zh": 6,
+      "version": "R107"
+    }
+  ],
+  "mixed": {
+    "base": {},
+    "extras": {
+      "cached": 0,
+      "http": {
+        "200": 14
+      },
+      "input": 39141,
+      "model_seconds": 160.164,
+      "no_usage": 0,
+      "output": 5239,
+      "p50": 9.892,
+      "p95": 21.873,
+      "returned": 14,
+      "started": 14,
+      "total": 44380
+    },
+    "grade_uses": {
+      "at": "2026-12-30T06:52:46.626+00:00",
+      "count": 1745,
+      "rubric": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55",
+      "seal": "1bfa811aa7f7e2a744d2d63b0b0bbd577538f5423e819d4599c14d41858c6c9b",
+      "unique": 359
+    },
+    "grading": {
+      "cached": 0,
+      "http": {
+        "200": 198
+      },
+      "input": 1150175,
+      "model_seconds": 1642.649,
+      "no_usage": 0,
+      "output": 32988,
+      "p50": 7.75,
+      "p95": 12.879,
+      "returned": 198,
+      "started": 198,
+      "total": 1183163
+    },
+    "stages": {
+      "explain": 13,
+      "light": 1
+    },
+    "unique_reused": 402,
+    "unique_review": 416,
+    "used_by_stage": {
+      "explain": 13,
+      "judge": 198,
+      "light": 1
+    },
+    "whole": {
+      "cached": 0,
+      "http": {
+        "200": 212
+      },
+      "input": 1189316,
+      "model_seconds": 1802.814,
+      "no_usage": 0,
+      "output": 38227,
+      "p50": 7.816,
+      "p95": 13.293,
+      "returned": 212,
+      "started": 212,
+      "total": 1227543
+    }
+  },
+  "policy": {
+    "artifact_hashes": {
+      "action_owner.py": "6fb77079b3388451ca4279851d41416f6aa7b6c08470a430c441d1ebb8b3604b",
+      "bench.py": "fb73ddacaf530b954f91acab51ea1ac81ae35fe39a05b61f3581906e0c91a94f",
+      "causal_selection.py": "0a241366a649d9cff92cb812dd7941497b31910ae6c62fba71afad30983e5a95",
+      "chain_recall.py": "0ccaecf46a655d142707fa889934f1f1997ef5a1688cc6a66c957c22b14e12d2",
+      "orchestrator.py": "927aa7bb4a2d57d7da16a9b6c3888a56bb916bd64f966e01fe6cee1f1b24a91c",
+      "replaycomp.py": "53e76ec1577e2dda0ff6ece3371cc0a53b1caae2e926ec2ef5db576ff39738f2",
+      "root_baseline.py": "ad95a91c46764e33123769dd08970de511ce185a58e7612e0ec4a265249ffd8a",
+      "root_runtime.py": "b16aa6370bdb9bbdde2edb13b9b7301f5f6a89bd81b9654cf64b0bedd4023062",
+      "rubric.py": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55",
+      "weights.json": "a245ce8671f163fb5ca3ed26d4086d543eae66fffbc86c23934a7c85711bc17a"
+    },
+    "cluster_json_mode": true,
+    "concurrency": 2,
+    "head": "3d879d9359a97f00a2f9da56c9eb2e80b9850877",
+    "llm_concurrency": 8,
+    "max_retries": 2,
+    "max_tokens": 32768,
+    "model": "gpt-6-luna",
+    "prompt_language": "zh",
+    "stream": false,
+    "timeout": 180.0
+  },
+  "results": {
+    "mixed": {
+      "R107-B.json": "794e74de9c8259c0901d26ea08f64ea09e0abf8ede30d5035d986b48dc31c2c9",
+      "R107-K.json": "925854c5f5db7153e0ee0ce31d8d82c91fad2617fb2bb14cebe403bd0d2ad1ab",
+      "R47-B.json": "d26bb0b26934c5024457c3e9ad4d6d6b157fe8401484d03a627d34edcd813b8c",
+      "R47-K.json": "ebbef14faa30d030a47d2026b1be022a25badaf5982eefe81294f29961748773",
+      "R54-B.json": "78bb60aa0fb5e44d8164df1ba8ce87cdfac633120f3f543c2586daad4fd4db11",
+      "R54-K.json": "8f29c6e483ffba2517cf3d22fb03be036edc03fd30821ff7f23d1686f3b7e400",
+      "grade-audit.json": "551c3dd8576eb2b4d804cec4faab07135b60f8b59d99aa845f67a6125a3e7e0d",
+      "graded-B.json": "106f4b2abb76fae2614b88abb1377beacbc9664f7028cb639324567328823269",
+      "graded-K.json": "9a08086740943d9a7802e77f03aa8c8ee909fee45759a834240a99237245e2a5",
+      "meter-R107-B.json": "4f4029010ab798c531f58b1080dc6fd18971cb09e3ebdf903f97608f7855ef37",
+      "meter-R107-K.json": "7b92aaaad8537f2c1f785aac8ba01e8e11c1ac3108f4327934a5bee62581a4d2",
+      "meter-R47-B.json": "56104f6499b866602ad8e94bab7a093c69300a0abc05fb57c61b5d61933624f1",
+      "meter-R47-K.json": "e48b2e64ce064eeac56346e305b7cc6cca09c44058f93f9f2315d07e4bca7811",
+      "meter-R54-B.json": "31ff360afc067c1ffb18de0bac51a1e1afbee1839b25ec61c825d096f4605a3a",
+      "meter-R54-K.json": "32fd035ac6b6719c7360407bef979b38cea13ae3d0deb8f88d24e42231bd7b26",
+      "sealed.json": "1bfa811aa7f7e2a744d2d63b0b0bbd577538f5423e819d4599c14d41858c6c9b",
+      "unique-B.json": "28defe150fd42c32b1ccc97d6d0313e81e719bedcff9a11663cf528b786d6ebd",
+      "unique-K.json": "66bbaa587b653f31dbf9350e0efb7ce81ad11d7233f4b95bcdb44eb3eb09cc54"
+    },
+    "zh": {
+      "R107-B.json": "49df53177496b97b6eb66e6bcc19ee8b68917ef0df4d71802ad63351633e8449",
+      "R107-K.json": "5ca13c14875c3bd31335ad3ef1938e18720938ee8614d5fa401ce761c7a8762c",
+      "R47-B.json": "d2dff0d4f6a6a55f152bc684cf0514764d785220c6a7c0eefd807a2fc45d70b8",
+      "R47-K.json": "1e1e8272e1eca0362a77388821cb189a466192649c621784a4801ce1c615dba0",
+      "R54-B.json": "ea8ead52277f9098df9a8c673ee63ba263945928277f22643c1d42b903a32232",
+      "R54-K.json": "40e0eb21ad58ccdfb5c13532b041c3a6ad1b108bb76d01912da5da26b326dbc2",
+      "grade-audit-B.json": "9d9c9990184925778b24c133a2d96e65df6ee6d30d97d5f7af509869ce4c4990",
+      "grade-audit-K.json": "68a6dbab1a8a21d0d7d07d4d2ee6a803e07d8b095ea93c1e981acdb69c70f033",
+      "graded-B.json": "9ac39d6e4ca7a0835a5ed510021193dd01c048cd793f0171985abb0a31fae032",
+      "graded-K.json": "1d629b752cc40e648ce061f78997fe9888cf410a22afc59ced2b6f570f28cd90",
+      "meter-R107-B.json": "4deb44bf681552c51d98ac3792bb99a247c1438822bcefd6b7d849d525aa9c28",
+      "meter-R107-K.json": "4a78bd06277b21ec093a5980b4ecb69d9c657c191cf55bc0c1749ab9bd9f26e6",
+      "meter-R47-B.json": "a9619c69bc489ca8a51de0ba199db38906ff88476d146428ac9bbb365b9f46ad",
+      "meter-R47-K.json": "a4c27057983f4620bd81e2f48e2614b42dcc5eaaf994523119a37a35aac1f82f",
+      "meter-R54-B.json": "f42a0112af150d0099c234751720ebd100b01290a91692d2d03ea2b4466c60b5",
+      "meter-R54-K.json": "d342cc500ced9988c26430efbaab3090fb2624bb30bbbcb5439e85144dca13ac",
+      "seal-B.json": "2b38dab606d87ddbd47fc545e4f0a98aa22ef71d7d10e70436e616db12d04927",
+      "seal-K.json": "5974bbe53d642e4ab61fc407da1fca6b60c840a69803f744c2ff88301839663e",
+      "unique-B.json": "387907de5197ef6f520291468d3b82310611eb34a6803278c1c235df790ad536",
+      "unique-K.json": "bcc4f37e0aa71154e2a0e39d9b6056e365737e5db3d5b1cba6ad8ce9c89ed905"
+    }
+  },
+  "warm": {
+    "B": {
+      "107": {
+        "median_ms": 3.444,
+        "n": 74,
+        "p95_ms": 41.505,
+        "repetitions": 3
+      },
+      "47": {
+        "median_ms": 2.523,
+        "n": 74,
+        "p95_ms": 33.454,
+        "repetitions": 3
+      },
+      "54": {
+        "median_ms": 2.988,
+        "n": 74,
+        "p95_ms": 34.531,
+        "repetitions": 3
+      }
+    },
+    "K": {
+      "107": {
+        "median_ms": 7.024,
+        "n": 18,
+        "p95_ms": 63.606,
+        "repetitions": 3
+      },
+      "47": {
+        "median_ms": 4.228,
+        "n": 18,
+        "p95_ms": 57.925,
+        "repetitions": 3
+      },
+      "54": {
+        "median_ms": 6.06,
+        "n": 18,
+        "p95_ms": 59.743,
+        "repetitions": 3
+      }
+    }
+  },
+  "zh": {
+    "base": {
+      "cached": 6544415,
+      "http": {
+        "200": 1948,
+        "400": 9,
+        "408": 1,
+        "500": 3,
+        "interrupted": 1
+      },
+      "input": 14479732,
+      "model_seconds": 23705.477,
+      "no_usage": 14,
+      "output": 651638,
+      "p50": 10.518,
+      "p95": 20.571,
+      "returned": 1961,
+      "started": 1962,
+      "total": 15131370
+    },
+    "extras": {
+      "cached": 0,
+      "http": {
+        "200": 85
+      },
+      "input": 677767,
+      "model_seconds": 1143.003,
+      "no_usage": 0,
+      "output": 39748,
+      "p50": 13.215,
+      "p95": 21.362,
+      "returned": 85,
+      "started": 85,
+      "total": 717515
+    },
+    "grade_uses": {
+      "B": {
+        "at": "2026-12-30T07:25:49.238+00:00",
+        "count": 1378,
+        "grades": "9ac39d6e4ca7a0835a5ed510021193dd01c048cd793f0171985abb0a31fae032",
+        "new": 71,
+        "reuse": {
+          "mixed": 213
+        },
+        "rubric": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55",
+        "seal": "2b38dab606d87ddbd47fc545e4f0a98aa22ef71d7d10e70436e616db12d04927",
+        "unique": 284
+      },
+      "K": {
+        "at": "2026-12-30T07:56:04.196+00:00",
+        "count": 376,
+        "grades": "1d629b752cc40e648ce061f78997fe9888cf410a22afc59ced2b6f570f28cd90",
+        "new": 17,
+        "reuse": {
+          "mixed": 57
+        },
+        "rubric": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55",
+        "seal": "5974bbe53d642e4ab61fc407da1fca6b60c840a69803f744c2ff88301839663e",
+        "unique": 74
+      }
+    },
+    "grading": {
+      "cached": 0,
+      "http": {
+        "200": 88
+      },
+      "input": 452201,
+      "model_seconds": 672.558,
+      "no_usage": 0,
+      "output": 13085,
+      "p50": 6.773,
+      "p95": 12.468,
+      "returned": 88,
+      "started": 88,
+      "total": 465286
+    },
+    "last_recheck": {
+      "cached": 0,
+      "http": {
+        "200": 6,
+        "400": 2
+      },
+      "input": 9499,
+      "model_seconds": 98.929,
+      "no_usage": 2,
+      "output": 2272,
+      "p50": 11.09,
+      "p95": 21.352,
+      "returned": 8,
+      "started": 8,
+      "total": 11771
+    },
+    "stages": {
+      "chain": 63,
+      "explain": 15,
+      "light": 3,
+      "neutral": 4
+    },
+    "td_elapsed": 3896.547,
+    "td_runs": [
+      {
+        "error": 5,
+        "returned": 25
+      },
+      {
+        "error": 2,
+        "returned": 3
+      },
+      {
+        "error": 2
+      }
+    ],
+    "unique_reused": 318,
+    "unique_review": 403,
+    "used_by_stage": {
+      "chain": 63,
+      "explain": 15,
+      "judge": 88,
+      "light": 3,
+      "neutral": 4
+    },
+    "whole": {
+      "cached": 6544415,
+      "http": {
+        "200": 2121,
+        "400": 9,
+        "408": 1,
+        "500": 3,
+        "interrupted": 1
+      },
+      "input": 15609700,
+      "model_seconds": 25521.039,
+      "no_usage": 14,
+      "output": 704471,
+      "p50": 10.413,
+      "p95": 20.492,
+      "returned": 2134,
+      "started": 2135,
+      "total": 16314171
+    },
+    "comparison_cutoff": "Initial execution and one technical retry. Third checks only count toward actual billing.",
+    "timeline": {
+      "B": {
+        "trajdebug": {
+          "True": {
+            "n": 15,
+            "switch": 7,
+            "hit": {
+              "54": 3,
+              "107": 10
+            }
+          },
+          "False": {
+            "n": 85,
+            "switch": 2,
+            "hit": {
+              "54": 45,
+              "107": 47
+            }
+          }
+        },
+        "agentdebugx": {
+          "True": {
+            "n": 17,
+            "switch": 8,
+            "hit": {
+              "54": 1,
+              "107": 9
+            }
+          },
+          "False": {
+            "n": 83,
+            "switch": 5,
+            "hit": {
+              "54": 38,
+              "107": 43
+            }
+          }
+        },
+        "chief": {
+          "True": {
+            "n": 17,
+            "switch": 8,
+            "hit": {
+              "54": 3,
+              "107": 11
+            }
+          },
+          "False": {
+            "n": 83,
+            "switch": 4,
+            "hit": {
+              "54": 37,
+              "107": 41
+            }
+          }
+        },
+        "standard": {
+          "True": {
+            "n": 17,
+            "switch": 13,
+            "hit": {
+              "54": 3,
+              "107": 10
+            }
+          },
+          "False": {
+            "n": 83,
+            "switch": 11,
+            "hit": {
+              "54": 42,
+              "107": 47
+            }
+          }
+        },
+        "deep": {
+          "True": {
+            "n": 15,
+            "switch": 7,
+            "hit": {
+              "54": 4,
+              "107": 11
+            }
+          },
+          "False": {
+            "n": 85,
+            "switch": 2,
+            "hit": {
+              "54": 48,
+              "107": 50
+            }
+          }
+        }
+      },
+      "K": {
+        "trajdebug": {
+          "True": {
+            "n": 6,
+            "switch": 0,
+            "hit": {
+              "54": 1,
+              "107": 1
+            }
+          },
+          "False": {
+            "n": 24,
+            "switch": 0,
+            "hit": {
+              "54": 11,
+              "107": 11
+            }
+          }
+        },
+        "agentdebugx": {
+          "True": {
+            "n": 6,
+            "switch": 0,
+            "hit": {
+              "54": 0,
+              "107": 0
+            }
+          },
+          "False": {
+            "n": 24,
+            "switch": 1,
+            "hit": {
+              "54": 12,
+              "107": 11
+            }
+          }
+        },
+        "chief": {
+          "True": {
+            "n": 6,
+            "switch": 0,
+            "hit": {
+              "54": 0,
+              "107": 0
+            }
+          },
+          "False": {
+            "n": 24,
+            "switch": 0,
+            "hit": {
+              "54": 9,
+              "107": 9
+            }
+          }
+        },
+        "standard": {
+          "True": {
+            "n": 6,
+            "switch": 3,
+            "hit": {
+              "54": 0,
+              "107": 0
+            }
+          },
+          "False": {
+            "n": 24,
+            "switch": 2,
+            "hit": {
+              "54": 11,
+              "107": 10
+            }
+          }
+        },
+        "deep": {
+          "True": {
+            "n": 6,
+            "switch": 0,
+            "hit": {
+              "54": 1,
+              "107": 1
+            }
+          },
+          "False": {
+            "n": 24,
+            "switch": 0,
+            "hit": {
+              "54": 11,
+              "107": 11
+            }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "chinese_live.py": "8341365f48b6f432a7f9bd22ef20de729a7fc1334f77a34cb9d5bcd78c5c2e17",
+      "zhutil.py": "a9e07fbae2fb1ba4f132f1724a4f975b944f641c1d1abc3e46dea82e1af8f52f",
+      "zhreplay.py": "9aff348776f1f0b9de3ee1a7feb9382ed051f7c74b5b4556000d25582fb67828",
+      "zhgrade.py": "7fc230c01b73ae2365e9ef2e98295f4e375b624f6973089c5affc984640276e5",
+      "meter.py": "18a99e1603efe9fee5db3f900ff340290460629e7ae65192cee03785e59d870a",
+      "summarycomp.py": "3b16193977c738f1381a7732b734c6e61cdbc59edc4e728e133332497bec2d8b",
+      "compareaudit.py": "f29743b87502aa4b38f389895df308084eb07d71a88f5bb21a68e8bc177dd240"
+    }
+  }
+}

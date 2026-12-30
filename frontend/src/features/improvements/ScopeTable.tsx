@@ -113,7 +113,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
         <option value="all">全部轨迹（{scope.length}）</option>
         {actions.map(item=><option key={item.value} value={item.value}>{item.label}（{item.count}）</option>)}
         <option value="included">已纳入（{included}）</option>
-        {pending||filter==='pending'?<option value="pending">已纳入且待复核（{pending}）</option>:null}
+        {pending||filter==='pending'?<option value="pending">已纳入且建议复核（{pending}）</option>:null}
         {report&&discovery&&['completed','partial','failed'].includes(report.status)?<>
           <option value="assigned">已归组（{assigned}）</option>
           {empty?<option value="empty">未发现问题（{empty}）</option>:null}
@@ -129,7 +129,7 @@ export default function ScopeTable({rows,report,params,initialFilter='all'}:{
     <div className="ws-table-frame ws-surface">
       <div className="ws-table-scroll" ref={viewport}>
         <table className={issues.length?'imp-with-issues':filter==='pending'?'imp-pending':undefined}><thead><tr><th>轨迹 / 来源诊断</th><th>Agent</th>
-          {issues.length?<th>关联问题</th>:null}<th>纳入情况</th><th>{filter==='pending'?'待复核原因':'结论来源 / 未纳入原因'}</th></tr></thead>
+          {issues.length?<th>关联问题</th>:null}<th>纳入情况</th><th>{filter==='pending'?'建议复核原因':'结论来源 / 未纳入原因'}</th></tr></thead>
           <tbody>{filtered.slice((current-1)*size,current*size).map(row=>{
             const focused=selected?report?.snapshot.agents.find(a=>a.key===selected.agent)?.samples.find(s=>
               s.trace_id===row.trace_id&&report.results[selected.agent]?.groups?.some(g=>g.id===selected.id&&g.member_ids.includes(s.id))):null

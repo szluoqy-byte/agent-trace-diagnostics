@@ -60,7 +60,7 @@ async def test_auxiliary_never_promoted_or_mined_and_human_edit_wins(monkeypatch
     assert [item["step"] for item in saved["auxiliary_candidates"]] == [1]
     assert [ref["step"] for ref in saved["evidence"]] == [3]
     data = {**trace.model_dump(), "agent_identity": {"name": "fixture"}}
-    assert review_issue(result, data=data) == "different"
+    assert review_issue(result, data=data) is None  # Neither an uncited head nor a non-head is a competing cause.
     assert collect_case(data, result, {})[1]["step"] == 3
     client, base, job, tid = store_report(tmp_path, trace, result)
     detail = f"{base}/traces/{tid}"
@@ -68,7 +68,7 @@ async def test_auxiliary_never_promoted_or_mined_and_human_edit_wins(monkeypatch
     assert client.get(detail).json()["job"]["result"]["synthesis"] == saved
     assert client.get(f"/api/jobs/{job}/export").json()["job"]["result"]["synthesis"] == saved
     markdown = client.get(f"/api/jobs/{job}/export?format=md").text
-    assert "暂定关键步骤：#3" in markdown and "上游辅助候选　#1" in markdown and "复用 CHIEF-S" in markdown
+    assert "综合关键步骤：#3" in markdown and "上游辅助候选　#1" in markdown and "复用 CHIEF-S" in markdown
     edit = dict(decision="modified", critical_step=1, summary="缺少授权", category="approval")
     assert client.post(f"/api/jobs/{job}/reviews", json=edit).is_success
     assert client.get(base + "/traces").json()["items"][0]["critical_step"] == 1
@@ -84,10 +84,10 @@ async def test_partial_failure_never_changes_mode_or_creates_second_vote(monkeyp
     deep = await run(monkeypatch, trace, reports, mode="deep")
     assert dual["synthesis"]["critical_step"] == 2
     assert deep["synthesis"]["critical_step"] == 3 and deep["synthesis"]["route"] == "frozen"
-    assert review_issue(deep) == "incomplete" and "auxiliary_candidates" not in deep["synthesis"]
+    assert review_issue(deep, data=trace.model_dump()) == "missing_root" and "auxiliary_candidates" not in deep["synthesis"]
     del reports["chief"]
     only = await run(monkeypatch, trace, reports)
-    assert only["synthesis"]["single_engine"] == "agentdebugx" and review_issue(only) == "incomplete"
+    assert only["synthesis"]["single_engine"] == "agentdebugx" and review_issue(only, data=trace.model_dump()) is None
     assert only["synthesis"]["critical_step"] == 2 and only["synthesis"]["calls"] == 0
     deep = await run(monkeypatch, trace, reports, mode="deep")
     assert review_target(deep)[0]["critical_step"] is None

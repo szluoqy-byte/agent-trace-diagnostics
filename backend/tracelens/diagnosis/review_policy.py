@@ -7,12 +7,13 @@ from .evidence import root_evidence, step_references
 from .lightweight import STRATEGY
 from .modes import ENGINE_LABELS
 from .review_evidence import cited_failure, linked_events, matches
-from .synthesis import AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, project_synthesis
+from .review_risks import Risk, attribution_risks
+from .synthesis import AGREEMENT_STATES, LEGACY_COMPARISON_ENGINES, project_synthesis, review_target
 
 
 UNSETTLED_STATES = {"different", "unresolved", "incomplete"}
 REVIEW_REASONS = {
-    "different": "关键步骤有分歧",
+    "different": "存在有原文支持的归因冲突",
     "unresolved": "部分引擎未定位",
     "incomplete": "部分引擎未完成",
     "supplemental_origin": "补充定位的前序步骤需核实",
@@ -24,10 +25,11 @@ REVIEW_REASONS = {
     "conflicting_support": "高置信度候选仍有冲突",
     "missing_root": "缺少可核验的根因",
     "missing_engine_evidence": "选中的高置信度候选缺少原文引用",
-    "incomplete_synthesis": "综合分析未完成",
-    "later_failure": "调用后另有异常",
+    "incomplete_synthesis": "根因解释未完成",
+    "later_failure": "后续另有执行故障",
     "possible_recovery": "异常后可能已恢复",
     "single": "仅有单路诊断",
+    "missing_quote": "关键步骤缺少可核验的原文",
 }
 
 
@@ -68,6 +70,7 @@ def review_label(code):
 class ReviewDecision:
     issue: str | None
     chain: list | None = None
+    risks: tuple[Risk, ...] = ()
 
     def project(self, report):
         """Display the verified link without rewriting a saved synthesis or its chosen step."""
@@ -103,19 +106,34 @@ def _two_of_three(steps, synthesis):
             and len(levels) == 3 and all(item["support"] == "high" for item in levels))
 
 
-def review_decision(report, *, data=None, messages=None, step_count=None, content=None, load_trace=None):
-    """Use the saved candidate first, loading extra execution facts only for the two exceptions."""
+def review_decision(report, *, data=None, messages=None, step_count=None, content=None, role=None, load_trace=None):
+    """Current workbench reports, including partial runs, use only final attribution risks."""
+    saved = report.get("synthesis") or {}
+    diagnosis = saved.get("diagnosis") or {}
+    # Some exports have the final root and direct excerpts but no policy marker.
+    direct = (diagnosis.get("root_cause") and not diagnosis.get("causal_chain")
+              and not saved.get("assessments") and not saved.get("chronology"))
+    if not report.get("comparison") or saved.get("strategy") == STRATEGY or direct:
+        risks = attribution_risks(report, data=data, messages=messages, step_count=step_count,
+                                  content=content, role=role, load_trace=load_trace)
+        return ReviewDecision(risks[0].code if risks else None, risks=risks)
+    return _historical_decision(report, data=data, messages=messages, step_count=step_count,
+                                content=content, load_trace=load_trace)
+
+
+def _historical_decision(report, *, data=None, messages=None, step_count=None, content=None, load_trace=None):
+    """Preserve the support assessments and causal chains of the old model-based synthesis."""
     comparison = report.get("comparison") or {}
     state = comparison.get("state")
     check = report.get("attribution_check") or {}
     codes = [note.get("code") for note in check.get("notes") or []]
+    saved = report.get("synthesis") or {}
     gap_only = state == "same_step" and set(codes) == {"incomplete_evidence"}
     if not gap_only and (codes or check.get("needs_review")):
         return ReviewDecision(next((code for code in codes if code and code != "incomplete_evidence"), "review"))
     if state not in AGREEMENT_STATES and state != "different":
         return ReviewDecision(state or "single")
 
-    saved = report.get("synthesis") or {}
     # Preserve existing waivers for legacy agreement reports with text-only conclusions.
     if (saved.get("strategy") != STRATEGY and state in AGREEMENT_STATES and not gap_only and "diagnosis" not in saved
             and (not check or saved.get("status") == "completed")):
@@ -220,11 +238,18 @@ def review_reasons(report, *, messages=None, data=None, assessment=None):
     check = report.get("attribution_check") or {}
     if not report.get("attribution") or state == "succeeded" or report.get("analysis_kind") == PROCESS_QUALITY:
         return []
-    issue = (assessment or review_decision(report, messages=messages, data=data)).issue
-    if not issue:
+    assessment = assessment or review_decision(report, messages=messages, data=data)
+    issue = assessment.issue
+    if not issue or issue == "missing_step":
         return []
+    if assessment.risks:
+        return [risk.note() for risk in assessment.risks]
     notes = []
     for note in check.get("notes") or []:
+        if note.get("code") in {"shared_review", "incomplete_evidence"} and issue in {
+            "later_failure", "possible_recovery", "missing_root", "missing_quote"
+        }:
+            continue
         steps = note.get("steps") or []
         suffix = "、".join(f"#{step}" for step in steps)
         item = {**note, "steps": steps, "message": (note["message"] + " " + suffix).strip()}
@@ -248,6 +273,8 @@ def review_reasons(report, *, messages=None, data=None, assessment=None):
             else:
                 positions.append(label + " 未定位")
         message = REVIEW_REASONS[state] + "。" + ("、".join(positions) + "。" if positions else "")
+        if state == "different":
+            message += "请核对哪个动作直接导致了业务偏差。"
         notes.append({"code": state, "message": message, "steps": list(dict.fromkeys(steps))})
     if not notes:
         message = "只有一路诊断，缺少其他引擎的交叉验证。请核对关键步骤和失败原因。" if not state else "请核对关键步骤和归因依据。"
@@ -259,11 +286,16 @@ def job_review_status(job, reviews, *, messages=None, data=None, assessment=None
     if job["status"] != "completed":
         return None
     report = job.get("result") or {}
-    if report.get("analysis_kind") == PROCESS_QUALITY:
+    if report.get("analysis_kind") == PROCESS_QUALITY or (report.get("comparison") or {}).get("state") == "succeeded":
         return "not_applicable"
     decision = reviews[0]["data"].get("decision") if reviews else None
     if decision:
         return decision
+    if report.get("attribution"):
+        messages = (report.get("input_snapshot") or {}).get("messages", (data or {}).get("messages", messages))
+        step = review_target(report, step_count=len(messages) if messages is not None else None)[0].get("critical_step")
+        if type(step) is not int or step < 0 or (messages is not None and step >= len(messages)):
+            return "not_applicable"
     issue = (assessment or review_decision(report, messages=messages, data=data)).issue
     return None if issue else "waived"
 
@@ -274,8 +306,8 @@ def reviewed_report(job, reviews, data):
     if not report or job["status"] != "completed":
         return report, None, []
     assessment = review_decision(report, data=data)
-    status = job_review_status(job, reviews, assessment=assessment)
-    reasons = review_reasons(report, assessment=assessment)
+    status = job_review_status(job, reviews, data=data, assessment=assessment)
+    reasons = [] if status else review_reasons(report, assessment=assessment)
     messages = (report.get("input_snapshot") or {}).get("messages", data.get("messages"))
     projected = project_synthesis(report, step_count=len(messages) if messages is not None else None,
                                   outcome=data.get("outcome"))

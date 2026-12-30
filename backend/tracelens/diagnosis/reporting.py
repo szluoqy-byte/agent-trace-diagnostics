@@ -7,7 +7,7 @@ from .lightweight import STRATEGY
 from .review_policy import reviewed_report
 from .engines.trace import ANALYSIS_KIND as PROCESS_QUALITY
 
-REVIEW_LABELS = {"confirmed": "已确认", "modified": "已修改", "rejected": "已驳回", "waived": "免复核"}
+REVIEW_LABELS = {"confirmed": "人工确认", "modified": "人工确认", "waived": "推荐采用", "not_applicable": "—", "rejected": "—"}
 COMPARISON_LABELS = {
     "aligned": "同一步骤，各路均有原文引用",
     "same_step": "同一步骤，原文引用有缺口",
@@ -85,7 +85,10 @@ def markdown_report(trace, job, reviews, feedback=None):
     if reviews or "critical_step" not in synthesis:
         lines += ["## 当前结论", "", final["summary"],
                   f"关键步骤：{f'#{step}' if step is not None else '未确定'} | 根因类别：{final['category']}",
-                  f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", final.get("notes", ""), ""]
+                  f"结论状态：{REVIEW_LABELS.get(status, '建议复核')}", final.get("notes", ""), ""]
+    if reviews:
+        action = {"confirmed": "确认模型结论", "modified": "修正结论", "rejected": "已驳回"}[status]
+        lines += [f"人工复核记录：{action}", ""]
     if "critical_step" in synthesis:
         lines += ["## 综合分析（复核前）" if reviews else "## 综合分析", "", *synthesis_lines(synthesis, step_summary)]
         if preferred_step is not None:
@@ -106,7 +109,7 @@ def markdown_report(trace, job, reviews, feedback=None):
             steps = "、".join(f"#{item['step']}" for item in extras)
             lines += [f"上游辅助候选　{steps}（仅供回查，不参与选步）", ""]
         if not reviews:
-            lines += [f"人工复核：{REVIEW_LABELS.get(status, '待复核')}", ""]
+            lines += [f"结论状态：{REVIEW_LABELS.get(status, '建议复核')}", ""]
     if deviation := (job.get("business_input") or {}).get("outcome_deviation", result.get("outcome_deviation")):
         lines += ["## 事后验收说明", "", *("> " + line for line in deviation.splitlines()), ""]
     lines += ["## 模型原始结论", "", ai["reasoning"]]
@@ -201,7 +204,7 @@ def markdown_report(trace, job, reviews, feedback=None):
         data = feedback['result']
         if data.get('scope') == 'trace':
             basis = {'review': '人工复核', 'synthesis': '综合结论',
-                     'provisional': '待复核的暂定结论', 'diagnosis': '诊断结论'}[data['basis']]
+                     'provisional': '建议复核的暂定结论', 'diagnosis': '诊断结论'}[data['basis']]
             lines += [f"依据{basis}的关键步骤 #{data['critical_step']}。", '', data['evidence']['quote']]
             for item in data['suggestions']:
                 lines += ['', f"### {item['problem']}", '', f"建议改动：{item['change']}",

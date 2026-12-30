@@ -1,3 +1,4 @@
+import {ConclusionStatus} from './ConclusionStatus'
 import {useState} from 'react'
 import {CircleCheck, UserRoundCheck, ScanSearch, GitBranch, Flag} from 'lucide-react'
 import {engineForAlgorithm,engineLabel,engines,uiText} from '../../branding'
@@ -51,7 +52,6 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
   const conclusion = review?.data ?? ai
   const completed = job?.status === 'completed'
   const reviewWaived = job?.review_status === 'waived'
-  const showWaiver = reviewWaived && (!dual || (engine === primary && combined?.comparison?.state !== 'different'))
   const legacy = completed && report?.schema_version !== 2
   const instances = report?.instances ?? []
   const modelInstance = ai?.critical_instance_id ? instances.find(item => item.id === ai.critical_instance_id) : undefined
@@ -83,12 +83,10 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
     items={items} active={activeTab} onChange={setTab}/>
   const reviewButton = completed && !job?.read_only && (overview ? combined?.attribution : ai && !legacy && (!dual || engine === primary && !hasSynthesis))
     ? <div className="inspector-review"><button className={reviewWaived ? 'secondary small' : 'primary small'} onClick={onReview}><UserRoundCheck size={17}/>
-      {reviewWaived ? '仍要人工复核' : job?.reviews?.length ? '再次复核' : '人工复核'}</button></div> : null
+      {job?.reviews?.length ? '再次复核' : '人工复核'}</button></div> : null
 
-  const status = showOriginal ? '引擎原始结论'
-    : review ? review.data.decision === 'rejected' ? '已驳回' : '已复核'
-    : showWaiver ? '免复核' : job?.business_outdated ? '历史结论'
-    : dual && (engine !== primary || hasSynthesis) ? '引擎原始结论' : '待人工复核'
+  const sameSelection = reviewWaived && engine === primary && ['aligned','same_step'].includes(combined?.comparison?.state??'')
+  const original = showOriginal || (dual && !sameSelection && (engine !== primary || hasSynthesis))
   const detailHeader = canInspect && <div className="inspector-section-header report-header">
     {showAttribution ? <>
       <h2><Flag size={16} aria-hidden="true"/>关键失败步骤</h2>
@@ -96,7 +94,9 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
       {(reviewMatchesAttribution || !main) && report?.root_cause_agent &&
         <span className="report-agent">根因 Agent · {report.root_cause_agent}</span>}
     </> : <h2>诊断结果</h2>}
-    <span className={'status-tag ' + (!showOriginal && (review || showWaiver) ? 'green' : '')}>{status}</span>
+    {original || job?.business_outdated ?
+      <span className="status-tag">{original ? '引擎原始结论' : '历史结论'}</span> :
+      <ConclusionStatus status={review?.data.decision??job?.review_status} step={criticalStep}/>}
   </div>
   const counts = report?.evidence_summary
   const details = <>
@@ -128,7 +128,7 @@ export default function Inspector({job, report: combined, onJump, stepCount, onR
           </> : <ReportBody report={report} section={activeTab} summary={conclusion?.summary ?? ''}
             onJump={onJump} stepCount={stepCount} onSection={id=>showSection(id,setTab)}/>}
           {main && review && <div className="review-note"><CircleCheck size={15}/><div>
-            人工复核已保存{review.data.notes && <p>{review.data.notes}</p>}
+            {review.data.decision==='rejected'?'已驳回':review.data.decision==='modified'?'已人工修正':'已确认模型结论'}{review.data.notes && <p>{review.data.notes}</p>}
             <details><summary>查看模型原始结论</summary>
               <p>{ai.summary} · #{ai.critical_step ?? '—'}</p>
               {showAttribution && standardDiagnosis && !reviewMatchesAttribution &&

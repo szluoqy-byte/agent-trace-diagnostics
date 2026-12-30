@@ -275,7 +275,7 @@ it('offers grouping while the review reasons still link to each engine step',()=
   expect(summaryText(r)).toContain('可参与归组')
   const onJump=vi.fn()
   render(<AttributionCheck check={undefined} reasons={[note]} onJump={onJump}/>)
-  expect(screen.getByText('待复核原因')).toBeTruthy()
+  expect(screen.getByText('建议复核原因')).toBeTruthy()
   fireEvent.click(button('#11'))
   expect(onJump).toHaveBeenCalledWith({step:11,quote:''})
 })

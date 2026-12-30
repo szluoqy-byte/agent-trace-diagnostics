@@ -8,7 +8,7 @@ export default function AttributionCheck({check,reasons=check?.notes,onJump}:{
     ? <button type="button" key={key} className="text-button" onClick={()=>onJump({step,quote:''})}>#{step}</button>
     : <span key={key}>#{step}</span>
   return <section className="attribution-check" aria-label="归因核验">
-    <strong>待复核原因</strong>{check?.layer?<span>观察位置 · {check.layer}</span>:null}
+    <strong>建议复核原因</strong>{check?.layer?<span>观察位置 · {check.layer}</span>:null}
     {reasons.map(note=>{
       const parts=note.message.split(/(#\d+)/)
       return <p key={note.code}>

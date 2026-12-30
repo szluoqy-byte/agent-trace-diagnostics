@@ -215,10 +215,10 @@ it('shows the waiver and keeps manual review available for aligned results', () 
     engine_runs:{trajdebug:{status:'completed'},agentdebugx:{status:'completed'}}}
   const review = vi.fn()
   render(<Inspector job={{...job,result:dual,review_status:'waived'}} report={dual} onJump={vi.fn()} onReview={review}/>)
-  expect(screen.getByText('免复核')).toBeTruthy()
+  expect(screen.getByText('推荐采用')).toBeTruthy()
   expect(screen.getByRole('button',{name:/一致关键步骤 #7.*定位轨迹/})).toBeTruthy()
   expect(screen.queryByText(/候选置信度/)).toBeNull()
-  fireEvent.click(screen.getByRole('button',{name:'仍要人工复核'}))
+  fireEvent.click(screen.getByRole('button',{name:'人工复核'}))
   expect(review).toHaveBeenCalledTimes(1)
 })
 
@@ -230,14 +230,14 @@ it('keeps the waiver on the synthesis when the primary engine chose another step
         agentdebugx:{support:'high',reason:'步骤 2'},chief:{support:'low',reason:'未见相关证据'}}}}
   const review = vi.fn()
   render(<Inspector job={{...job,result:combined,review_status:'waived'}} report={combined} onJump={vi.fn()} onReview={review}/>)
-  expect(screen.getByText('免复核')).toBeTruthy()
+  expect(screen.getByText('推荐采用')).toBeTruthy()
   expect(screen.getByRole('button',{name:/综合关键步骤 #2.*定位轨迹/})).toBeTruthy()
-  expect(screen.queryByText('待复核原因')).toBeNull()
-  fireEvent.click(screen.getByRole('button',{name:'仍要人工复核'}))
+  expect(screen.queryByText('建议复核原因')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'人工复核'}))
   expect(review).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
   expect(screen.getByText('引擎原始结论')).toBeTruthy()
-  expect(screen.queryByText('免复核')).toBeNull()
+  expect(screen.queryByText('推荐采用')).toBeNull()
 })
 
 it.each(['completed', 'failed'] as const)('shows the clickable agreed step with missing quotes and %s synthesis', status => {
@@ -247,14 +247,14 @@ it.each(['completed', 'failed'] as const)('shows the clickable agreed step with 
       evidence:[], model:'fixture', calls:1} : {status, failure:'format',critical_step:7}}
   const jump = vi.fn()
   render(<Inspector job={{...job,result:dual,review_status:'waived'}} report={dual} onJump={jump} onReview={vi.fn()}/>)
-  expect(screen.getByText('免复核')).toBeTruthy()
+  expect(screen.getByText('推荐采用')).toBeTruthy()
   expect(screen.getByText(/部分引擎缺少可核验的原文引用/)).toBeTruthy()
   expect(screen.getByText('历史复核参考')).toBeTruthy()
-  expect(screen.queryByText('待人工复核')).toBeNull()
+  expect(screen.queryByText('建议复核')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:/一致关键步骤 #7.*定位轨迹/}))
   expect(jump).toHaveBeenCalledWith({step:7,quote:''})
   fireEvent.click(screen.getByRole('tab',{name:'TrajDebug-S'}))
-  expect(screen.getByText('免复核')).toBeTruthy()
+  expect(screen.getByText('推荐采用')).toBeTruthy()
 })
 
 it('keeps the fallback step visible with a separate review status when synthesis fails', () => {
@@ -265,7 +265,7 @@ it('keeps the fallback step visible with a separate review status when synthesis
   }
   const jump = vi.fn()
   const {rerender} = render(<Inspector job={{...job,result:combined}} report={combined} onJump={jump} onReview={vi.fn()}/>)
-  expect(screen.getByText('待人工复核')).toBeTruthy()
+  expect(screen.getByText('建议复核')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:/综合关键步骤 #2.*定位轨迹/}))
   expect(jump).toHaveBeenCalledWith({step:2,quote:''})
   const rejected = {id:'review', created_at:'', data:{decision:'rejected', critical_step:null, category:'', summary:'驳回结论', notes:''}}
@@ -394,8 +394,8 @@ it('shows partial multi-engine synthesis and requires review', () => {
       assessments:{trajdebug:{support:'high',reason:'原文支持'}},evidence:[],model:'fixture',calls:1}}
   render(<Inspector job={{...job,result:combined}} report={combined} onJump={vi.fn()} onReview={vi.fn()}/>)
   expect(screen.getByText('纳入综合评估 2 路，部分引擎未完成。')).toBeTruthy()
-  expect(screen.getByText('待人工复核')).toBeTruthy()
-  expect(screen.queryByText('免复核')).toBeNull()
+  expect(screen.getByText('建议复核')).toBeTruthy()
+  expect(screen.queryByText('推荐采用')).toBeNull()
   expect(screen.getByText('模型超时')).toBeTruthy()
 })
 

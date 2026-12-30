@@ -1,3 +1,4 @@
+import {ConclusionStatus} from '../diagnosis/ConclusionStatus'
 import Brief from '../../components/Brief'
 import {ArrowRight,Flag,ScanSearch,UserRoundCheck} from 'lucide-react'
 import type {Evidence,Job,ProcessQuality,QualityFinding,Report,Trace} from '../../types'
@@ -101,7 +102,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const synthesis = report?.synthesis?.status==='completed' ? report.synthesis : undefined
   const diagnosis = complete ? currentDiagnosis(synthesis, review) : undefined
   const summary = complete
-    ? review ? review.summary || (rejected ? '人工复核已驳回本次诊断结论。' : '')
+    ? review ? review.summary || (rejected ? '已驳回' : '')
       : uiText(legacyStepSummary(report) || report?.synthesis?.summary || report?.attribution?.summary)
     : ''
   const showExecution = !job && !!onFilter && !!(trace.data.linear_error || trace.data.gdeclaw?.archive?.indexed || trace.data.deepagent || trace.data.adapter_source?.has_calls)
@@ -109,7 +110,6 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
   const evidence = report && complete && !rejected ? keyEvidence(report,critical,!!review) : []
   const analyzedAcceptance = complete ? job?.business_input?.outcome_deviation ?? report?.outcome_deviation : undefined
   const acceptance = complete ? analyzedAcceptance : trace.data.outcome_deviation
-  const reviewLabel = rejected ? '已驳回' : review?.decision==='modified' ? '已修改' : review ? '已确认' : job?.review_status==='waived' ? '免复核' : '待人工复核'
   const legacy = complete && !quality && report?.schema_version!==2
   return <div className="trace-overview-grid">
     <section className="panel trace-overview-primary" aria-label={title}>
@@ -126,7 +126,7 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
         </button> : null}
         {showExecution ? null : quality ? <QualityOverview quality={quality} onJump={onJump}/>
           : diagnosis ? <FailureSummary diagnosis={diagnosis} step={critical} onJump={onJump}/>
-          : summary ? <div className="trace-overview-verdict"><p><Brief text={summary} limit={145}/></p></div>
+          : summary ? <div className="trace-overview-verdict">{rejected&&review?.summary?<strong>已驳回</strong>:null}<p><Brief text={summary} limit={145}/></p></div>
           : <div className="trace-overview-empty">
             <ScanSearch size={24} aria-hidden="true"/>
             <p>{job?.status==='failed' ? uiText(job.error) || '本次分析未完成。' : legacy ? '历史报告可在分析详情中查看。'
@@ -161,8 +161,9 @@ export default function TraceOverview({trace,job,critical,onJump,onAnalysis,onRe
       <TraceConversation key={trace.id} traceId={trace.id} task={trace.data.task_description}
         supported={hasConversation} onJump={onJump}/>
       {complete && !quality && !legacy && report?.attribution ? <section className="trace-review-state">
-        <h3>复核状态</h3>
-        <span className={`status-tag${!rejected && (review || job?.review_status==='waived') ? ' green' : ''}`}>{reviewLabel}</span>
+        <h3>结论状态</h3>
+        {job?.business_outdated?<span className="muted">历史结论</span>:
+          <ConclusionStatus status={review?.decision??job?.review_status} step={critical}/>}
         {onReview ? <button type="button" className={review || job?.review_status==='waived' ? 'secondary small' : 'primary small'} onClick={onReview}>
           <UserRoundCheck size={17} aria-hidden="true"/>{review ? '再次复核' : '人工复核'}
         </button> : null}

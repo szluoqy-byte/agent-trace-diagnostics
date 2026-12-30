@@ -102,7 +102,10 @@ def collect_case(data, report, review, *, include_path=False, assessment=None):
         source = decision
     elif assessment.issue not in (None, 'single'):
         source = 'ai_unsettled'
-    elif comparison in AGREEMENT_STATES:
+    elif comparison in AGREEMENT_STATES and not any(
+        note.get('code') == 'shared_review' for note in (report.get('attribution_check') or {}).get('notes', [])
+    ):
+        # A verified correction is usable without treating the shared evidence as independent votes.
         source = 'ai_agreed'
     else:
         source = 'ai'

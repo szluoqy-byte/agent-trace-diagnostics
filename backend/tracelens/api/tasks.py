@@ -86,6 +86,7 @@ def summary(rows):
     counts.update(total=len(rows), business_failed=sum(r['outcome']=='failed' for r in rows),
                   business_succeeded=sum(r['outcome']=='succeeded' for r in rows),
                   reviewed=sum(r.get('review_status') in {'confirmed','modified','rejected'} for r in rows),
+                  review_confirmed=sum(r.get('review_status') in {'confirmed','modified'} for r in rows),
                   review_waived=sum(r.get('review_status')=='waived' for r in rows),
                   review_pending=sum(r['diagnosis']=='completed' and not r.get('review_status') for r in rows))
     if counts['running'] or counts['queued']:
@@ -103,12 +104,21 @@ def summary(rows):
 
 
 def filter_rows(rows, search='', diagnosis='all', business='all', review='all', category='all'):
-    if diagnosis not in {'all','pending','queued','running','completed','failed'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','confirmed','modified','rejected','waived','not_applicable'}:
+    if diagnosis not in {'all','pending','queued','running','completed','failed'} or business not in {'all','failed','succeeded','unknown'} or review not in {'all','pending','human','confirmed','modified','rejected','waived','not_applicable'}:
         raise HTTPException(422, '无效筛选条件')
+
+    def matches_review(row):
+        status = row.get('review_status')
+        if review == 'pending':
+            return row['diagnosis'] == 'completed' and not status
+        if review == 'human':
+            return status in {'confirmed', 'modified'}
+        return review == 'all' or status == review
+
     return [r for r in rows if (not search or search.lower() in f"{r['title']} {r['id']} {r['task_id']} {r['source']} {r.get('agent_name') or ''}".lower())
             and (diagnosis=='all' or r['diagnosis']==diagnosis)
             and (business=='all' or r['outcome']==business)
-            and (review=='all' or (r['diagnosis']=='completed' and not r.get('review_status') if review=='pending' else r.get('review_status')==review))
+            and matches_review(r)
             and (category=='all' or r.get('category')==category)]
 
 

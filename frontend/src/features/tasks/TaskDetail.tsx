@@ -1,3 +1,4 @@
+import {ConclusionStatus,conclusionLabels} from '../diagnosis/ConclusionStatus'
 import {trackTask} from '../quality/navigation'
 import DiagnosisDepthField, {defaultDiagnosisLevel, diagnosisDepthLabel, diagnosisLevelFor} from '../diagnosis/DiagnosisDepthField'
 import DiagnosisModelField, {useDiagnosisModels} from './DiagnosisModelField'
@@ -15,7 +16,7 @@ import Pagination from '../../components/Pagination'
 import TableSelection, {PageSelection, useSelectionRequest} from '../../components/TableSelection'
 import TaskReviewDialog from './TaskReviewDialog'
 import Tabs from '../../components/Tabs'
-import {Badge,diagnosisStatus,filterQuery,useTrajectoryFormats,listKey,listScroll,reviewStatus,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
+import {Badge,diagnosisStatus,filterQuery,useTrajectoryFormats,listKey,listScroll,taskPath,tracePath,useResource,useWorkspace} from '../../workspace'
 import type {ActionResult,AnalysisRun,AnalysisTask,Counts,RunPage,TaskRow} from '../../workspace'
 
 const selections=new Map<string,{filter:string;ids:string[]}>()
@@ -25,7 +26,7 @@ type TaskScope={task:AnalysisTask;run:AnalysisRun|undefined;successOnly:boolean}
 function TaskStats({counts,id,successOnly}: {counts:Counts;id:string;successOnly:boolean}) {
   const c=(key:string)=>counts[key]??0
   const remaining=c('pending')+c('queued')+c('running')
-  const reviewed=[c('reviewed')&&`已复核 ${c('reviewed')} 条`,c('review_waived')&&`免复核 ${c('review_waived')} 条`]
+  const reviewed=[c('review_confirmed')&&`人工确认 ${c('review_confirmed')} 条`,c('review_waived')&&`推荐采用 ${c('review_waived')} 条`]
     .filter(Boolean).join(' · ')
   return <div className="ws-stats" data-quality-only={successOnly}>
     <div><span>任务轨迹</span><strong>{c('total')}<small>条</small></strong>
@@ -34,8 +35,8 @@ function TaskStats({counts,id,successOnly}: {counts:Counts;id:string;successOnly
       {remaining>0?<p>待分析 {c('pending')} · 排队 / 运行 {c('queued')+c('running')}</p>:null}</div>
     <div><span>分析失败</span><strong className={c('failed')?'ws-error':''}>{c('failed')}<small>条</small></strong>
       {c('failed')>0?<p><a href={'#/tasks/'+id+'?diagnosis=failed'}>查看失败轨迹</a></p>:null}</div>
-    {!successOnly?<div><span>待人工复核</span><strong>{c('review_pending')}<small>条</small></strong>
-      {c('review_pending')>0?<p><a href={'#/tasks/'+id+'?review=pending'}>查看待复核轨迹</a></p>:
+    {!successOnly?<div><span>建议复核</span><strong>{c('review_pending')}<small>条</small></strong>
+      {c('review_pending')>0?<p><a href={'#/tasks/'+id+'?review=pending'}>查看建议复核的轨迹</a></p>:
         reviewed?<p>{reviewed}</p>:null}</div>:null}
   </div>
 }
@@ -156,12 +157,11 @@ export default function TaskDetail({id,params}:{id:string;params:URLSearchParams
 function DiagnosisCells({row}:{row:TaskRow}) {
   const completed=row.diagnosis==='completed'
   const current=completed&&row.outcome==='failed'&&row.review_status!=='rejected'
-  const review=row.review_status??'pending'
   return <>
     <td>{!current?'—':row.critical_step!=null?<strong>#{row.critical_step}</strong>:<span className="muted">未定位</span>}</td>
-    <td className="ws-row-summary">{current&&row.summary?<span title={row.summary}>{row.summary}</span>:'—'}</td>
-    <td>{completed?<><Badge value={review}>{reviewStatus[review]??'待复核'}</Badge>
-      {review==='pending'&&row.review_reason?<small className="ws-review-reason">{row.review_reason}</small>:null}</>:'—'}</td>
+    <td className="ws-row-summary">{completed&&row.review_status==='rejected'?'已驳回':
+      current&&row.summary?<span title={row.summary}>{row.summary}</span>:'—'}</td>
+    <td>{current?<ConclusionStatus status={row.review_status} step={row.critical_step} reason={row.review_reason}/>:'—'}</td>
   </>
 }
 
@@ -249,7 +249,7 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
   <div className="ws-filters"><input type="search" aria-label="搜索轨迹" placeholder="搜索标题、Agent、ID 或来源" value={searchValue}
     onCompositionStart={()=>{composing.current=true}}
     onCompositionEnd={event=>{composing.current=false;query({search:event.currentTarget.value},true)}}
-    onChange={event=>{setSearchValue(event.target.value);if(!composing.current)query({search:event.target.value},true)}}/><select aria-label="诊断状态" value={params.get('diagnosis')||'all'} onChange={e=>query({diagnosis:e.target.value},true)}><option value="all">全部诊断状态</option>{Object.entries(diagnosisStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><select aria-label="业务结果" value={params.get('business')||'all'} onChange={e=>query({business:e.target.value},true)}><option value="all">全部业务结果</option><option value="failed">业务失败</option><option value="succeeded">业务成功</option><option value="unknown">结果未知</option></select>{showDiagnosis?<select aria-label="复核状态" value={params.get('review')||'all'} onChange={e=>query({review:e.target.value},true)}><option value="all">全部复核状态</option><option value="pending">待复核</option>{Object.entries(reviewStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>:null}{filters?<button className="text-button" onClick={()=>{select([]);go(taskPath(task.id,new URLSearchParams({...(run?{run:runId}:{}),page_size:String(size)})),true)}}>清除筛选</button>:null}</div>
+    onChange={event=>{setSearchValue(event.target.value);if(!composing.current)query({search:event.target.value},true)}}/><select aria-label="执行状态" value={params.get('diagnosis')||'all'} onChange={e=>query({diagnosis:e.target.value},true)}><option value="all">全部执行状态</option>{Object.entries(diagnosisStatus).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><select aria-label="业务结果" value={params.get('business')||'all'} onChange={e=>query({business:e.target.value},true)}><option value="all">全部业务结果</option><option value="failed">业务失败</option><option value="succeeded">业务成功</option><option value="unknown">结果未知</option></select>{showDiagnosis?<select aria-label="结论状态" value={params.get('review')||'all'} onChange={e=>query({review:e.target.value},true)}><option value="all">全部结论状态</option>{Object.entries(conclusionLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>:null}{filters?<button className="text-button" onClick={()=>{select([]);go(taskPath(task.id,new URLSearchParams({...(run?{run:runId}:{}),page_size:String(size)})),true)}}>清除筛选</button>:null}</div>
   </div></div>
   {allSelection.error?<p className="error-inline" role="alert">{allSelection.error}</p>:null}
   {error?<p className="error-inline" role="alert">{error}</p>:null}
@@ -267,8 +267,8 @@ function TraceTable({task,run,params,successOnly}:TaskScope & {params:URLSearchP
       <table className="ws-trace-table">
         <thead><tr>
           <th className="ws-select-cell">{run?<PageSelection pageIds={pageIds} selectedIds={selectedIds}
-            disabled={selectionBusy||!data} onPage={selectPage}/>:null}</th><th>轨迹 / 来源</th><th>Agent / 版本</th><th>业务结果</th><th>诊断状态</th>
-          {showDiagnosis?<><th>关键步骤</th><th>诊断结论</th><th>人工复核</th></>:null}
+            disabled={selectionBusy||!data} onPage={selectPage}/>:null}</th><th>轨迹 / 来源</th><th>Agent / 版本</th><th>业务结果</th><th>执行状态</th>
+          {showDiagnosis?<><th>关键步骤</th><th>诊断结论</th><th>结论状态</th></>:null}
         </tr></thead>
         <tbody>{data?.items.map(r=><tr key={r.id} aria-selected={selectedIds.has(r.id)} id={`row-${r.id}`} className={params.get('focus')===r.id?'ws-focused-row':''}>
           <td>{run?<input type="checkbox" aria-label={`选择轨迹 ${r.id}`} checked={selectedIds.has(r.id)} disabled={selectionBusy}

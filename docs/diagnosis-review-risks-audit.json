@@ -1,0 +1,96 @@
+{
+  "baseline": "C0",
+  "candidate": "risk-only",
+  "inputs": "frozen R107 zh gpt-6-luna",
+  "calls": 0,
+  "files": {
+    "backend/tracelens/diagnosis/attribution_check.py": "0aa59905ebf6ea0da4a448793982a7cc77875425ad91df01f5deb340f832075f",
+    "backend/tracelens/diagnosis/orchestrator.py": "927aa7bb4a2d57d7da16a9b6c3888a56bb916bd64f966e01fe6cee1f1b24a91c",
+    "backend/tracelens/diagnosis/review_evidence.py": "be1e8e0febaa0936c55889a14060b6f093e914d4260b4d099c8ef6825add29cc",
+    "backend/tracelens/diagnosis/review_policy.py": "f421c4c7698d75cdecbd88d58714059765277b013b1527789bee5ed83da53e17",
+    "backend/tracelens/diagnosis/review_risks.py": "49fdf9cafb9498c076155e0b00ef681b13721b84667619d72eb2302545a5326a",
+    "backend/tracelens/diagnosis/root_baseline.py": "3e235b6ea39f8d61ac12c7f8b11b1fb02275265af0b18cd2076cdce6b1899ca3",
+    "backend/tracelens/diagnosis/root_runtime.py": "4b5394524de8ef9ab4e092dfb09e180943a0299eeddc315420058abd612fa3b7",
+    "backend/tracelens/diagnosis/root_weights.py": "4d619a00dba99d383194e36d85c8d022f1c4bda6db546644fe748e347a47ddfb",
+    "backend/tracelens/diagnosis/synthesis.py": "bcc422ad023f1743ad382bde397e4919c89bbe04e626a16f1e6a1b1d1b2db5e2",
+    "backend/tracelens/evaluation/conclusion_replay.py": "0ba13c219b8f630f8416e2cc33bc2de2cbf20753ddff2e536c0e479ec38ef250",
+    "backend/tracelens/evaluation/review_audit.py": "ba41ea15eac38f12cca8a735dbda3e786811ac9d70e032c23efbbb643bc7d723",
+    "backend/tracelens/storage/tasks.py": "3a6e71a84b13241caf970ec0c04a53e8932078e5229c5f223bba2d5e0171fcde",
+    "before": "97a03a672dd6fb0435d9d11c6f08a7c2351d3c8ec250f53dead82b45205b0970",
+    "script": "eb567b86a7dc95cf8552911d41b56165a9e6e0001dafbe01047e4b3b5f89b1d1"
+  },
+  "sets": {
+    "train": {
+      "rows": 100,
+      "completed": 491,
+      "predictions": "06cdb4c88bc1354d016ecacb0564e1907730ece89aa13b356d54f1ab3463b475",
+      "explanation_grades": "9ac39d6e4ca7a0835a5ed510021193dd01c048cd793f0171985abb0a31fae032",
+      "report_check": "49df53177496b97b6eb66e6bcc19ee8b68917ef0df4d71802ad63351633e8449",
+      "rubric": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55"
+    },
+    "validation": {
+      "rows": 30,
+      "completed": 147,
+      "predictions": "6976dfcd3ff1940c5b3aee0cca3cd1f364c2400111047754ec071fd3e82dc21f",
+      "explanation_grades": "1d629b752cc40e648ce061f78997fe9888cf410a22afc59ced2b6f570f28cd90",
+      "report_check": "5ca13c14875c3bd31335ad3ef1938e18720938ee8614d5fa401ce761c7a8762c",
+      "rubric": "730c8ebc9407fbd7a66d08de0c153e1efc2121156df82f1dc973e29ac9cfbc55"
+    }
+  },
+  "business": [
+    {
+      "cohort": "new",
+      "mode": "standard",
+      "all": 7,
+      "old": 3,
+      "new": 3,
+      "changed": 0,
+      "eligible": 6
+    },
+    {
+      "cohort": "full",
+      "mode": "standard",
+      "all": 7,
+      "old": 1,
+      "new": 1,
+      "changed": 0,
+      "eligible": 7
+    },
+    {
+      "cohort": "latest",
+      "mode": "standard",
+      "all": 8,
+      "old": 3,
+      "new": 3,
+      "changed": 0,
+      "eligible": 8
+    },
+    {
+      "cohort": "latest",
+      "mode": "deep",
+      "all": 8,
+      "old": 4,
+      "new": 4,
+      "changed": 0,
+      "eligible": 8
+    },
+    {
+      "cohort": "earlier",
+      "mode": "standard",
+      "all": 8,
+      "old": 3,
+      "new": 3,
+      "changed": 0,
+      "eligible": 8
+    },
+    {
+      "cohort": "earlier",
+      "mode": "deep",
+      "all": 8,
+      "old": 4,
+      "new": 4,
+      "changed": 0,
+      "eligible": 8
+    }
+  ]
+}

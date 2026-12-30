@@ -3,7 +3,7 @@
 from tracelens.trajectories.deepagent_observations import empty_delegation
 from tracelens.trajectories.diagnostic_content import content_text, failed_finish, model_choice, obj
 from tracelens.trajectories.execution_model import execution_trace
-from tracelens.trajectories.protocols.deepagent import span_error
+from tracelens.trajectories.protocols.deepagent import execution_payload, span_error
 from .evidence import root_evidence
 
 
@@ -28,6 +28,98 @@ def _span_at(trace, step):
     ids = {edge.span_id for edge in trace.step_sources if edge.step == step and edge.primary}
     if len(ids) == 1:
         return next((span for span in trace.spans if span.span_id in ids), None)
+
+
+def anchored(ref, step, content):
+    """An original quote at its recorded position, never an input echo or a nearby step."""
+    if content is None or not matches(ref, step, content):
+        return False
+    start = ref.get("start", content.find(ref["quote"]))
+    end = ref.get("end", start + len(ref["quote"]) if type(start) is int else None)
+    if (type(start) is not int or start < 0 or end != start + len(ref["quote"])
+            or not content.startswith(ref["quote"], start)):
+        return False
+    if content.startswith("[Span]\n"):
+        # In a captured call the history and prompts precede the current result.
+        boundary = content.rfind("\n\n[Span status code]\n")
+        if boundary < 0:
+            return False
+        output = content.rfind("\n\n[Output]\n", 0, boundary)
+        return start >= (output if output >= 0 else boundary)
+    return True
+
+
+def corroborated(messages, step, refs, supports):
+    """Only a second, explicitly bound execution quote can corroborate a shared correction."""
+    if not messages or step >= len(messages):
+        return False
+    for ref in supports:
+        other = ref.get("step")
+        if type(other) is not int or other == step or not 0 <= other < len(messages):
+            continue
+        source = messages[other]
+        if (source.get("role") in ("assistant", "tool")
+                and anchored(ref, other, source["content"])
+                and ref["quote"].strip() not in messages[step]["content"]
+                and all(r["quote"].strip() not in ref["quote"] for r in refs)):
+            return True
+    return False
+
+
+def _error(span):
+    return execution_payload(span_error(span.attributes, obj(span.output)))
+
+
+def _same_failure(selected, other):
+    """Accept an exact retry or a direct wrapper which propagates the selected failure."""
+    error = _error(selected)
+    if other.span_id == selected.parent_span_id:
+        # A nested failure can be reported again by its caller. Compare the recorded
+        # cause, never an echo of the child request in the parent's input.
+        outer = _error(other)
+        if error and outer:
+            return error == outer or (
+                isinstance(error, str) and len(error.strip()) >= 20 and error in str(outer))
+        if not error and not outer:
+            inner_finish = selected.as_call().get("finish_reason")
+            outer_finish = other.as_call().get("finish_reason")
+            if failed_finish(inner_finish) and failed_finish(outer_finish):
+                inner = inner_finish.lower().replace("-", "_")
+                outer = outer_finish.lower().replace("-", "_")
+                return inner == outer or (outer == "content_filter" and inner in {
+                    "ai_security_guard_input", "ai_security_guard_output"
+                })
+        return False
+    return bool(selected.parent_span_id and selected.operation and selected.input and error
+                and other.parent_span_id == selected.parent_span_id and other.name == selected.name
+                and other.operation == selected.operation and other.input == selected.input
+                and _error(other) == error)
+
+
+def execution_support(data, messages, step, refs, alternatives):
+    """Verify a failure from recorded fields, including retries and propagated errors."""
+    if not messages or any(not 0 <= n < len(messages) for n in {step, *alternatives}):
+        return False
+    message = messages[step]
+    content = message["content"]
+    if message["role"] != "tool" or not any(anchored(r, step, content) for r in refs):
+        return False
+    if not content.startswith("[Span]\n"):
+        result = obj(content)
+        return (not alternatives and any(r["quote"].strip() == content.strip() for r in refs)
+                and result.get("success") is not True and result.get("status") not in ("success", "completed", "ok")
+                and (result.get("status") in ("failed", "error", "aborted", "timeout")
+                     or (result.get("success") is False and bool(result.get("error")))))
+    trace = _execution(data, messages)
+    selected = _span_at(trace, step) if trace else None
+    if not selected or not any(_failure_fields(selected)):
+        return False
+    for other, citations in alternatives.items():
+        rival = _span_at(trace, other)
+        if (not rival or not _same_failure(selected, rival)
+                or not any(anchored(r, other, messages[other]["content"]) for r in citations)):
+            return False
+    return True
 
 
 def _failure_fields(span):

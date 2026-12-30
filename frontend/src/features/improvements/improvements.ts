@@ -6,11 +6,11 @@ import type {AdviceRef} from '../discovery/navigation'
 import type {ReviewReason} from '../../types'
 
 export type ImprovementStatus = 'draft'|'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'insufficient'
-export const sources = {raw:'原始轨迹', confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 待核对'}
+export const sources = {raw:'原始轨迹', confirmed:'人工确认', modified:'人工修正', ai:'AI 诊断', ai_agreed:'AI 多路一致', ai_unsettled:'AI 诊断 · 建议复核'}
 export const pendingInScope = (row:ScopeRecord) => !row.reason && row.source!=='raw' && !!row.review_reasons?.length
 export const exclusions: Record<string,string> = {
   empty_trace:'缺少可读取的执行步骤', succeeded:'业务成功', unknown:'未设置业务结果', missing_diagnosis:'缺少已完成的诊断',
-  rejected:'归因已驳回', pending_review:'待人工复核', missing_step:'缺少关键步骤',
+  rejected:'归因已驳回', pending_review:'建议复核', missing_step:'缺少关键步骤',
   missing_evidence:'缺少关键步骤原文证据', unknown_agent:'未识别 Agent',
   business_outdated:'业务结果或偏差说明已更新，待重新分析',
 }

@@ -1,0 +1,19 @@
+.status-tag.conclusion-status {
+  display: inline-block;
+  line-height: 1.5;
+  padding: 2px 7px;
+  border: 1px solid;
+  border-radius: 5px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.status-tag.conclusion-status.green {
+  color: #176447;
+  background: #e8f7ef;
+  border-color: #bde6cf;
+}
+.status-tag.conclusion-status.yellow {
+  color: #785400;
+  background: #fff4bd;
+  border-color: #f3d66e;
+}

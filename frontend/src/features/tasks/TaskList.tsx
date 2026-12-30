@@ -52,7 +52,7 @@ function taskLinks(task:AnalysisTask,href:string){
   return [
     {href:href+'?diagnosis=failed',label:counts.failed+' 条分析失败',attention:counts.failed>0},
     {href:href+'?diagnosis=pending',label:counts.pending+' 条待分析',attention:counts.pending>0},
-    {href:href+'?review=pending',label:counts.review_pending+' 条待复核',attention:counts.review_pending>0}
+    {href:href+'?review=pending',label:counts.review_pending+' 条建议复核',attention:counts.review_pending>0}
   ].filter(link=>link.attention)
 }
 

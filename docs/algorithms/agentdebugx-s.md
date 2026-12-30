@@ -69,9 +69,11 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)。来源�
 
 [隔离运行器](../../backend/tracelens/diagnosis/engines/agentdebugx/worker.py)将网络重试统一放在[公共请求层](shared.md#3-引擎运行)。服务明确拒绝输出预留或上下文时可下调预留并重发同一份消息。上游的模型参数兼容性切换保留。认证、权限或限流失败后，当前运行后续模型调用不重复请求该连接。已截断、被过滤或拒绝的回答不计为有效诊断。[传输回归](../../backend/tests/test_model_resilience.py) · [引擎级验证](../../backend/tests/test_diagnosis_engines.py)
 
-[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
+[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示和人工结论优先。读取 R107 结论时默认推荐采用，只有[四类风险](../../backend/tracelens/diagnosis/review_risks.py)触发建议复核。单路、补查改选和成员缺席不单独触发。原步骤、原解释与模型用量保持不变。[复核风险回归](../../backend/tests/test_review_risks.py) · [配对验证](../diagnosis-review-risks.md)
 
-[共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)核对本引擎回指的步骤和原文。与其他引擎选步不同时，复核原因分别列出候选步骤，归组仅采用能支持最终关键步骤的引文。[纳入回归](../../backend/tests/test_discovery.py)
+[离线结论推荐评测](shared.md#离线结论推荐评测)在本路及综合报告完成后复用已保存证据。位置、解释、运行阶段和模型用量保持不变。候选未启用。
+
+[共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)核对本引擎回指的步骤和原文。存在可核验且未解决的归因冲突时，复核原因列出相关步骤，归组仅采用能支持最终关键步骤的引文。[纳入回归](../../backend/tests/test_discovery.py)
 
 - **恢复推演后的详情展示。** [AgentDebugX-S 详情](../../frontend/src/features/diagnosis/AgentDebugXDetails.tsx)读取 `audit` 的全局判断、结构排查和交叉裁决。仅当裁决明确为一致且两路步骤和最终定位相符时合并显示。诊断发现与 `engine_detection` 的规则线索分列。恢复建议展示目标、指令、潜在副作用与审批要求，无额外模型调用，不执行重试。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对分歧、一致、缺少裁决、步骤 0 与单项恢复建议。
 - 隔离进程校验源码与模板补丁。英语使用上游模板。模型输出预算同时受任务设置和上游阶段约束。报告保留原生检测、诊断报告及证据定位结果。 [源码加载](../../backend/tracelens/diagnosis/engines/agentdebugx/source.py) · [公共模型与缓存](shared.md#3-引擎运行)

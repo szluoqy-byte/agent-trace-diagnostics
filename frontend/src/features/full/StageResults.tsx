@@ -1,10 +1,11 @@
+import {ConclusionStatus} from '../diagnosis/ConclusionStatus'
 import {useState,type ReactNode} from 'react'
 import {post} from '../../api'
 import {uiText} from '../../branding'
 import Brief from '../../components/Brief'
 import {Dialog} from '../../components/Dialog'
 import Pagination from '../../components/Pagination'
-import {Badge,diagnosisStatus,reviewStatus,useResource,useWorkspace} from '../../workspace'
+import {Badge,diagnosisStatus,useResource,useWorkspace} from '../../workspace'
 import {priority} from '../discovery/issueList'
 import {discoveryLink} from '../discovery/navigation'
 import {libraryResultPath} from '../traces/libraryState'
@@ -95,7 +96,7 @@ export function DiagnosisResults({data,step}:Props){
   return <PagedRows<Diagnosis> data={data} step={step}>{rows=>
     <table aria-label="轨迹诊断结论">
       <thead><tr><th className="full-title">轨迹</th><th className="full-short">业务结果</th>
-        <th className="full-short">关键步骤</th><th>诊断结论</th><th className="full-treatment">复核状态</th></tr></thead>
+        <th className="full-short">关键步骤</th><th>诊断结论</th><th className="full-treatment">结论状态</th></tr></thead>
       <tbody>{rows.map(row=>{
         const review=row.review_status??'pending'
         const failure=row.outcome==='failed'&&row.diagnosis==='completed'
@@ -104,8 +105,7 @@ export function DiagnosisResults({data,step}:Props){
           <td><Outcome value={row.outcome}/></td>
           <td>{failure&&review!=='rejected'?row.critical_step!=null?<strong>#{row.critical_step}</strong>:'未定位':'—'}</td>
           <td><Brief text={conclusion(row)} limit={105}/></td>
-          <td>{failure?<><Badge value={review}>{reviewStatus[review]??'待复核'}</Badge>
-            {review==='pending'&&row.review_reason&&<small>{row.review_reason}</small>}</>:'—'}</td>
+          <td>{failure?<ConclusionStatus status={review} step={row.critical_step} reason={row.review_reason}/>:'—'}</td>
         </tr>
       })}</tbody>
     </table>}

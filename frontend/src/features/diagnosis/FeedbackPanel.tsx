@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {ArrowUpRight, Copy, Download, Lightbulb} from 'lucide-react'
 import type {Evidence, FeedbackResult, Review} from '../../types'
 
-const basisLabels = {review:'人工复核', synthesis:'综合结论', provisional:'暂定结论 · 待复核', diagnosis:'诊断结论'}
+const basisLabels = {review:'人工复核', synthesis:'综合结论', provisional:'暂定结论 · 建议复核', diagnosis:'诊断结论'}
 const priorityLabels = {high:'高优先级', medium:'中优先级', low:'低优先级'}
 
 export default function FeedbackPanel({jobId, data, review, onJump}: {

@@ -27,7 +27,7 @@ _TRACE_FORMAT = f"COALESCE(json_extract(t.data,'$.input_format'), CASE {_LEGACY_
 def _review_fields(source, prefix):
     # These are the only engine fields used by review_target and root_evidence.
     return ", ".join(f"'{key}', json_extract({source},'{prefix}.{key}')"
-                     for key in ('attribution', 'evidence', 'triggers', 'instances'))
+                     for key in ('attribution', 'evidence', 'triggers', 'instances', 'root_selection'))
 
 
 # Keep official outputs, compression views and full message arrays out of task lists.
@@ -42,7 +42,8 @@ _REVIEW_REPORT = f"""
             'report', json_object({_review_fields('value', '$.report')})))
             FROM json_each(j.result,'$.engine_runs'))))
 """
-_SYNTHESIS_STEP = "json_extract(j.result,'$.synthesis.critical_step')"
+_REVIEW_STEP = """CASE WHEN json_type(j.result,'$.comparison.state')='text'
+    THEN json_extract(j.result,'$.synthesis.critical_step') ELSE json_extract(j.result,'$.attribution.critical_step') END"""
 
 
 # Both the task list and full analysis preview use the same evidence and latest review.
@@ -52,14 +53,16 @@ DIAGNOSIS_FIELDS = f"""
     json_extract(j.result,'$.attribution.category') category,
     json_extract(j.result,'$.attribution.summary') summary,
     json_extract(v.data,'$.decision') review_status,
-    CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.comparison.state')='text'
+    CASE WHEN j.status='completed' AND v.id IS NULL AND (
+        json_type(j.result,'$.comparison.state')='text' OR json_type(j.result,'$.attribution')='object')
          THEN {_REVIEW_REPORT} END review_report,
-    CASE WHEN j.status='completed' AND v.id IS NULL AND json_type(j.result,'$.synthesis.critical_step')='integer'
-               AND {_SYNTHESIS_STEP}>=0 THEN
-       COALESCE(json_extract(j.result,'$.input_snapshot.messages[' || {_SYNTHESIS_STEP} || '].content'),
-                json_extract(t.data,'$.messages[' || {_SYNTHESIS_STEP} || '].content'), '')
-    END review_step_text,
-    json_extract(j.result,'$.attribution_check.notes[0].code') warning_code,
+    CASE WHEN j.status='completed' AND v.id IS NULL AND typeof({_REVIEW_STEP})='integer'
+               AND {_REVIEW_STEP}>=0 THEN
+       CASE WHEN json_type(j.result,'$.input_snapshot.messages')='array'
+            THEN json_extract(j.result,'$.input_snapshot.messages[' || {_REVIEW_STEP} || ']')
+            ELSE json_extract(t.data,'$.messages[' || {_REVIEW_STEP} || ']') END
+    END review_message,
+    json_array_length(j.result,'$.input_snapshot.messages') review_count,
     v.data review_data
 """
 LATEST_REVIEW = """
@@ -296,34 +299,32 @@ class TaskStore:
             page = min(page, pages)
             rows = db.execute(query + ', page AS (SELECT * FROM library' + where
                               + ' ORDER BY created_at DESC,id LIMIT ? OFFSET ?)'
-                              + f'''SELECT t.*,saved.result,review.data AS review,
-                {outdated_business_sql('saved.business_input', 'source.data')} AS saved_outdated,
-                COALESCE(json_extract(source.data,'$.outcome_deviation'),'') AS outcome_deviation,
-                COALESCE(json_extract(source.data,'$.business_analysis'),'') AS business_analysis,
-                COALESCE(json_extract(source.data,'$.business_revision'),0) AS business_revision,
+                              + f'''SELECT p.*, j.id job_id, json_extract(j.result,'$.schema_version') schema_version,
+                {DIAGNOSIS_FIELDS},
+                {outdated_business_sql('j.business_input', 't.data')} AS saved_outdated,
+                COALESCE(json_extract(t.data,'$.outcome_deviation'),'') AS outcome_deviation,
+                COALESCE(json_extract(t.data,'$.business_analysis'),'') AS business_analysis,
+                COALESCE(json_extract(t.data,'$.business_revision'),0) AS business_revision,
                 (SELECT COUNT(*) FROM task_traces WHERE trace_id=t.id) AS task_count
-                FROM page t JOIN traces source ON source.id=t.id
-                LEFT JOIN jobs saved ON saved.id=({LATEST_TRACE_RESULT})
-                LEFT JOIN reviews review ON review.rowid=(SELECT rowid FROM reviews WHERE job_id=saved.id
-                    ORDER BY created_at DESC,rowid DESC LIMIT 1)
-                    AND json_extract(review.data,'$.decision') IS NOT 'reset'
-                ORDER BY t.created_at DESC,t.id''', [*args, page_size, (page - 1) * page_size]).fetchall()
-        items = []
-        for raw in rows:
-            row = dict(raw)
-            saved_outdated = row.pop('saved_outdated')
-            report = json.loads(row.pop('result') or 'null')
-            review = json.loads(row.pop('review') or 'null')
-            step = decision = None
-            if report and not saved_outdated and report.get('schema_version') == 2 and row['outcome'] == 'failed':
-                if review:
-                    decision = review.get('decision')
-                    step = review.get('critical_step') if decision != 'rejected' else None
-                elif report.get('attribution'):
-                    conclusion, _ = review_target(report, step_count=row['steps'], outcome=row['outcome'])
-                    step = conclusion.get('critical_step')
-            items.append({**row, 'has_result': report is not None and not saved_outdated,
-                          'critical_step': step, 'review_decision': decision})
+                FROM page p JOIN traces t ON t.id=p.id
+                LEFT JOIN jobs j ON j.id=({LATEST_TRACE_RESULT})
+                {LATEST_REVIEW}
+                ORDER BY p.created_at DESC,p.id''', [*args, page_size, (page - 1) * page_size])
+            items = []
+            for raw in rows:
+                row = dict(raw)
+                # The last completed result stays visible while a newer attempt runs.
+                has_result = bool(row['job_id']) and not row.pop('saved_outdated')
+                valid = has_result and row['schema_version'] == 2 and row['outcome'] == 'failed'
+                decision = row['review_status'] if valid else None
+                if valid:
+                    self._project_conclusion(db, row)
+                else:
+                    row.update(critical_step=None, review_status=None)
+                for field in ('job_id', 'schema_version', 'analysis_kind', 'review_data', 'review_report',
+                              'review_message', 'review_count', 'summary', 'category', 'saved_outdated'):
+                    row.pop(field, None)
+                items.append({**row, 'has_result': has_result, 'review_decision': decision})
         return {'items': items, 'total': total, 'page': page, 'page_size': page_size, 'pages': pages, 'agents': agents}
 
     def trace_library_diagnosis(self, trace_id, job_id=None):
@@ -827,35 +828,40 @@ class TaskStore:
     @staticmethod
     def _review_rows(db, rows):
         for row in rows:
-            saved = row.pop('review_report')
-            content = row.pop('review_step_text')
-            warning_code = row.pop('warning_code')
-            review = row.pop('review_data')
             row['attempts'] = row['attempts'] or 0
             row['step_pending_review'] = False
-            if row['diagnosis'] != 'completed':
-                continue
-            if row['analysis_kind'] == PROCESS_QUALITY:
-                row['review_status'] = 'not_applicable'
-                continue
-            if row['outcome'] != 'failed':
-                continue
-            if review:
-                chosen = json.loads(review)
-            elif saved:
-                report = json.loads(saved)
-                issue = review_issue(report, step_count=row['steps'], content=content,
-                                     load_trace=partial(review_input, db, row['job_id']))
-                if issue:
-                    row['review_reason'] = review_label(issue)
-                else:
-                    row['review_status'] = 'waived'
-                chosen, _ = review_target(report, step_count=row['steps'], outcome=row['outcome'])
-            else:
-                row['review_reason'] = review_label(warning_code or 'single')
-                continue
-            row.update({key: chosen.get(key) for key in ('critical_step', 'category', 'summary')})
+            if row['diagnosis'] == 'completed':
+                if row['analysis_kind'] == PROCESS_QUALITY:
+                    row['review_status'] = 'not_applicable'
+                elif row['outcome'] == 'failed':
+                    TaskStore._project_conclusion(db, row)
+            for field in ('review_report', 'review_message', 'review_count', 'review_data'):
+                row.pop(field, None)
         return rows
+
+    @staticmethod
+    def _project_conclusion(db, row):
+        issue = None
+        if row['review_data']:
+            chosen = json.loads(row['review_data'])
+        elif row['review_report']:
+            report = json.loads(row['review_report'])
+            message = json.loads(row['review_message'] or '{}')
+            count = row['review_count'] if row['review_count'] is not None else row['steps']
+            issue = review_issue(report, step_count=count, content=message.get('content', ''), role=message.get('role'),
+                                 load_trace=partial(review_input, db, row['job_id']))
+            chosen, _ = review_target(report, step_count=count, outcome=row['outcome'])
+            if issue:
+                row['review_reason'] = review_label(issue)
+            else:
+                row['review_status'] = 'waived'
+        else:
+            chosen = row
+            row['review_reason'] = review_label('missing_root')
+        if not row['review_data'] and (chosen.get('critical_step') is None or issue == 'missing_step'):
+            row['review_status'] = 'not_applicable'
+            row.pop('review_reason', None)
+        row.update({key: chosen.get(key) for key in ('critical_step', 'category', 'summary')})
 
     def item_attempts(self, run_id, trace_id):
         with self.connect() as db:

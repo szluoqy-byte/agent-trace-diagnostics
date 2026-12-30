@@ -118,7 +118,7 @@ def test_waiver_in_lists_details_exports_discovery_and_review_reset(workspace, s
     assert detail["result"]["synthesis"]["critical_step"] == step
     assert client.get(job + "/export").json()["job"]["review_status"] == "waived"
     md = client.get(job + "/export?format=md").text
-    assert "人工复核：免复核" in md and "暂定关键步骤" not in md and "归因核验提示" not in md
+    assert "结论状态：推荐采用" in md and "暂定关键步骤" not in md and "归因核验提示" not in md
     release = {"agent": store.agent_catalog()[0]["key"], "agent_version": ""}
     preview = client.post("/api/discovery-tasks/preview", json=release).json()
     record, = preview["records"]

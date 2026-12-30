@@ -239,7 +239,7 @@ def test_review_reason_explains_saved_comparisons_without_rewriting_them(state, 
     assert 'AgentDebugX-S #0' in reason['message'] and detail in reason['message']
     assert reason['steps'] == ([0, 5] if step else [0])
     assert 'attribution_check' not in raw
-    assert review_reasons({'attribution': raw['attribution']})[0]['code'] == 'single'
+    assert review_reasons({'attribution': raw['attribution']})[0]['code'] == 'missing_root'
     assert review_reasons({**raw, 'comparison': {'state': 'aligned'}}) == []
 
 

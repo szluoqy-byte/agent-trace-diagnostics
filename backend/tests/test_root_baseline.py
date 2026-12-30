@@ -85,7 +85,7 @@ async def test_invalid_or_failed_review_retains_original_and_bills_once(monkeypa
     assert not list(tmp_path.rglob("*.json"))
 
 
-async def test_changed_owner_preserves_native_report_and_prevents_shared_waiver(tmp_path, monkeypatch):
+async def test_changed_owner_preserves_native_report_and_can_be_recommended(tmp_path, monkeypatch):
     trace, reports, _ = chain()
     trace.messages[1].content = "[observed tool] issue_refund()\n[response] issue_refund()"
     reports["agentdebugx"].update(official_output={"audit": []})
@@ -109,17 +109,17 @@ async def test_changed_owner_preserves_native_report_and_prevents_shared_waiver(
     assert result["attribution"]["critical_instance_id"] is None
     assert result["evidence_summary"]["original"] == 2
     assert result["evidence"][0]["start"] == trace.messages[1].content.rindex("issue_refund()")
-    assert result["comparison"]["state"] == "aligned" and review_issue(result) == "shared_review"
+    assert result["comparison"]["state"] == "aligned" and review_issue(result, data=trace.model_dump()) is None
     assert review_target(result)[0]["critical_step"] == 1
     assert project_synthesis(result)["synthesis"] == result["synthesis"]
     data = {**trace.model_dump(), "agent_identity": {"name": "fixture"}}
     state, case = collect_case(data, result, {})
-    assert state == "included" and case["step"] == 1 and case["source"] == "ai_unsettled"
+    assert state == "included" and case["step"] == 1 and case["source"] == "ai"
     assert case["quote"] == "issue_refund()" and case["summary"] == reason.cause
     client, base, job, tid = store_report(tmp_path, trace, result)
     assert client.get(base + "/traces").json()["items"][0]["critical_step"] == 1
     assert client.get(f"/api/jobs/{job}/export").json()["job"]["result"]["synthesis"] == result["synthesis"]
-    assert client.get(base + f"/traces/{tid}").json()["job"]["review_status"] != "waived"
+    assert client.get(base + f"/traces/{tid}").json()["job"]["review_status"] == "waived"
 
 
 async def test_unexplained_single_needs_human_cause_and_cannot_be_mined(tmp_path, monkeypatch):

@@ -10,6 +10,8 @@ export type LibraryRow = LibrarySelection & Pick<TraceSummary, 'created_at' | 'd
   task_count: number
   has_result: boolean
   critical_step: number | null
+  review_status?: string | null
+  review_reason?: string
   review_decision: 'confirmed' | 'modified' | 'rejected' | null
 }
 export interface LibraryPage {

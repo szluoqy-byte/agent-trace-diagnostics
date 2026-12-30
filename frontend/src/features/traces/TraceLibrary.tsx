@@ -19,7 +19,8 @@ import TraceOutcomeDialog from './TraceOutcomeDialog'
 import type {OutcomeTarget} from './TraceOutcomeDialog'
 import {businessOutcomes, isAnalyzing, libraryDiagnosis, libraryFilterQuery, libraryLimit, libraryPath, libraryTimeRange, openLibraryTask} from './libraryState'
 import type {KnownOutcome, LibraryPage, LibrarySelection} from './libraryState'
-import {Badge, useTrajectoryFormats, reviewStatus, useResource, useWorkspace} from '../../workspace'
+import {ConclusionStatus} from '../diagnosis/ConclusionStatus'
+import {Badge, useTrajectoryFormats, useResource, useWorkspace} from '../../workspace'
 
 const poll = (data: LibraryPage) => data.items.some(row => isAnalyzing(row.diagnosis)) ? 2500 : 0
 const statusFilters = [['','全部分析状态'], ['pending','待分析'], ['outdated','待重新分析'], ['active','分析中'], ['completed','已分析'], ['failed','分析失败']]
@@ -221,7 +222,7 @@ export default function TraceLibrary({params, selected, onSelect}: {
           <PageSelection pageIds={rows.map(row=>row.id)} selectedIds={ids} disabled={selectionBusy||!data} onPage={togglePage}/>
         </th>
           <th scope="col">轨迹 / 来源</th><th scope="col">Agent / 版本</th><th scope="col">业务结果</th><th scope="col">分析状态</th>
-          <th scope="col">关键步骤</th><th scope="col">人工复核</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
+          <th scope="col">关键步骤</th><th scope="col">结论状态</th><th scope="col">关联任务</th><th scope="col">入库时间</th><th scope="col">操作</th></tr></thead>
         <tbody>{rows.map(row => {
           const known = row.outcome !== 'unknown'
           const source=row.source?sourceLabel(row.source):''
@@ -249,8 +250,8 @@ export default function TraceLibrary({params, selected, onSelect}: {
             <td>{row.outcome === 'failed' && row.linear_error
               ? <span title={row.linear_error}>无法归因</span>
               : <Badge value={row.diagnosis}>{libraryDiagnosis[row.diagnosis as keyof typeof libraryDiagnosis]}</Badge>}</td>
-            <td>{row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
-            <td>{row.review_decision ? <Badge value={row.review_decision}>{reviewStatus[row.review_decision]}</Badge> : '—'}</td>
+            <td>{row.review_decision === 'rejected' ? '已驳回' : row.critical_step != null ? '#' + row.critical_step : row.has_result && row.outcome === 'failed' ? '未定位' : '—'}</td>
+            <td><ConclusionStatus status={row.review_status??row.review_decision} step={row.critical_step}/></td>
             <td>{row.task_count?<button type="button" className="text-button" aria-haspopup="dialog"
               aria-label={`查看 ${row.title} 的 ${row.task_count} 个关联任务`} onClick={()=>setHistoryTrace(row)}>
               {row.task_count} 个</button>:'—'}</td><td title={new Date(row.created_at).toLocaleString('zh-CN')}>{dateLabel(row.created_at)}</td>

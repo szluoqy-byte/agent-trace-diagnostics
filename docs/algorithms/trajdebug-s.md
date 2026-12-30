@@ -78,9 +78,11 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，无额�
 
 ## 运行、结果与验证
 
-[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
+[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示和人工结论优先。读取 R107 结论时默认推荐采用，只有[四类风险](../../backend/tracelens/diagnosis/review_risks.py)触发建议复核。单路、补查改选和成员缺席不单独触发。原步骤、原解释与模型用量保持不变。[复核风险回归](../../backend/tests/test_review_risks.py) · [配对验证](../diagnosis-review-risks.md)
 
-[复核原因](../../backend/tracelens/diagnosis/review_policy.py)读取已保存的触发点和实例生命周期证据，区分仅匹配压缩文本和缺少该步引用。两种情况均保留提示，其他引擎或综合分析在同一步有可核验原文时仍可参与共性问题归组。[纳入回归](../../backend/tests/test_discovery.py)
+[离线结论推荐评测](shared.md#离线结论推荐评测)在本路及综合报告完成后复用已保存证据。位置、解释、运行阶段和模型用量保持不变。候选未启用。
+
+[复核原因](../../backend/tracelens/diagnosis/review_policy.py)读取已保存的触发点和实例生命周期证据，区分仅匹配压缩文本和缺少该步引用。当前综合结论只检查最终步骤的引文是否有效。旧版分级综合仍可查看各路引用缺口。其他引擎或综合分析在同一步有可核验原文时仍可参与共性问题归组。[纳入回归](../../backend/tests/test_discovery.py)
 
 - **Phase 3 后的详情展示。** [TrajDebug-S 详情](../../frontend/src/features/diagnosis/TrajDebugDetails.tsx)按归因结果的 `critical_instance_id` 关联错误实例，再按 `trigger_ids` 对照错误行为与约束，优先展示同一步的触发点。显示有效起点、修复、终局关联及状态证据。只有 `llm_pick` 步骤与投影结果一致时才补充原生失败模式和判断依据。未关联实例时保留未确定状态。中文类别保留原始分类码。此处只读已保存结果，无额外模型调用。[实例与引用回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx) · [复核与起点回归](../../frontend/src/features/diagnosis/Inspector.test.tsx)
 - 独立 Python 进程运行五个阶段，保存输入、各阶段产物和用量。已保存的历史 TrajDebug 单路反馈可从原诊断报告查看及导出。 [运行器](../../backend/tracelens/diagnosis/engines/trajdebug/runner.py) · [公共模型与缓存](shared.md#3-引擎运行) · [反馈流程](../feedback.md)

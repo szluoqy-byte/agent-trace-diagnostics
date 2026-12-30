@@ -63,9 +63,11 @@ DeepAgent 复用[公共证据处理](shared.md#deepagent-证据处理)，保留 
 
 六阶段的[模型调用](../../backend/tracelens/diagnosis/engines/chief/runner.py)使用[公共请求层](shared.md#3-引擎运行)的等待与重试预算。网关明确拒绝上下文或输出预留时，保留本阶段全部消息和步骤，最多 3 次下调预留。出现 `length`、`max_tokens` 或 `max_output_tokens` 时停止解析该回答，保留阶段的失败原因。核对重发前后的输入与其他引擎结果，见[传输回归](../../backend/tests/test_model_resilience.py)和[CHIEF 回归](../../backend/tests/test_chief.py)。
 
-[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示、免复核限制和人工结论优先。
+[公共归因核验](shared.md#归因核验与下游使用)位于单路或多路综合结果生成后、工作台报告保存前。[编排器](../../backend/tracelens/diagnosis/orchestrator.py)附加核对原因与原步骤编号，不改变本引擎选步，不增加模型请求。[验证](../../backend/tests/test_quality.py)检查提示和人工结论优先。读取 R107 结论时默认推荐采用，只有[四类风险](../../backend/tracelens/diagnosis/review_risks.py)触发建议复核。单路、补查改选和成员缺席不单独触发。原步骤、原解释与模型用量保持不变。[复核风险回归](../../backend/tests/test_review_risks.py) · [配对验证](../diagnosis-review-risks.md)
 
-[共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)可采用 CHIEF-S 与最终关键步骤一致且能回查的原文引用。即使其他引擎缺少该步的原文，仍可纳入并保留对应的复核提示。[纳入回归](../../backend/tests/test_discovery.py)
+[离线结论推荐评测](shared.md#离线结论推荐评测)在本路及综合报告完成后复用已保存证据。位置、解释、运行阶段和模型用量保持不变。候选未启用。
+
+[共性挖掘](../../backend/tracelens/workflows/discovery/scope.py)可采用 CHIEF-S 与最终关键步骤一致且能回查的原文引用。其他引擎缺少该步原文时，最终解释和引文有效即可纳入。[纳入回归](../../backend/tests/test_discovery.py)
 
 - **阶段 6 后的详情展示。** [CHIEF-S 详情](../../frontend/src/features/diagnosis/ChiefDetails.tsx)按投影后的关键步骤匹配候选，命中时置顶并列出数据来源、数据使用、可恢复性和受影响步骤。未确定步骤时沿用原顺序。因果回溯按步骤区间打开对应子任务，只展示报告中的依赖和数据流，不按排列顺序补边。可逐段查看 `stage_output` 原文，无额外模型调用。[详情回归](../../frontend/src/features/diagnosis/EngineReport.test.tsx)核对候选顺序、无效步骤、空边、长任务列表与原文预览。
 - 服务端异步运行六个阶段。英文使用适配后的上游提示，中文有六阶段独立模板。报告保存各阶段原始回复、因果图、候选和最终结论。 [中英文提示](../../backend/tracelens/diagnosis/engines/chief/prompts.py) · [公共模型与缓存](shared.md#3-引擎运行)

@@ -1,0 +1,11 @@
+split,mode,total,failed,unlocated,correct,added_correct,added_wrong,removed_correct,removed_wrong,text,strict,wrong_reason,unsupported,baseline_review,baseline_correct_in_review,baseline_recommended,baseline_correct_recommended,baseline_wrong_recommended,baseline_strict_in_review,baseline_wrong_reason_recommended,baseline_unsupported_recommended,candidate_review,candidate_correct_in_review,candidate_recommended,candidate_correct_recommended,candidate_wrong_recommended,candidate_strict_in_review,candidate_wrong_reason_recommended,candidate_unsupported_recommended,insufficient,conflict,later_failure,recovery,adverse,baseline_adverse_recommended,candidate_adverse_recommended,added_text,added_match,added_partial,added_mismatch,added_unsupported,hit_missing
+train,standard,100,0,0,57,8,9,0,0,70,14,19,16,54,26,46,31,15,5,6,8,37,18,63,39,24,2,8,9,11,24,1,1,27,11,13,8,3,3,2,1,5
+train,deep,100,0,0,61,7,6,0,0,70,12,24,18,62,31,38,30,8,4,7,6,49,24,51,37,14,3,9,8,11,37,1,0,37,12,15,6,2,2,2,2,5
+train,agentdebugx,100,0,0,52,16,29,0,0,70,12,16,17,59,24,41,28,13,7,4,6,14,8,86,44,42,0,16,16,13,0,1,0,26,10,25,30,13,5,12,10,7
+train,chief,100,5,4,52,30,29,0,0,70,14,18,11,69,35,22,17,5,9,2,3,10,5,81,47,34,0,15,8,9,0,1,0,25,5,20,43,15,15,13,5,4
+train,trajdebug,100,4,0,57,16,14,0,0,70,11,24,19,50,28,46,29,17,5,9,9,20,12,76,45,31,3,17,15,19,0,1,0,40,18,31,15,4,3,8,6,11
+validation,standard,30,0,0,10,2,3,0,0,21,4,6,3,19,6,11,4,7,2,1,0,14,4,16,6,10,0,2,1,4,7,3,0,8,1,3,4,2,1,1,1,1
+validation,deep,30,0,0,12,2,1,0,0,21,6,6,5,22,8,8,4,4,2,0,0,19,6,11,6,5,0,0,1,6,11,3,0,9,0,1,2,2,0,0,1,2
+validation,agentdebugx,30,0,0,11,5,6,0,0,21,4,6,3,19,9,11,2,9,2,5,0,8,4,22,7,15,0,6,2,5,0,3,0,9,5,8,8,3,4,1,2,2
+validation,chief,30,1,2,9,6,7,0,0,21,5,5,3,21,9,6,0,6,5,1,0,8,3,19,6,13,1,5,1,5,0,3,0,7,1,5,13,5,4,4,1,1
+validation,trajdebug,30,2,0,12,1,0,0,0,21,5,6,5,9,5,19,7,12,1,6,3,8,4,20,8,12,0,6,3,6,0,2,0,9,7,7,1,1,0,0,0,2
