@@ -14,6 +14,8 @@ from .grouping import discover
 from .reconsider import reconsider
 from .verification import verify
 from .subsets import verify_subsets
+from .ambiguity import challenge
+from .recovery import recover
 
 DISCOVERY = 'diagnosis-issues-v1'
 ADVICE = 'issue-advice-v1'
@@ -52,14 +54,17 @@ BEHAVIOR = {
            '一方有完整诊断、另一方仅有原始记录时，若相同操作偏差和修复点可证，无需诊断文本、业务后果完全相同。'
            '先比较引文支持的首次偏差位置和数据流向。上游输入已经异常与本环节处理错误必须分开。'
            '合并依据只写全部成员共有的可见行为，不能把某一条的内部细节推断到其他成员。'
-           '排除正常控制、已无损恢复、只有相似报错或没有行为证据的情况。每个编号对应一个独立观察。'),
+           '排除正常控制、已无损恢复、只有相似报错或没有行为证据的情况。'
+           '多次查询以辨认目标不构成用错对象。只归入确实依错误数据采取行动的成员，或另有明确违规的动作。'
+           '已完成操作没有附加说明不等于未交付。每个编号对应一个独立观察。'),
     'en': ('\nFor raw observations, group demonstrable process defects across outcomes, considering support_quote. '
            'Brief executions may contain only direct evidence. Compare actual inputs and results with the goal. Leave normal records unassigned. '
            'Normalize each source into constraints, operation and visible transition. Compare across sources before '
            'declaring a singleton. The same evidenced action and fix may have different known consequences. '
            'Compare the earliest divergence in the quotes. Separate incorrect inputs from incorrect processing. '
            'Do not project one case’s internal details onto others. Do not assume business failure or claim root causes. Exclude normal safeguards, harmless recovery and '
-           'isolated messages. One ID is one observation.'),
+           'isolated messages. Lookups to identify a target are normal. Require an action relying on the wrong data '
+           'or a separate proven violation. A terse response need not negate a completed action. One ID is one observation.'),
 }
 
 
@@ -86,7 +91,8 @@ async def discover_issues(agent, settings, prior, *, loader=None, checkpoint=Non
             # Ordering must be independent of how requests were split or resumed.
             samples = [*agent['samples'], *(s for src in sources
                        for s in completed.get(src['trace_id'], {}).get('samples', []))]
-            outcome = await _group(agent, model, prior, samples, controls(sources, completed))
+            outcome = await _group(agent, model, prior, samples, controls(sources, completed),
+                                   completed=completed, loader=loader)
         except ModelError as exc:
             outcome = {**prior, 'status': 'failed', 'error': str(exc)}
         except (asyncio.CancelledError, Exception):
@@ -102,7 +108,7 @@ async def discover_issues(agent, settings, prior, *, loader=None, checkpoint=Non
         return {**outcome, 'usage': model.usage}
 
 
-async def _group(agent, model, prior, samples, counterexamples):
+async def _group(agent, model, prior, samples, counterexamples, *, completed=None, loader=None):
     # Retain the acceptance analysis for humans and for scoped advice. Feeding
     # it back into grouping can turn an outcome hypothesis into a new cause.
     cases = {s['id']: {k: v for k, v in s.items() if k != 'outcome_deviation'} for s in samples}
@@ -159,8 +165,14 @@ async def _group(agent, model, prior, samples, counterexamples):
             model, cases, groups, unassigned, signals, prior, fallback=fallback, check_events=not assisted,
             counterexamples=counterexamples)
         if agent.get('raw_sources') and not agent.get('catalog'):
+            excluded = await challenge(model, cases, groups, unassigned, objections, prior)
             await verify_subsets(model, cases, groups, unassigned, objections, tested, signals,
-                                 counterexamples)
+                                 counterexamples, excluded=excluded)
+            if not prior.get('groups') and not prior.get('unassigned_ids'):
+                excluded.update(i for o in objections for i in o['ids']
+                                if o.get('kind') == 'individual' or o['roles'].get(i) == 'recovered')
+                await recover(model, agent['raw_sources'], completed, loader, cases, groups, unassigned,
+                              tested, signals, counterexamples, excluded, agent.get('call_evidence'))
     objections.extend(item for item in prior.get('objections', []) if item.get('kind') == 'individual'
                       and set(item['ids']) <= set(unassigned))
     return {

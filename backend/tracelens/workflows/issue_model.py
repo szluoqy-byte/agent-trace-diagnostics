@@ -54,6 +54,28 @@ def read_json(content):
     return payload
 
 
+def _read_check_retry(content):
+    """Accept one complete JSON object followed only by stray closing delimiters."""
+    try:
+        return read_json(content)
+    except json.JSONDecodeError as exc:
+        if not re.fullmatch(r'[}\] \t\r\n]+', exc.doc[exc.pos:]):
+            raise
+
+        def unique_fields(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError('duplicate field in recovered response')
+            return obj
+
+        # Parse the entire prefix. Never complete a truncated object or pick between answers.
+        value = json.loads(exc.doc[:exc.pos], object_pairs_hook=unique_fields)
+        if not isinstance(value, dict) or set(value) != {'checks'}:
+            raise
+        log_event('discovery.extra_closers', stage='verification')
+        return value
+
+
 @asynccontextmanager
 async def improvement_model(settings, *, operation='improvement_generation'):
     usage = {'requests': 0, 'prompt_tokens': 0, 'completion_tokens': 0}
@@ -170,7 +192,11 @@ class ImprovementModel:
                             budget = min(self.settings.max_tokens, 8192)
                     elif content and content.strip():
                         try:
-                            answer, issues = validate(read_json(content))
+                            # Preserve the normal correction before trying to avoid a split or a restart.
+                            retry_checks = (attempt == 1 and discovery and stage == 'verification'
+                                            and 'checks' in payload and choice.finish_reason == 'stop')
+                            data = _read_check_retry(content) if retry_checks else read_json(content)
+                            answer, issues = validate(data)
                         except (ValueError, RecursionError):
                             issue = 'format'
                         else:

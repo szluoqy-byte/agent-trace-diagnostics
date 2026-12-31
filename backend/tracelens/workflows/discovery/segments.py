@@ -50,6 +50,9 @@ def _portion(view, steps, span):
     if 'peer_calls' in view:
         result['peer_calls'] = [{**c, 'steps': refs} for c in view['peer_calls']
                                 if (refs := [i for i in c['steps'] if i in visible])]
+    if 'repeat_steps' in view:
+        result['repeat_steps'] = [refs for row in view['repeat_steps']
+                                  if len(refs := [i for i in row if i in visible]) > 1]
     return result
 
 

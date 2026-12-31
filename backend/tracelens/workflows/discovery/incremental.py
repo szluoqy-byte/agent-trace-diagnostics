@@ -12,7 +12,11 @@ def fingerprint(case):
     # Neither task/trace titles nor identifiers are model evidence. A new immutable
     # job with the same content only changes the link used to read the evidence.
     if case.get('source') == 'raw':
+        prior = case.get('prior_request')
+        # Preserve old fingerprints in the absence of an earlier constraint.
+        constraint = [(prior['step'], prior['text'])] if prior else []
         return source_version([case['source_digest'], case.get('support_step'), case.get('support_quote'),
+                               *constraint,
                                *(case.get(k) for k in FIELDS if k not in ('id', 'outcome_deviation'))])
     return source_version([(k, case.get(k, '')) for k in FIELDS if k not in ('id', 'outcome_deviation')])
 
